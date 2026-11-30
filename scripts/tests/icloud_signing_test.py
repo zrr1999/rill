@@ -3,7 +3,6 @@
 # dependencies = []
 # ///
 from datetime import UTC, datetime, timedelta
-import hashlib
 from pathlib import Path
 import sys
 import unittest
@@ -14,9 +13,9 @@ from configure_icloud_signing import configure
 
 class CloudKitSigningTests(unittest.TestCase):
     def setUp(self):
-        self.fingerprint = hashlib.sha1(b"test certificate", usedforsecurity=False).hexdigest()
+        self.certificate = b"test certificate"
         self.profile = {
-            "DeveloperCertificates": [b"test certificate"], "TeamIdentifier": ["TEAM"],
+            "DeveloperCertificates": [self.certificate], "TeamIdentifier": ["TEAM"],
             "Platform": ["OSX"], "ExpirationDate": datetime.now(UTC) + timedelta(days=1),
             "Entitlements": {
                 "com.apple.developer.team-identifier": "TEAM",
@@ -30,7 +29,7 @@ class CloudKitSigningTests(unittest.TestCase):
 
     def configure(self, bundle="dev.zrr.Rill", certificate=None, environment="Production"):
         return configure(self.profile, {"com.apple.security.device.audio-input": True},
-                         bundle, certificate or self.fingerprint, environment)
+                         bundle, self.certificate if certificate is None else certificate, environment)
 
     def test_only_authorized_cloud_entitlements_are_added(self):
         signed = self.configure()
@@ -40,7 +39,7 @@ class CloudKitSigningTests(unittest.TestCase):
 
     def test_rejects_other_certificate_app_or_environment(self):
         with self.assertRaises(ValueError):
-            self.configure(certificate="another certificate")
+            self.configure(certificate=b"another certificate")
         with self.assertRaises(ValueError):
             self.configure(bundle="dev.other")
         self.profile["Entitlements"]["com.apple.developer.icloud-container-environment"] = "Development"
