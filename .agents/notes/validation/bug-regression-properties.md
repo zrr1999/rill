@@ -10,7 +10,7 @@
 | #172 | 已 checkpoint 的 WAL 库在绑定、未绑定和错误密钥下均可只读判别，探测前后主库字节和 sidecar 状态一致 | `testColdStartInspectsCheckpointedWALDatabaseWithoutCreatingLiveSidecars` |
 | #111 | 输入到期以原始输入时间为准，跨慢识别、去重和重启；已知与已确认的范围恰好覆盖全部要求时才可确认纠错 | `inputTimeSurvivesSlowRecognitionDeduplicationAndRestart`、`testCorrectionsRequireExactlyTheMissingScopeConfirmations` |
 | #106 | 长文档取样窗口有序、唯一且覆盖首尾；在原文和 JSON 编码预算下重采样仍能找到中段 | `testDocumentWindowPlanSamplesTheEntireDocumentWithoutDuplicates`、`testHeadCenterAndTailRemainSearchableAfterRawAndJSONSampling` |
-| #104 | 完整坐标任意重排可以评分；用重复观测替换任一预期坐标，即便行数相同也不能评分 | `test_only_complete_coordinates_can_be_scored_in_any_order` |
+| #104 | 完整坐标任意重排得到相同报告。用重复观测替换另一行时，质量和耗时样本数都恰好减少二，两个报告均标记为不完整 | `test_only_complete_coordinates_can_be_scored_in_any_order` |
 | #102 | 工作流和模型的组合决定传输与本地超时预算，超时后返回的响应不能完成旧请求 | `transportBudgetFollowsWorkflowWhileDeepSeekParametersStayIndependent`、`localDeadlineUsesTheSameEligibility`、`cancelledLateResponsesRetainOwnerSlotsAndCannotCompleteCleanup` |
 | #101、#55 | 合法格式化保留数量与单位，改数或交换数量被拒；请求句中的动作和对象原样进入清理请求 | `formattingPreservesEachQuantityAndChangingEitherValueIsRejected`、`testRewriteTaskUsesRewriteContract` |
 | #56 | 改变短音频时长不丢弃有内容的识别；空串和纯空白转写不触发历史、转换或投递 | `testShortAudioWithContentIsRecognizedRegardlessOfDuration`、`testWhitespaceOnlyVoiceInputIsDiscardedWithoutHistoryTransformOrDelivery` |

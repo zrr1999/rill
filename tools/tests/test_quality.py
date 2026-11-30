@@ -113,6 +113,7 @@ class QualityEvaluationTests(unittest.TestCase):
         body = raw["observations"]
         rows = body if isinstance(body, list) else body["observations"]
         expected = evaluation.reports(suite, raw, cases, {}, True)
+        self.assertEqual(expected[0]["run_status"], "completed")
         rows[:] = data.draw(st.permutations(rows))
         self.assertEqual(evaluation.reports(suite, raw, cases, {}, True), expected)
 
@@ -122,6 +123,9 @@ class QualityEvaluationTests(unittest.TestCase):
         quality, performance = evaluation.reports(suite, raw, cases, {}, True)
         self.assertEqual(quality["run_status"], "incomplete")
         self.assertEqual(performance["run_status"], "incomplete")
+        # The missing coordinate and the ambiguous coordinate both lose their contribution.
+        for groups in (quality["quality"], performance["measurements"]):
+            self.assertEqual(sum(group["n"] for group in groups.values()), len(rows) - 2)
 
     def test_empty_input_is_not_a_zero_latency_provider_request(self):
         cases = [{"id": "one"}]
