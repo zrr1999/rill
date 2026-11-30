@@ -5,14 +5,19 @@ import Testing
 
 @MainActor
 struct InputMethodCompositionTests {
-  @Test func unhandledEventsPreserveSelectedDocumentText() {
-    let text = NSTextView()
-    text.string = "keep this text"
-    text.setSelectedRange(NSRange(location: 0, length: 4))
-    var composition = InputMethodComposition()
-    apply(&composition, to: text, commit: nil, preedit: "")
-    #expect(text.string == "keep this text")
-    #expect(text.selectedRange() == NSRange(location: 0, length: 4))
+  @Test(arguments: ["", "keep", "选中文字", "e\u{301}👋🏽"])
+  func unhandledEventsPreserveSelectedDocumentText(selection: String) {
+    for prefix in ["", "before ", "👩‍💻"] {
+      let text = NSTextView()
+      let original = prefix + selection + " after"
+      let range = NSRange(location: prefix.utf16.count, length: selection.utf16.count)
+      text.string = original
+      text.setSelectedRange(range)
+      var composition = InputMethodComposition()
+      apply(&composition, to: text, commit: nil, preedit: "")
+      #expect(text.string == original)
+      #expect(text.selectedRange() == range)
+    }
   }
 
   @Test func compositionReplacesItsOwnMarkedTextAndCommitsOnce() {

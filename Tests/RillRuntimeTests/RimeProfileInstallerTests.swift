@@ -6,7 +6,8 @@ import Testing
 @testable import RillPlatform
 
 struct RimeProfileInstallerTests {
-  @Test @MainActor func completedInstallationReleasesADuplicatedLockDescriptor() async throws {
+  @Test(arguments: [false, true]) @MainActor
+  func installationReleasesADuplicatedLockDescriptor(firstAttemptFails: Bool) async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let installer = RimeProfileInstaller(helperBundle: fixture.helper)
@@ -14,24 +15,29 @@ struct RimeProfileInstallerTests {
       .appendingPathComponent("input-method-import.lock").path
     var inheritedLock: Int32 = -1
     defer { if inheritedLock >= 0 { close(inheritedLock) } }
-    try await installer.prepareInstallation(
-      importing: nil, to: fixture.destination, application: fixture.application,
-      inputMethodIsStopped: {
-        if inheritedLock >= 0 { return true }
-        var lockInfo = stat()
-        guard lstat(lockPath, &lockInfo) == 0 else { return false }
-        for descriptor in 0..<getdtablesize() {
-          var info = stat()
-          if fstat(descriptor, &info) == 0,
-            info.st_dev == lockInfo.st_dev, info.st_ino == lockInfo.st_ino
-          {
-            // Model a descriptor inherited by another process between fork and exec.
-            inheritedLock = dup(descriptor)
-            return inheritedLock >= 0
+    do {
+      try await installer.prepareInstallation(
+        importing: nil, to: fixture.destination, application: fixture.application,
+        inputMethodIsStopped: {
+          if inheritedLock >= 0 { return !firstAttemptFails }
+          var lockInfo = stat()
+          guard lstat(lockPath, &lockInfo) == 0 else { return false }
+          for descriptor in 0..<getdtablesize() {
+            var info = stat()
+            if fstat(descriptor, &info) == 0,
+              info.st_dev == lockInfo.st_dev, info.st_ino == lockInfo.st_ino
+            {
+              // Model a descriptor inherited by another process between fork and exec.
+              inheritedLock = dup(descriptor)
+              return inheritedLock >= 0 && !firstAttemptFails
+            }
           }
-        }
-        return false
-      })
+          return false
+        })
+      #expect(!firstAttemptFails)
+    } catch RimeProfileImportError.inputMethodRunning {
+      #expect(firstAttemptFails)
+    }
     try #require(inheritedLock >= 0)
     try await installer.prepareInstallation(
       importing: nil, to: fixture.destination, application: fixture.application,

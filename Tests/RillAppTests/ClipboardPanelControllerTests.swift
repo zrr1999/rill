@@ -257,22 +257,19 @@ final class RecordPanelControllerTests: XCTestCase {
     await controller.shutdown()
   }
 
-  func testAttachedSheetSuppressesAutoHideAndOwnsFirstEscape() {
-    XCTAssertFalse(
-      RecordPanelModalPolicy.shouldAutoHide(
-        isVisible: true,
-        hasAttachedSheet: true,
-        isSuppressed: false
-      )
-    )
-    XCTAssertEqual(
-      RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: true),
-      .attachedSheet
-    )
-    XCTAssertEqual(
-      RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: false),
-      .panel
-    )
+  func testAutoHideAndEscapeRespectPanelOwnership() {
+    for hasSheet in [false, true] {
+      XCTAssertEqual(RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: hasSheet), hasSheet ? .attachedSheet : .panel)
+      for visible in [false, true] {
+        for suppressed in [false, true] {
+          XCTAssertEqual(
+            RecordPanelModalPolicy.shouldAutoHide(isVisible: visible, hasAttachedSheet: hasSheet, isSuppressed: suppressed),
+            visible && !hasSheet && !suppressed,
+            "visible=\(visible), sheet=\(hasSheet), suppressed=\(suppressed)"
+          )
+        }
+      }
+    }
   }
 
   func testCancelledFocusLossDelayCannotContinueToAutoHideDecision() async {

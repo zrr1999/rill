@@ -8,20 +8,20 @@ import RillCore
 
 @MainActor
 struct RecordingInteractionFeedbackTests {
-  @Test func sharedAppActionPlaysBothSoundsAndRejectsInvalidatedTokens() async {
+  @Test(arguments: 0...4)
+  func invalidatedTokensCannotPlayLaterCues(invalidateAt: Int) async {
     var played: [RecordingInteractionCue] = []
     let action = AppBootstrap.recordingCueAction {
       played.append($0)
       return nil
     }
-    await action(.started, RecordingCueToken())
-    await action(.stopped, RecordingCueToken())
-    let staleToken = RecordingCueToken()
-    staleToken.invalidate()
-    await action(.started, staleToken)
-    await action(.stopped, staleToken)
-
-    #expect(played == [.started, .stopped])
+    let token = RecordingCueToken()
+    let cues: [RecordingInteractionCue] = [.started, .stopped, .started, .stopped]
+    for (index, cue) in cues.enumerated() {
+      if index == invalidateAt { token.invalidate() }
+      await action(cue, token)
+    }
+    #expect(played == Array(cues.prefix(invalidateAt)))
   }
 }
 

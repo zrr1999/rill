@@ -7,31 +7,35 @@ import XCTest
 @MainActor
 final class HistoryRunCardRenderTests: XCTestCase {
   func testDeepLinkFocusStaysWithinTheRunHeader() async throws {
-    let fixture = try await makeFixture(language: .english)
-    let window = makeWindow(model: fixture.model, expandedEntryID: fixture.successID)
-    defer { window.close() }
-    await settle(window)
+    for language in AppLanguage.allCases {
+      let fixture = try await makeFixture(language: language)
+      for entryID in [fixture.successID, fixture.failureID, fixture.legacyID] {
+        let window = makeWindow(model: fixture.model, expandedEntryID: entryID)
+        defer { window.close() }
+        await settle(window)
 
-    fixture.model.showHistoryEntry(fixture.successID)
-    await settle(window)
-    let focusedView = try XCTUnwrap(
-      window.firstResponder as? NSView,
-      "Expected a focused header view, found \(String(describing: window.firstResponder)).")
-    XCTAssertGreaterThan(focusedView.bounds.height, 0)
-    XCTAssertLessThan(
-      focusedView.bounds.height, 70,
-      "Deep links must focus the header rather than the entire expanded detail.")
-    if let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] {
-      try FileManager.default.createDirectory(
-        at: URL(fileURLWithPath: directory), withIntermediateDirectories: true
-      )
-      try snapshot(
-        try XCTUnwrap(window.contentView),
-        to: URL(fileURLWithPath: directory)
-          .appendingPathComponent("run-card-keyboard-focus.png"))
+        fixture.model.showHistoryEntry(entryID)
+        await settle(window)
+        let focusedView = try XCTUnwrap(
+          window.firstResponder as? NSView,
+          "Expected a focused header view, found \(String(describing: window.firstResponder)).")
+        XCTAssertGreaterThan(focusedView.bounds.height, 0)
+        XCTAssertLessThan(
+          focusedView.bounds.height, 70,
+          "Deep links must focus the header rather than the entire expanded detail.")
+        if entryID == fixture.successID, language == .english, let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] {
+          try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: directory), withIntermediateDirectories: true
+          )
+          try snapshot(
+            try XCTUnwrap(window.contentView),
+            to: URL(fileURLWithPath: directory)
+              .appendingPathComponent("run-card-keyboard-focus.png"))
+        }
+      }
+      await fixture.model.stopSettingsReadTasksForApplicationShutdown()
+      await fixture.model.flushPendingPersistenceWrites()
     }
-    await fixture.model.stopSettingsReadTasksForApplicationShutdown()
-    await fixture.model.flushPendingPersistenceWrites()
   }
 
   func testRenderRunCardsWithInlineDiagnostics() async throws {

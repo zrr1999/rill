@@ -100,29 +100,27 @@ final class VocabularyCorrectionDraftTests: XCTestCase {
     XCTAssertEqual(draft.proposedRule?.createdAt, rule.createdAt)
   }
 
-  func testEveryUnknownScopeFieldMustBeExplicitlyConfirmedAsAny() throws {
-    let source = correctionSource(
-      text: "launch old name",
-      context: VocabularyRuleContext(bundleIdentifier: "com.example.editor")
-    )
-    var draft = VocabularyCorrectionDraft(source: source)
-    draft.updateCorrectedText("launch NewName")
-    draft.selectOption(id: .mapping)
-
-    XCTAssertEqual(draft.unknownScopeFields, [.recordCollectionID, .locale])
-    XCTAssertNil(draft.proposedRule)
-
-    draft.setAnyScopeConfirmed(true, for: .recordCollectionID)
-    XCTAssertNil(draft.proposedRule)
-
-    draft.setAnyScopeConfirmed(true, for: .locale)
-    let rule = try XCTUnwrap(draft.proposedRule)
-    XCTAssertEqual(rule.scope.bundleIdentifier, "com.example.editor")
-    XCTAssertNil(rule.scope.recordCollectionID)
-    XCTAssertNil(rule.scope.locale)
-
-    draft.setAnyScopeConfirmed(false, for: .locale)
-    XCTAssertNil(draft.proposedRule)
+  func testCorrectionsRequireExactlyTheMissingScopeConfirmations() {
+    let fields = VocabularyCorrectionScopeField.allCases
+    for knownMask in 0..<(1 << fields.count) {
+      let known = Set(fields.enumerated().compactMap { knownMask & (1 << $0.offset) != 0 ? $0.element : nil })
+      let context = VocabularyRuleContext(
+        bundleIdentifier: known.contains(.bundleIdentifier) ? "com.example.editor" : nil,
+        recordCollectionID: known.contains(.recordCollectionID) ? groupID : nil,
+        locale: known.contains(.locale) ? "en" : nil)
+      var draft = VocabularyCorrectionDraft(source: correctionSource(text: "launch old name", context: context))
+      draft.updateCorrectedText("launch NewName")
+      draft.selectOption(id: .mapping)
+      let unknown = Set(fields).subtracting(known)
+      XCTAssertEqual(draft.unknownScopeFields, unknown)
+      for confirmedMask in 0..<(1 << fields.count) {
+        let confirmed = Set(fields.enumerated().compactMap { confirmedMask & (1 << $0.offset) != 0 ? $0.element : nil })
+        for field in fields { draft.setAnyScopeConfirmed(confirmed.contains(field), for: field) }
+        XCTAssertEqual(
+          draft.proposedRule?.scope, unknown.isSubset(of: confirmed) ? context.ruleScope : nil,
+          "known=\(known), confirmed=\(confirmed)")
+      }
+    }
   }
 
   func testKnownScopeIsPreservedAndCannotBeConfirmedAsUnknown() throws {

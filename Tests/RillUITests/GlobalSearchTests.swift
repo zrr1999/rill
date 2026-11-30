@@ -43,6 +43,22 @@ final class GlobalSearchIndexTests: XCTestCase {
     XCTAssertFalse(SettingsSection.voiceAssistant.searchKeywords.contains("tts"))
   }
 
+  func testJevItemsAreDiscoverableAndRouteToTheirSettingsPaneInEveryLanguage() {
+    for language in AppLanguage.allCases {
+      let results = GlobalSearchIndex.makeResults(
+        language: language, workflows: [], historyRecords: [], receipts: [], historyPreviewMode: .full)
+      for query in ["jev", "TypeSafe", "  JEV  "] {
+        let destinations = GlobalSearchIndex.filter(results, query: query).map(\.destination)
+        for item in SettingsItem.allCases {
+          XCTAssertTrue(destinations.contains(.settingItem(item)), "\(language) \(query) \(item)")
+          let request = SettingsNavigationRequest(section: .speech, item: item)
+          XCTAssertEqual(request.section, .decision)
+          XCTAssertEqual(request.item, item)
+        }
+      }
+    }
+  }
+
   func testHistoryRetryCopyIsFixedInBothLanguages() {
     XCTAssertEqual(GlobalSearchText.historyRetry(language: .english), "Retry")
     XCTAssertEqual(GlobalSearchText.historyRetry(language: .simplifiedChinese), "重试")

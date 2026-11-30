@@ -249,68 +249,29 @@ final class VoiceSetupReadinessTests: XCTestCase {
     XCTAssertFalse(exposedText.contains("background-secret"))
     XCTAssertFalse(exposedText.contains("abcdef0123456789"))
   }
-  func testTrustedPoolModelEnabledAndRecordedIsReadyAfterRelaunch() {
+  func testRelaunchRequiresBothEnabledModelAndItsDownloadRecord() {
     let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
+      id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR"
     )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([descriptor.id])
-    harness.model.voice.downloadedLocalSpeechModels = [descriptor.id]
-
-    XCTAssertEqual(harness.model.voice.localSpeechPreparationState, .idle)
-    XCTAssertEqual(harness.model.voiceSetupReadiness.provider, .localReady)
-    XCTAssertTrue(harness.model.voiceSetupReadiness.isComplete)
-  }
-
-  func testTrustedPoolModelEnabledWithoutRecordStillNeedsPreparation() {
-    let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
-    )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([descriptor.id])
-
-    XCTAssertEqual(
-      harness.model.voiceSetupReadiness.provider,
-      .localNeedsPreparation(downloadIfNeeded: true)
-    )
-  }
-
-  func testTrustedPoolModelRecordedButNotEnabledStillNeedsPreparation() {
-    let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
-    )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([])
-    harness.model.voice.downloadedLocalSpeechModels = [descriptor.id]
-
-    XCTAssertEqual(
-      harness.model.voiceSetupReadiness.provider,
-      .localNeedsPreparation(downloadIfNeeded: true)
-    )
+    for enabled in [false, true] {
+      for recorded in [false, true] {
+        let model = makeHarness(
+          trustedLocalSpeechModels: [descriptor], defaultLocalSpeechModelIdentifier: descriptor.id,
+          permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
+        ).model
+        model.applyPreferredSpeechEngine(.local)
+        model.applyLocalSpeechModel(descriptor.id)
+        model.applyEnabledSpeechModelIDs(enabled ? [descriptor.id] : [])
+        model.voice.downloadedLocalSpeechModels = recorded ? [descriptor.id] : []
+        XCTAssertEqual(model.voice.localSpeechPreparationState, .idle)
+        XCTAssertEqual(
+          model.voiceSetupReadiness.provider,
+          enabled && recorded ? .localReady : .localNeedsPreparation(downloadIfNeeded: true),
+          "enabled=\(enabled), recorded=\(recorded)"
+        )
+        XCTAssertEqual(model.voiceSetupReadiness.isComplete, enabled && recorded)
+      }
+    }
   }
 
   func testTrustedPoolModelReportsLegacyPreparingAndFailureStates() {

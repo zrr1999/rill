@@ -1572,29 +1572,31 @@ final class MainShellFocusIntegrationTests: XCTestCase {
 
   func testSettingsNavigationFocusStaysWithinDisclosureHeader() async throws {
     _ = NSApplication.shared
-    let model = makeHarness().model
-    model.showSettings(.storage)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
-      styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: SettingsView(model: model, pane: .data))
-    window.makeKeyAndOrderFront(nil)
-    defer { tearDown(window) }
-    await settle(window)
+    for section in [SettingsSection.storage, .diagnostics] {
+      let model = makeHarness().model
+      model.showSettings(section)
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
+        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(rootView: SettingsView(model: model, pane: .data))
+      window.makeKeyAndOrderFront(nil)
+      defer { tearDown(window) }
+      await settle(window)
 
-    XCTAssertNil(model.settingsNavigationRequest)
-    let responder = try XCTUnwrap(window.firstResponder as? NSView)
-    XCTAssertGreaterThan(responder.bounds.height, 0)
-    XCTAssertLessThan(
-      responder.bounds.height, 80,
-      "Settings navigation should focus the disclosure header, not its expanded contents.")
-    XCTAssertTrue(window.makeFirstResponder(window))
-    model.showSettings(.storage)
-    await settle(window)
-    XCTAssertNil(model.settingsNavigationRequest)
-    let refocused = try XCTUnwrap(window.firstResponder as? NSView)
-    XCTAssertLessThan(refocused.bounds.height, 80)
+      XCTAssertNil(model.settingsNavigationRequest)
+      let responder = try XCTUnwrap(window.firstResponder as? NSView)
+      XCTAssertGreaterThan(responder.bounds.height, 0)
+      XCTAssertLessThan(
+        responder.bounds.height, 80,
+        "Settings navigation should focus the disclosure header, not its expanded contents.")
+      XCTAssertTrue(window.makeFirstResponder(window))
+      model.showSettings(section)
+      await settle(window)
+      XCTAssertNil(model.settingsNavigationRequest)
+      let refocused = try XCTUnwrap(window.firstResponder as? NSView)
+      XCTAssertLessThan(refocused.bounds.height, 80)
+    }
   }
 
   func testSettingsDisclosureHeaderActivatesAndReleasesKeyboardFocus() async throws {

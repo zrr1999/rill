@@ -396,6 +396,22 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     XCTAssertEqual(projection.text, "the quick brown fox")
   }
 
+  func testLaterCumulativeHypothesesNeverReintroduceRemovedWordOverlap() {
+    for first in ["quick", "green", "second"] {
+      for second in ["brown", "round", "small"] {
+        var projection = LocalSpeechStreamingPreviewProjection()
+        projection.observe("the \(first)")
+        let overlapping = "the \(first) \(first) \(second)"
+        projection.observe(overlapping)
+        XCTAssertEqual(projection.text, "the \(first) \(second)")
+        for ending in ["fox", "fox runs", "fox runs away"] {
+          projection.observe("\(overlapping) \(second) \(ending)")
+          XCTAssertEqual(projection.text, "the \(first) \(second) \(ending)")
+        }
+      }
+    }
+  }
+
   func testStreamingPreviewProjectionPreservesIntentionalAndAmbiguousRepetition() {
     var projection = LocalSpeechStreamingPreviewProjection()
 

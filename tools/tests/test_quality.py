@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 from rill_dev.evaluation import quality as evaluation
 from rill_dev.evaluation import run_data as runs
 
@@ -103,14 +106,22 @@ class QualityEvaluationTests(unittest.TestCase):
             self.assertEqual(quality["decision"], "incomplete")
             self.assertEqual(performance["run_status"], "incomplete")
 
-    def test_duplicate_observations_cannot_hide_a_missing_case(self):
-        cases = [{"id": "one"}]
-        raw = self.raw("context-correction", cases)
-        raw["observations"][1] = raw["observations"][0]
-        self.assertEqual(
-            evaluation.reports("context-correction", raw, cases, {}, True)[0]["decision"],
-            "incomplete",
-        )
+    @given(st.data(), st.sampled_from(sorted(evaluation.SUITES)), st.integers(1, 3))
+    def test_only_complete_coordinates_can_be_scored_in_any_order(self, data, suite, count):
+        cases = [{"id": f"case-{index}"} for index in range(count)]
+        raw = self.raw(suite, cases)
+        body = raw["observations"]
+        rows = body if isinstance(body, list) else body["observations"]
+        expected = evaluation.reports(suite, raw, cases, {}, True)
+        rows[:] = data.draw(st.permutations(rows))
+        self.assertEqual(evaluation.reports(suite, raw, cases, {}, True), expected)
+
+        missing = data.draw(st.integers(0, len(rows) - 1))
+        duplicate = (missing + data.draw(st.integers(1, len(rows) - 1))) % len(rows)
+        rows[missing] = rows[duplicate]
+        quality, performance = evaluation.reports(suite, raw, cases, {}, True)
+        self.assertEqual(quality["run_status"], "incomplete")
+        self.assertEqual(performance["run_status"], "incomplete")
 
     def test_empty_input_is_not_a_zero_latency_provider_request(self):
         cases = [{"id": "one"}]
