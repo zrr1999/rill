@@ -18,7 +18,7 @@ let package = Package(
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
     .package(
       url: "https://github.com/mattt/swift-toml.git",
-      exact: "2.2.2"
+      exact: "2.3.1"
     ),
     .package(
       url: "https://github.com/Blaizzy/mlx-audio-swift.git",
