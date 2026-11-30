@@ -1,4 +1,5 @@
 import AppKit
+import RillDomainTestSupport
 import RillInputMethodIPC
 import SwiftUI
 import XCTest
@@ -21,7 +22,7 @@ final class UIRenderEvidenceTests: XCTestCase {
     let app = makeHarness(settingsStore: settings).model
     await app.waitForInitialVoiceConfiguration()
     for signed in [false, true] {
-      let model = ICloudSyncModel(settings: settings, transport: signed ? TestCloud() : nil, replicas: [.vocabulary: app.vocabulary])
+      let model = ICloudSyncModel(settings: settings, transport: signed ? TestICloudTransport() : nil, replicas: [.vocabulary: app.vocabulary])
       model.start()
       if signed {
         while model.isChanging { await Task.yield() }
