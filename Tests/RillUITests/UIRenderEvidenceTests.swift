@@ -11,6 +11,36 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderICloudSettings() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let settings = UITestSettingsStore()
+    let app = makeHarness(settingsStore: settings).model
+    await app.waitForInitialVoiceConfiguration()
+    for signed in [false, true] {
+      let model = ICloudSyncModel(settings: settings, transport: signed ? TestCloud() : nil, replicas: [.vocabulary: app.vocabulary])
+      model.start()
+      if signed {
+        while model.isChanging { await Task.yield() }
+        model.set(.vocabulary, enabled: true)
+        while model.isChanging || model.isSyncing { await Task.yield() }
+        XCTAssertEqual(model.status, .updated)
+      }
+      for language in AppLanguage.allCases {
+        let content = Form {
+          ICloudSyncSettingsView(model: model, language: language)
+        }.formStyle(.grouped)
+        try await render(
+          content, size: NSSize(width: 530, height: 270), dark: !signed,
+          language: language, to: output.appendingPathComponent("icloud-\(language.rawValue)-\(signed ? "enabled-light" : "unavailable-dark").png"))
+      }
+      await model.stop()
+    }
+  }
+
   func testRenderInputMethodAppearance() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

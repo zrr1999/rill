@@ -1492,6 +1492,19 @@ cat >"$ENTITLEMENTS" <<'ENT'
 </plist>
 ENT
 
+if [[ -n "${RILL_ICLOUD_PROVISIONING_PROFILE:-}" ]]; then
+  cloud_profile="$APP_BUNDLE/Contents/embedded.provisionprofile"
+  /usr/bin/install -m 644 "$RILL_ICLOUD_PROVISIONING_PROFILE" "$cloud_profile"
+  security cms -D -i "$cloud_profile" -o "$RELEASE_TEMP_DIR/icloud-profile.plist"
+  cloud_environment=Development
+  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
+    cloud_environment=Production
+  fi
+  uv run --no-build --script "$SCRIPT_DIR/configure_icloud_signing.py" \
+    "$RELEASE_TEMP_DIR/icloud-profile.plist" "$ENTITLEMENTS" "$BUNDLE_ID" \
+    "$RESOLVED_SIGN_IDENTITY_HASH" "$cloud_environment"
+fi
+
 # ─── 步骤 3: 签名 ────────────────────────────────────────────────
 info "签名 ($RESOLVED_SIGN_IDENTITY_NAME)..."
 revalidate_notarized_release_source "签名前"

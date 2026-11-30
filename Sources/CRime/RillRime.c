@@ -70,6 +70,9 @@ void rill_rime_close(void) {
     // The input method terminates after finalization and never reinitializes this instance.
 }
 
+int rill_rime_sync_dictionaries(void) {
+    return api && api->run_task("installation_update") && api->run_task("user_dict_sync");
+}
 RillRimeSession rill_rime_create_session(void) { return api ? api->create_session() : 0; }
 void rill_rime_destroy_session(RillRimeSession s) { if (api && s) api->destroy_session(s); }
 int rill_rime_process_key(RillRimeSession s, int k, int m) { return api && api->process_key(s, k, m); }

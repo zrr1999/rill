@@ -46,6 +46,12 @@ SIGN_IDENTITY="Developer ID Application" \
 
 复制 [发布验收清单](release-qa-checklist.md)，记录同一最终包在最低支持系统、当前支持系统和干净账户上的结果。验收包含真实下载后的 Gatekeeper、权限拒绝和恢复、物理 Fn、中文输入法、跨应用文本/图片/文件投递、VoiceOver、模型离线使用、数据迁移及退出排空。每次重新构建、签名或更换模型后重新确认包身份和受影响项。
 
+### iCloud 同步签名
+
+在 Apple Developer 的 macOS App ID `dev.zrr.Rill` 上启用 CloudKit，关联 `iCloud.dev.zrr.Rill`。使用匹配签名证书的 macOS 描述文件，把其绝对路径传入 `RILL_ICLOUD_PROVISIONING_PROFILE` 后运行现有签名命令。Apple Development 构建使用 Development 环境，Developer ID 分发使用 Production 环境。GitHub 的 `release` Environment 可通过 `APPLE_ICLOUD_PROFILE_BASE64` 提供同一份分发描述文件。省略描述文件的构建仅提供本地功能。
+
+在 Development 环境使用合成数据分别同步小条目和图片，确认 CloudKit 私有数据库的 `RillSyncItem` 类型已包含加密的 `removed`、`mutation` 和 `body` 字段及 `attachment` 资产，再通过 CloudKit Console 将 schema 部署到 Production。正式分发需使用两台登录同一测试 Apple 账户的 Mac 验证文字、图片、删除、离线词库编辑和 Rime 合并。
+
 ## GitHub Release 草稿
 
 Rill 支持维护者本机和受保护的 GitHub Actions 两种草稿准备入口。参考 [Spark 的草稿发布流程](https://github.com/zendev-lab/spark/blob/main/.github/workflows/cd-publish.yml) 与 [Cue 的版本准备流程](https://github.com/zendev-lab/cue/blob/main/.github/workflows/cd-release.yml)， Rill 将候选构建、草稿上传和人工公开发布分开；版本仍以现有 Git 标签为准。

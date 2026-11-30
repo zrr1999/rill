@@ -10,6 +10,17 @@ enum RillInputMethodMain {
     let library = Bundle.main.bundleURL.appendingPathComponent(
       "Contents/Frameworks/librime.1.dylib")
     let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments.first == "--refresh-dictionaries" {
+      do {
+        guard arguments.count <= 2 else { exit(64) }
+        let directory = arguments.count == 2 ? URL(fileURLWithPath: arguments[1]) : InputMethodPaths.dataDirectory
+        try RimeEngine.refreshInHelper(library: library, directory: directory)
+      } catch RimeEngine.EngineError.alreadyRunning {
+        guard arguments.count == 1 else { exit(75) }
+        DistributedNotificationCenter.default().postNotificationName(RimeDictionaryExchange.notification, object: nil, userInfo: nil, deliverImmediately: true)
+      } catch { exit(1) }
+      return
+    }
     if arguments.first == "--probe-profile" {
       do {
         guard arguments.count == 4 else { throw CocoaError(.fileReadInvalidFileName) }
@@ -27,8 +38,9 @@ enum RillInputMethodMain {
     application.delegate = lifecycle
     application.setActivationPolicy(.accessory)
     do {
-      RillInputController.engine = try RimeEngine(
+      RillInputController.engine = try RimeEngine.startInputMethod(
         library: library, directory: InputMethodPaths.dataDirectory)
+      RillInputController.engine?.observeSyncRequests()
     } catch {
       NSLog("Rill input method cannot open its imported profile.")
       return

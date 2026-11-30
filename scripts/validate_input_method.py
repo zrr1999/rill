@@ -95,7 +95,7 @@ menu:
             )
         inputs = root / "inputs.json"
         output = root / "output.json"
-        executable = str(contents / "MacOS/RillInputMethod")
+        executable = contents / "MacOS/RillInputMethod"
 
         def probe(directory: Path, readings: list[str], timeout: int = 30) -> list[dict]:
             inputs.write_text(json.dumps(readings))
@@ -136,6 +136,7 @@ menu:
         # A current profile can reopen the compiled cache without a deployment.
         (copied / dictionary.name).unlink()
         assert probe(copied, readings) == first
+        check_dictionary_exchange(executable, profile, reverse)
         # Fresh daily-use profile, entirely from the app; Squirrel and ~/Library/Rime are never read.
         default = root / "default"
         shutil.copytree(contents / "Resources/SharedData", default)
@@ -150,6 +151,41 @@ menu:
         assert [item["committed"] for item in fresh] == ["你好", "输入法", "中文"], fresh
         assert all(len(item["candidates"]) == 6 for item in fresh), fresh
     print("Packaged input method: pinyin, Rime plugins, candidates, commits, userdb and OpenCC in both directions passed.")
+
+
+def check_dictionary_exchange(executable: Path, first: Path, second: Path) -> None:
+    """Exercise the production maintenance command with two disposable profiles."""
+    def refresh(profile: Path) -> None:
+        request = profile / "sync/.rill-refresh-request"
+        request.touch()
+        subprocess.run([executable, "--refresh-dictionaries", profile], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        assert not request.exists(), "Rime did not finish the requested refresh"
+
+    exports = []
+    for index, profile in enumerate((first, second), 1):
+        owner = f"rill-00000000-0000-4000-8000-{index:012d}"
+        sync = profile / "sync"
+        sync.mkdir(exist_ok=True)
+        (profile / "installation.yaml").write_text(f"installation_id: '{owner}'\nsync_dir: '{sync}'\n")
+        seed = profile / "fixture-terms.txt"
+        phrase, code = ("同步甲词", "tong bu jia ci") if index == 1 else ("同步乙词", "tong bu yi ci")
+        seed.write_text(f"{phrase}\t{code}\t12\n")
+        manager = executable.parents[1] / "Helpers/rime_dict_manager"
+        subprocess.run([manager, "--import", "wanxiang", seed], cwd=profile, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        refresh(profile)
+        exports.append(sync / owner / "wanxiang.userdb.txt")
+    snapshot, peer = exports
+    def rows(path: Path) -> set[str]:
+        return {line.split("\t")[1] for line in path.read_text().splitlines() if line and not line.startswith("#")}
+    assert "同步甲词" in rows(snapshot) and "同步甲词" not in rows(peer)
+    assert "同步乙词" in rows(peer)
+    inbox = second / "sync" / snapshot.parent.name
+    inbox.mkdir(exist_ok=True)
+    shutil.copy2(snapshot, inbox / snapshot.name)
+    refresh(second)
+    assert {"同步甲词", "同步乙词"} <= rows(peer), "Rime failed to merge the other Mac's learned words"
 
 
 def database_hashes(profile: Path) -> dict[str, str]:

@@ -508,6 +508,17 @@ private enum AppContainerFactory {
       return true
     }
     contextMemoryController?.attach(model)
+    if let settings = core.persistence.settingsStore {
+      let sync = ICloudSyncModel(
+        settings: settings, transport: CloudKitSyncTransport.available(),
+        replicas: [
+          .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
+          .vocabulary: model.vocabulary,
+          .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
+        ])
+      model.iCloudSync = sync
+      sync.start()
+    }
     let inputMethodInstaller = RimeProfileInstaller(
       helperBundle: Bundle.main.bundleURL.appendingPathComponent(
         "Contents/Helpers/RillInputMethod.app"))
@@ -1608,6 +1619,7 @@ private enum AppContainerFactory {
           )
         },
         stopSettingsReads: {
+          await model.iCloudSync?.stop()
           await model.inputMethod?.shutdown()
           await runtime.contextMemoryController?.shutdown()
           await model.stopSettingsReadTasksForApplicationShutdown()

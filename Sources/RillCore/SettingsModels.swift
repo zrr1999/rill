@@ -1,6 +1,10 @@
 import Foundation
 
 public enum AppSettingKey: String, Codable, Sendable, Equatable {
+  case iCloudSyncSettings = "icloud.sync.settings"
+  case iCloudClipboardCheckpoint = "icloud.sync.clipboard"
+  case iCloudVocabularyCheckpoint = "icloud.sync.vocabulary"
+  case iCloudRimeCheckpoint = "icloud.sync.rime"
   case inputMethodLearning = "input-method.learning"
   case contextFeatureSettings = "context.feature-settings"
   case interfaceLanguage = "ui.language"
