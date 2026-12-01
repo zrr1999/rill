@@ -19,6 +19,9 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   membership keeps its identity and assigns a new ordinal.
 - All Records is a virtual de-duplicated timeline, not a privileged collection.
 - Removing a membership never deletes its Record; global deletion is explicit.
+- Deleting Inbox or Voice Input leaves subsequent captures in All Records when
+  no remaining rule supplies a destination. Packaged dictation treats Voice
+  Input as a preferred collection. Explicit targets in custom workflows must exist.
 - Selection and consumption are independent policies. Stack, Queue, and List
   are only presets.
 - Capture routing visits matching rules in their saved order and adds each
