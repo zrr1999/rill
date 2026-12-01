@@ -19,6 +19,9 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   membership keeps its identity and assigns a new ordinal.
 - All Records is a virtual de-duplicated timeline, not a privileged collection.
 - Removing a membership never deletes its Record; global deletion is explicit.
+- Voice history retains the Record ID returned by the first successful store
+  action. A correction for a repeated dictation derives from that Record and
+  carries the correcting run's ID. Older history uses the original run provenance.
 - Selection and consumption are independent policies. Stack, Queue, and List
   are only presets.
 - Capture routing creates one Record and the stable union of every matched

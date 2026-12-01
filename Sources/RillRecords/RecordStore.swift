@@ -197,6 +197,7 @@ public actor RecordStore {
   private var settlingLeaseIDs: Set<UUID> = []
 
   private let persistence: (any RecordGraphPersistenceStore)?
+  private let correctionHistory: (any HistoryRepository)?
   private let storageLimits: RecordStorageLimits
   private let currentDate: @Sendable () -> Date
   private var dirtyCatalogIDs: [RecordCatalogNode.Kind: Set<UUID>] = [:]
@@ -226,11 +227,13 @@ public actor RecordStore {
 
   public init(
     persistence: (any RecordGraphPersistenceStore)? = nil,
+    correctionHistory: (any HistoryRepository)? = nil,
     collectionEventSink: (any RecordCollectionEventSink)? = nil,
     storageLimits: RecordStorageLimits = .productDefault,
     currentDate: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.persistence = persistence
+    self.correctionHistory = correctionHistory
     self.collectionEventSink = collectionEventSink
     self.storageLimits = storageLimits
     self.currentDate = currentDate
@@ -325,10 +328,16 @@ public actor RecordStore {
   public func saveTextCorrection(
     subject: RecordTextCorrectionSubject, text: String, operationID: UUID
   ) async throws -> RecordProjection {
-    try await ensureInitialized()
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw RecordStoreError.invalidTextCorrection
     }
+    let history: WorkflowResultRecord?
+    if case .workflowRun(let runID) = subject, let correctionHistory {
+      history = try await correctionHistory.records(matching: HistoryQuery(runID: runID, limit: 1)).first
+    } else {
+      history = nil
+    }
+    try await ensureInitialized()
     let identity = "text-correction/\(operationID.uuidString)"
     if let existing = graphState.recordsByID.values.first(where: {
       $0.provenance.source.identifier == identity
@@ -344,9 +353,10 @@ public actor RecordStore {
       return projection
     }
     let original: RecordHeader?
-    switch subject {
-    case .record(let id): original = graphState.recordsByID[id]
-    case .workflowRun(let workflowRunID):
+    switch (subject, history?.correctionSource?.storedRecordID) {
+    case (.record(let id), _), (.workflowRun, let id?):
+      original = graphState.recordsByID[id]
+    case (.workflowRun(let workflowRunID), nil):
       original = graphState.recordOrder.reversed().compactMap({ graphState.recordsByID[$0] })
         .first(where: {
           $0.kind == .text && $0.provenance.workflowRunID == workflowRunID
@@ -355,6 +365,11 @@ public actor RecordStore {
     }
     guard let original, original.kind == .text else { throw RecordStoreError.recordUnavailable }
     var provenance = original.provenance
+    if let history, history.correctionSource?.storedRecordID != nil {
+      provenance.workflowRunID = history.runID
+      provenance.workflowID = history.workflowID
+      provenance.workflow = history.workflow
+    }
     provenance.source = RecordSourceIdentity(kind: .user, identifier: identity)
     provenance.derivedFrom = original.id
     provenance.supersedes = nil

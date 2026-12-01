@@ -238,11 +238,11 @@ private struct AudioLifecycleAction: OutputAction {
     let text = try record.requireText(for: id)
     await probe.recordAction()
     if let recordStore {
-      _ = try await recordStore.ingest(
+      let stored = try await recordStore.ingest(
         .init(payload: .text(text), provenance: .init(source: .init(kind: .voiceInput))),
         into: [], fulfilling: context.bufferEntryID
       )
-      return .storedRecord
+      return .storedRecord(stored.id)
     }
     return .copiedToClipboard
   }
