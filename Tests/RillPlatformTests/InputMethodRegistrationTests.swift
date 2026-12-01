@@ -7,19 +7,13 @@ import Testing
 
 @MainActor
 struct InputMethodRegistrationTests {
-  @Test func defaultEnabledModeStillNeedsItsParentEnabled() {
-    #expect(
-      InputMethodRegistration.state(
-        parentEnabled: false, modeEnabled: true, modeSelected: false) == .registered)
-    #expect(
-      InputMethodRegistration.state(
-        parentEnabled: true, modeEnabled: false, modeSelected: false) == .registered)
-    #expect(
-      InputMethodRegistration.state(
-        parentEnabled: true, modeEnabled: true, modeSelected: false) == .enabled)
-    #expect(
-      InputMethodRegistration.state(
-        parentEnabled: true, modeEnabled: true, modeSelected: true) == .selected)
+  @Test(arguments: [false, true], [false, true])
+  func selectionRequiresBothParentAndModeEnabled(parent: Bool, mode: Bool) {
+    for selected in [false, true] {
+      let state = InputMethodRegistration.state(parentEnabled: parent, modeEnabled: mode, modeSelected: selected)
+      #expect((state != .registered) == (parent && mode))
+      #expect((state == .selected) == (parent && mode && selected))
+    }
   }
 
   @Test func successfulRegistrationWithNoSelectableSourceIsAnError() {

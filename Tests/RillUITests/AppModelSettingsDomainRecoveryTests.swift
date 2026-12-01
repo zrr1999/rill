@@ -76,16 +76,18 @@ final class AppModelSettingsDomainRecoveryTests: XCTestCase {
   }
 
   func testInvalidFailedAudioRecoverySettingStaysOffAndReportsWarning() async {
-    let store = UITestSettingsStore(storage: [.failedAudioRecoveryEnabled: "corrupted"])
-    let model = makeHarness(settingsStore: store).model
-    await model.waitForInitialVoiceConfiguration()
-
-    XCTAssertFalse(model.voice.failedAudioRecoveryEnabled)
-    XCTAssertNotNil(model.voice.failedAudioRecoverySettingWarning)
-    let saved = await store.activitySnapshot()
-    XCTAssertEqual(saved.storage[.failedAudioRecoveryEnabled], "corrupted")
-    XCTAssertNil(saved.setCounts[.failedAudioRecoveryEnabled])
-    await model.stopSettingsReadTasksForApplicationShutdown()
+    for raw: String? in [nil, "", "true", "false", "TRUE", " false ", "0", "corrupted"] {
+      let key = AppSettingKey.failedAudioRecoveryEnabled
+      let store = UITestSettingsStore(storage: raw.map { [key: $0] } ?? [:])
+      let model = makeHarness(settingsStore: store).model
+      await model.waitForInitialVoiceConfiguration()
+      XCTAssertEqual(model.voice.failedAudioRecoveryEnabled, raw == "true")
+      XCTAssertEqual(model.voice.failedAudioRecoverySettingWarning != nil, ![nil, "", "true", "false"].contains(raw))
+      let saved = await store.activitySnapshot()
+      XCTAssertEqual(saved.storage[key], raw)
+      XCTAssertNil(saved.setCounts[key])
+      await model.stopSettingsReadTasksForApplicationShutdown()
+    }
   }
 
   func testRetiredWorkflowSettingsNeverExecuteOrRecoverOnRetry() async throws {

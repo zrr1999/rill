@@ -49,6 +49,8 @@ run_script_tests() {
   uv run --script "$test_dir/diagnostic_export_test.py"
   echo 'Testing secret scanning...'
   bash "$test_dir/secret_scan_test.sh"
+  echo 'Testing repository verification contracts...'
+  uv run --no-build --script "$test_dir/repository_contracts_test.py"
   echo 'Testing build ownership and receipts...'
   uv run --no-build --script "$test_dir/build_driver_test.py"
   echo 'Testing worker artifact caching...'

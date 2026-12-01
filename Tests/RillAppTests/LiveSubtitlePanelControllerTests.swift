@@ -120,15 +120,23 @@ final class LiveSubtitlePanelControllerTests: XCTestCase {
     XCTAssertTrue(visibleFrame.contains(layout.windowFrame))
   }
 
-  func testOversizedPanelLayoutShrinksBeforeClampingToSmallVisibleFrame() {
-    let smallVisibleFrame = NSRect(x: 320, y: 180, width: 260, height: 160)
-    let layout = LiveSubtitlePanelGeometry.layout(
-      surfaceSize: NSSize(width: 2_000, height: 1_200),
-      visibleFrame: smallVisibleFrame
-    )
-
-    XCTAssertEqual(layout.windowFrame, smallVisibleFrame)
-    XCTAssertTrue(smallVisibleFrame.contains(layout.windowFrame))
+  func testPanelClampsToVisibleDisplayForDifferentOriginsAndSurfaceSizes() {
+    for origin in [NSPoint.zero, NSPoint(x: -1920, y: -250), NSPoint(x: 320, y: 1080)] {
+      for screen in [NSSize(width: 260, height: 160), NSSize(width: 1440, height: 900)] {
+        let visible = NSRect(origin: origin, size: screen)
+        for width in [160, 260, 360, 2_000] {
+          for height in [48, 96, 160, 1_200] {
+            let surface = NSSize(width: width, height: height)
+            let frame = LiveSubtitlePanelGeometry.layout(surfaceSize: surface, visibleFrame: visible).windowFrame
+            XCTAssertTrue(visible.contains(frame), "visible=\(visible), surface=\(surface)")
+            let minimum = LiveSubtitlePanelGeometry.minimumSurfaceSize
+            XCTAssertEqual(frame.width, min(max(surface.width, minimum.width), LiveSubtitlePanelGeometry.maximumSurfaceWidth, screen.width))
+            XCTAssertEqual(frame.height, min(max(surface.height, minimum.height), screen.height))
+            XCTAssertEqual(frame.midX, visible.midX, accuracy: 0.001)
+          }
+        }
+      }
+    }
   }
 
   func testPreferredSurfaceSizesAreStableForEachLayoutMode() {

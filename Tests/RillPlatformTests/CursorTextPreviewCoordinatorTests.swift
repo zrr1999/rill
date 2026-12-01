@@ -26,17 +26,23 @@ final class CursorTextPreviewCoordinatorTests: XCTestCase {
   }
 
   func testFinishingNonDirectRunRestoresSelectedTextAndSelection() async {
-    let target = MockCursorTarget(content: "replace me", selection: NSRange(location: 0, length: 7))
-    let coordinator = makeCoordinator(target: target)
-    let runID = UUID()
-
-    _ = await coordinator.project(snapshot(runID: runID, text: "temporary"))
-    XCTAssertEqual(target.snapshot().content, "temporary me")
-
-    await coordinator.finish(runID: runID)
-
-    XCTAssertEqual(target.snapshot().content, "replace me")
-    XCTAssertEqual(target.snapshot().selection, NSRange(location: 0, length: 7))
+    for prefix in ["", "👋 "] {
+      for selection in ["", "replace", "👩‍💻", "a\u{301}选"] {
+        let original = prefix + selection + " after"
+        let range = NSRange(location: prefix.utf16.count, length: selection.utf16.count)
+        let target = MockCursorTarget(content: original, selection: range)
+        let coordinator = makeCoordinator(target: target)
+        let runID = UUID()
+        for preview in ["字", "字幕 👋", "字"] {
+          let projected = await coordinator.project(snapshot(runID: runID, text: preview))
+          XCTAssertEqual(projected.livePreviewPlacement, .cursor)
+          XCTAssertEqual(target.snapshot().content, prefix + preview + " after")
+        }
+        await coordinator.finish(runID: runID)
+        XCTAssertEqual(target.snapshot().content, original)
+        XCTAssertEqual(target.snapshot().selection, range)
+      }
+    }
   }
 
   func testMovingCursorRollsBackAndDowngradesOnlyThatRun() async {

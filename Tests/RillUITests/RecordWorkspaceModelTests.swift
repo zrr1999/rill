@@ -219,21 +219,25 @@ final class RecordWorkspaceModelTests: XCTestCase {
 
   func testFilteredSelectionHidesInspectorAndReturnsWhenFilterClears() async throws {
     let store = RecordStore()
-    _ = try await store.ingest(draft("first visible"), into: [])
-    _ = try await store.ingest(draft("selected visible"), into: [])
+    let payloads: [RecordPayload] = [.text("selected text"), .image(Data([0x89])), .files([URL(fileURLWithPath: "/record-fixture")])]
     let model = RecordWorkspaceModel(store: store)
+    for payload in payloads {
+      _ = try await store.ingest(.init(payload: payload, provenance: .init(source: .init(kind: .user))), into: [])
+    }
     await model.refresh()
     let records = model.visibleRecords
-    XCTAssertEqual(records.count, 2)
-    let selected = try XCTUnwrap(records.last)
-    XCTAssertNotEqual(records.first?.id, selected.id)
-    model.selectedRecordID = selected.id
-    XCTAssertEqual(model.selectedVisibleRecord?.id, selected.id)
-    model.setPayloadKindFilter(.image)
-    XCTAssertNil(model.selectedVisibleRecord)
-    XCTAssertEqual(model.selectedRecordID, selected.id)
-    model.clearFilters()
-    XCTAssertEqual(model.selectedVisibleRecord?.id, selected.id)
+    XCTAssertEqual(records.count, payloads.count)
+    for record in records {
+      model.selectedRecordID = record.id
+      for kind in RecordPayloadKind.allCases {
+        model.setPayloadKindFilter(kind)
+        XCTAssertEqual(model.selectedVisibleRecord?.id, record.header.kind == kind ? record.id : nil)
+        XCTAssertEqual(model.selectedRecordID, record.id)
+        model.clearFilters()
+        XCTAssertEqual(model.selectedVisibleRecord?.id, record.id)
+      }
+    }
+    await model.shutdown()
   }
 
   private func draft(_ text: String, bundleID: String? = nil) -> RecordDraft {

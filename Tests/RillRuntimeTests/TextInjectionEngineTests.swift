@@ -50,12 +50,19 @@ final class TextInjectionEngineTests: XCTestCase {
     }
   }
 
-  func testKeyboardChunkingSplitsLongTextIntoSupportedEventSizes() {
-    let text = String(repeating: "a", count: 45)
-    let chunks = TextInjectionEngine.utf16Chunks(for: text)
-
-    XCTAssertEqual(chunks.map(\.count), [20, 20, 5])
-    XCTAssertEqual(chunks.flatMap { $0 }.count, text.utf16.count)
+  func testKeyboardChunksRoundTripAtEveryScalarBoundary() {
+    for limit in 2...20 {
+      for prefixLength in 0...2 * limit {
+        for suffix in ["", "字", "👋🏽", "e\u{301}", "家👨‍👩‍👧‍👦\n"] {
+          let text = String(repeating: "a", count: prefixLength) + suffix
+          let chunks = TextInjectionEngine.utf16Chunks(for: text, maxLength: limit)
+          let context = "limit=\(limit), prefix=\(prefixLength), suffix=\(suffix.debugDescription)"
+          XCTAssertTrue(chunks.allSatisfy { (1...limit).contains($0.count) }, context)
+          let independentlyDecoded = chunks.map { String(decoding: $0, as: UTF16.self) }.joined()
+          XCTAssertEqual(Array(independentlyDecoded.utf16), Array(text.utf16), context)
+        }
+      }
+    }
   }
 
   @MainActor

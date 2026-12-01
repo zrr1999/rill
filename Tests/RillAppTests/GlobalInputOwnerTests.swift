@@ -85,39 +85,46 @@ final class GlobalInputOwnerTests: XCTestCase {
   }
 
   func testOwnerReportsTapFailureFromItsOwnTypedStream() async {
+    for hasPermission in [false, true] {
+      await assertRecoveryFailure(hasPermission: hasPermission)
+    }
+  }
+
+  private func assertRecoveryFailure(hasPermission: Bool) async {
     let hotkeyTap = HotkeyEventTap()
-    let diagnostics = DiagnosticsRecorder(eventBus: EventBus())
+    let eventBus = EventBus()
+    let events = await eventBus.stream()
+    let diagnostics = DiagnosticsRecorder(eventBus: eventBus)
     let probe = GlobalInputOwnerProbe(installationOutcomes: [true, false])
     let owner = GlobalInputOwner(
       hotkeyTap: hotkeyTap,
       diagnostics: diagnostics,
       installTap: { probe.install() },
       uninstallTap: { probe.uninstall() },
-      permissionChecker: { true },
+      permissionChecker: { hasPermission },
       capabilityObserver: { capability in
         probe.record(capability)
       }
     )
 
+    let recorded = expectation(description: "The input owner recorded the installation failure")
+    let collector = Task {
+      for await event in events {
+        if case .diagnostic(let diagnostic) = event, diagnostic.name == .globalInputUnavailable {
+          recorded.fulfill()
+          return
+        }
+      }
+    }
+    defer { collector.cancel() }
     await owner.start()
     hotkeyTap.testingEmit(.globalInputUnavailable)
-    // The owner notifies the capability observer before recording the
-    // diagnostic, so wait for both instead of snapshotting between them.
-    var events = await diagnostics.snapshot()
-    for _ in 0..<200 {
-      if probe.capabilities == [.available, .installationFailed],
-        events.contains(where: { $0.event == "global-input.unavailable" })
-      {
-        break
-      }
-      await Task.yield()
-      events = await diagnostics.snapshot()
-    }
-
+    await fulfillment(of: [recorded], timeout: 2)
+    let snapshot = await diagnostics.snapshot()
     XCTAssertEqual(probe.installCount, 2)
-    XCTAssertEqual(probe.capabilities, [.available, .installationFailed])
-    XCTAssertTrue(events.contains { $0.event == "global-input.installed" })
-    XCTAssertTrue(events.contains { $0.event == "global-input.unavailable" })
+    XCTAssertEqual(probe.capabilities, [.available, hasPermission ? .installationFailed : .permissionRequired])
+    XCTAssertTrue(snapshot.contains { $0.event == "global-input.installed" })
+    XCTAssertTrue(snapshot.contains { $0.event == "global-input.unavailable" })
 
     await owner.stop()
     XCTAssertEqual(probe.uninstallCount, 1)

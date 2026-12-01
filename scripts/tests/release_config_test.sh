@@ -627,6 +627,36 @@ create_release_source_fixture() {
   git -C "$repository" tag v1.2.3
 }
 
+run_release_index_flags_case() {
+  local fixture="$TEST_ROOT/index-flags"
+  local locale flag result
+  create_release_source_fixture "$fixture"
+  for locale in C en_US.UTF-8; do
+    for flag in normal assume-unchanged skip-worktree; do
+      git -C "$fixture" update-index --no-assume-unchanged scripts/release.sh
+      git -C "$fixture" update-index --no-skip-worktree scripts/release.sh
+      if [[ "$flag" != normal ]]; then
+        git -C "$fixture" update-index "--$flag" scripts/release.sh
+      fi
+      result=0
+      (
+        set --
+        # shellcheck source=/dev/null
+        source "$RELEASE_SCRIPT"
+        export LC_ALL="$locale"
+        PROJECT_DIR="$fixture"
+        require_clean_release_index
+      ) >/dev/null 2>&1 || result=$?
+      if [[ "$flag" == normal && "$result" -ne 0 || "$flag" != normal && "$result" -eq 0 ]]; then
+        echo "FAIL: locale=$locale flag=$flag exit=$result" >&2
+        exit 1
+      fi
+    done
+  done
+  PASSED=$((PASSED + 1))
+  echo "PASS: release index validation follows Git flags in each locale"
+}
+
 run_release_source_revalidation_case() {
   local repository="$TEST_ROOT/source-revalidation-repository"
   local output=""
@@ -669,6 +699,7 @@ run_install_interruption_recovery_case
 run_process_enumeration_failure_case
 run_first_install_concurrent_target_case
 run_existing_install_concurrent_identity_case
+run_release_index_flags_case
 run_release_source_revalidation_case
 
 echo "All $PASSED release safety tests passed."

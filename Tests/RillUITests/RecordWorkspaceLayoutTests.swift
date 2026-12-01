@@ -3,39 +3,13 @@ import XCTest
 @testable import RillUI
 
 final class RecordWorkspaceLayoutTests: XCTestCase {
-  func testUsableDesktopWidthKeepsRecordListAndInspectorVisible() {
-    XCTAssertEqual(
-      RecordWorkspaceLayoutPolicy.presentation(
-        availableWidth: RecordWorkspaceLayoutPolicy.splitMinimumWidth,
-        hasSelectedRecord: false
-      ),
-      .split
-    )
-    XCTAssertEqual(
-      RecordWorkspaceLayoutPolicy.presentation(
-        availableWidth: 900,
-        hasSelectedRecord: true
-      ),
-      .split
-    )
-  }
-
-  func testCompactWidthShowsTheListUntilARecordIsSelected() {
-    let compactWidth = RecordWorkspaceLayoutPolicy.splitMinimumWidth - 1
-
-    XCTAssertEqual(
-      RecordWorkspaceLayoutPolicy.presentation(
-        availableWidth: compactWidth,
-        hasSelectedRecord: false
-      ),
-      .list
-    )
-    XCTAssertEqual(
-      RecordWorkspaceLayoutPolicy.presentation(
-        availableWidth: compactWidth,
-        hasSelectedRecord: true
-      ),
-      .inspector
-    )
+  func testSplitThresholdAndSelectionDetermineTheVisiblePanesAtEveryWidth() {
+    let threshold = RecordWorkspaceLayoutPolicy.splitMinimumWidth
+    for width in stride(from: CGFloat.zero, through: 2 * threshold, by: 0.5) {
+      for selected in [false, true] {
+        let mode = RecordWorkspaceLayoutPolicy.presentation(availableWidth: width, hasSelectedRecord: selected)
+        XCTAssertEqual(mode, width >= threshold ? .split : (selected ? .inspector : .list), "width=\(width), selected=\(selected)")
+      }
+    }
   }
 }

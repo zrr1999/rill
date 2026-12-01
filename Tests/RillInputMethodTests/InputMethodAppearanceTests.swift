@@ -18,7 +18,7 @@ struct InputMethodAppearanceTests {
     appearance.fontSize = 48
     _ = try #require(NSFont(name: "Zapfino", size: 48))
     let count = max(6, Int(screen.visibleFrame.height / appearance.fontSize) + 1)
-    for index in [0, count - 1] {
+    for index in (0..<count).reversed() {
       let snapshot = RimeSession.Snapshot(
         preedit: "hello", caretUTF16: 5,
         candidates: (0..<count).map { .init(text: "Candidate \($0 + 1)", comment: "候选词") }, selected: index)
@@ -35,7 +35,9 @@ struct InputMethodAppearanceTests {
         panel.contentView?.layoutSubtreeIfNeeded()
         #expect(scroll.documentVisibleRect.contains(button.frame))
       }
-      #expect(button.isAccessibilitySelected() == true)
+      let rows = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+      #expect(rows.count == count)
+      #expect(rows.filter { $0.isAccessibilitySelected() }.map(\.tag) == [index])
       var selected: Int?
       candidates.selected = { selected = $0 }
       button.performClick(nil)

@@ -2,6 +2,19 @@ import Testing
 @testable import RillProviders
 
 struct CleanupContentGuardTests {
+  @Test(arguments: ["ms", "MiB", "%", "元"])
+  func formattingPreservesEachQuantityAndChangingEitherValueIsRejected(unit: String) {
+    for value in 0..<32 {
+      let first = "\(value)\(unit)"
+      let second = "\(value + 1)\(unit)"
+      let transcript = "记录 \(first)，然后记录 \(second)"
+      #expect(CleanupContentGuard.accepts(transcript: transcript, proposed: transcript + "。"))
+      for changed in ["记录 \(second)，然后记录 \(first)", "记录 \(first)，然后记录 \(first)"] {
+        #expect(!CleanupContentGuard.accepts(transcript: transcript, proposed: changed))
+      }
+    }
+  }
+
   @Test(arguments: [
     ("预算五百", "预算两千。"),
     ("等半小时", "等半天。"),

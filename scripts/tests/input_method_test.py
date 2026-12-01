@@ -6,6 +6,7 @@
 """Check input method data and signing during packaging."""
 
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,51 @@ class InputMethodSigningTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     assembly.sign_bundle(bundle, "-")
             self.assertNotIn(str(bundle.resolve()), [call.args[0][-1] for call in run.call_args_list])
+
+
+class InputMethodIconTests(unittest.TestCase):
+    def test_each_input_source_icon_reference_tracks_the_asset_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            icon = root / "Resources/AppIcon/RillInputMethodTemplate.tiff"
+            icon.parent.mkdir(parents=True)
+            (root / "Resources/InputMethodLicenses").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/input-method-dependencies.md").touch()
+            runtime = root / "runtime"
+            (runtime / "lib/rime-plugins").mkdir(parents=True)
+            (runtime / "bin").mkdir()
+            (runtime / "lib" / f"librime.{assembly.RIME_MANIFEST['version']}.dylib").touch()
+            for name in ("rime_deployer", "rime_dict_manager"):
+                (runtime / "bin" / name).touch()
+            executable = root / "input-method"
+            executable.touch()
+            template = (assembly.ROOT / icon.relative_to(root)).read_bytes()
+            names = []
+            for index, suffix in enumerate((b"", b"revision B", b"")):
+                contents = root / str(index) / "Contents"
+                icon.write_bytes(template + suffix)
+                with (
+                    patch.object(assembly, "ROOT", root),
+                    patch.object(assembly, "prepare_runtime", return_value=runtime),
+                    patch.object(assembly, "prepare_data"),
+                    patch.object(assembly.subprocess, "run"),
+                ):
+                    assembly.assemble(executable, contents.parent)
+                info = plistlib.loads((contents / "Info.plist").read_bytes())
+                name = info["CFBundleIconFile"]
+                names.append(name)
+                self.assertTrue(info["TISIconIsTemplate"])
+                self.assertTrue(name.endswith("Template.tiff"), name)
+                self.assertEqual((contents / "Resources" / name).read_bytes(), icon.read_bytes())
+                self.assertEqual(info["tsInputMethodIconFileKey"], name)
+                modes = info["ComponentInputModeDict"]["tsInputModeListKey"]
+                self.assertTrue(modes)
+                for mode in modes.values():
+                    for key in ("tsInputModeMenuIconFileKey", "tsInputModeAlternateMenuIconFileKey", "tsInputModePaletteIconFileKey"):
+                        self.assertEqual(mode[key], name, key)
+            self.assertNotEqual(names[0], names[1])
+            self.assertEqual(names[0], names[2])
 
 
 class InputMethodDataTests(unittest.TestCase):

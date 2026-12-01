@@ -18,17 +18,18 @@ final class PrivacyModelsTests: XCTestCase {
 
     // Set storage and iteration order can change when an identical workflow is reloaded.
     for capacity in 0..<32 {
-      var reloadedWorkflow = try JSONDecoder().decode(WorkflowDefinition.self, from: savedWorkflow)
-      var uses = Set<VocabularyBindingUse>(minimumCapacity: capacity)
-      uses.insert(.textReplacement)
-      uses.insert(.recognitionHints)
-      reloadedWorkflow.plan.setup.vocabularyBindings[0].uses = uses
-      XCTAssertEqual(reloadedWorkflow, workflow)
-      XCTAssertTrue(
-        restoredAuthorization.authorizes(
-          workflow: reloadedWorkflow, processingDestinations: destinations, providerIdentities: providers),
-        "An unchanged workflow lost its remembered authorization with Set capacity \(capacity)"
-      )
+      for insertionOrder: [VocabularyBindingUse] in [[.textReplacement, .recognitionHints], [.recognitionHints, .textReplacement]] {
+        var reloadedWorkflow = try JSONDecoder().decode(WorkflowDefinition.self, from: savedWorkflow)
+        var uses = Set<VocabularyBindingUse>(minimumCapacity: capacity)
+        for use in insertionOrder { uses.insert(use) }
+        reloadedWorkflow.plan.setup.vocabularyBindings[0].uses = uses
+        XCTAssertEqual(reloadedWorkflow, workflow)
+        XCTAssertTrue(
+          restoredAuthorization.authorizes(
+            workflow: reloadedWorkflow, processingDestinations: destinations, providerIdentities: providers),
+          "An unchanged workflow lost its remembered authorization with Set capacity \(capacity)"
+        )
+      }
     }
 
     var changedWorkflow = workflow

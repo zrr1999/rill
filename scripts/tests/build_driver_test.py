@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_driver as build
+import generate_third_party_notices as notices
 
 
 def try_lock(path, connection):
@@ -34,6 +37,50 @@ class BuildDriverTests(unittest.TestCase):
         (self.root / ".gitignore").write_text(".build/\n.artifacts/\n")
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.context = build.BuildContext(self.root, "release", build.RELEASE_ARGUMENTS)
+
+    def test_profiles_keep_native_pins_and_warnings_scoped_to_owned_targets(self):
+        pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
+        native = {"mlx-audio-swift", "swift-huggingface", "mlx-swift", "mlx-swift-lm"}
+        for profile in ("full", "domain-tests"):
+            with self.subTest(profile=profile):
+                command = ["swift", "package", "--package-path", str(build.PROJECT),
+                           "--scratch-path", str(self.root / "manifest"), "dump-package"]
+                graph = json.loads(subprocess.check_output(
+                    command, env={**os.environ, "RILL_BUILD_PROFILE": profile},
+                ))
+                packages = {source["identity"]: source for dep in graph["dependencies"]
+                            for source in dep.get("sourceControl", [])}
+                for identity in native:
+                    self.assertEqual(packages[identity]["requirement"], {"exact": [pins[identity]["version"]]}, identity)
+                self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                for target in graph["targets"]:
+                    self.assertIn({"tool": "swift", "kind": {"treatAllWarnings": {"_0": "error"}}},
+                                  target["settings"], target["name"])
+
+    def test_every_release_cache_mode_uses_the_resource_compiling_build_engine(self):
+        for ci in ("true", "false"):
+            for mode in ("auto", "off"):
+                with (
+                    self.subTest(ci=ci, mode=mode),
+                    patch.dict(os.environ, CI=ci),
+                    patch.object(build, "PROJECT", self.root),
+                    patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+                ):
+                    build.release(["--worker-cache", mode, "--show-bin-path"])
+                    subcommand, arguments = swift.call_args.args
+                    self.assertEqual(subcommand, "build")
+                    self.assertEqual(arguments[arguments.index("--build-system") + 1], "swiftbuild")
+                    self.assertNotIn("-warnings-as-errors", arguments)
+
+    def test_release_notices_cover_locked_packages_and_bundled_json_license(self):
+        pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
+        manifest = notices.load_manifest(notices.DEFAULT_MANIFEST)
+        notices.validate_inventory(pins, manifest)
+        for name, package in manifest.items():
+            licenses = {item["path"] for item in package["evidence"] if item["kind"] == "license"}
+            self.assertTrue(licenses, name)
+            if name == "mlx-swift":
+                self.assertTrue({"LICENSE", "Source/Cmlx/json/LICENSE.MIT"} <= licenses, licenses)
 
     def test_metal_remount_reuses_outputs_but_compiler_changes_invalidate_them(self):
         first_mount = self.root / "mount-one/metal"
