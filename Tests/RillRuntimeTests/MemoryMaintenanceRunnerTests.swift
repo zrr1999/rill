@@ -6,6 +6,42 @@ import Testing
 @testable import RillKnowledge
 
 struct MemoryMaintenanceRunnerTests {
+  @Test func retiredEligibilityCheckCannotCancelTheNextSession() async throws {
+    let repository = MaintenanceRepositoryProbe()
+    let first = MaintenanceProviderProbe(), second = MaintenanceProviderProbe()
+    let firstToken = ContextReferenceAuthorization(providerFingerprint: "first")
+    let secondToken = ContextReferenceAuthorization(providerFingerprint: "second")
+    let poll = PausedMaintenancePoll()
+    let retired = AsyncStream<Void>.makeStream()
+    let runner = MemoryMaintenanceRunner(repository: repository, eligible: { await poll.check() }) {
+      if MonitorLifetime.current != nil {
+        return .init(authorization: firstToken, workflowIDs: [], consolidator: first)
+      }
+      return .init(authorization: secondToken, workflowIDs: [], consolidator: second)
+    }
+    let runA = Task {
+      await MonitorLifetime.$current.withValue(MonitorLifetime(retired.continuation)) { await runner.runIfEligible() }
+    }
+    await first.waitUntilEntered()
+    let entered = await poll.pauseNext()
+    for await _ in entered {}
+    await first.release()
+    await runA.value
+    #expect(await repository.commits == 1)
+    firstToken.revoke()
+
+    let runB = Task { await runner.runIfEligible() }
+    await second.waitUntilEntered()
+    await poll.resume()
+    // The suspended monitor is the last task retaining A's task-local value.
+    for await _ in retired.stream {}
+    await second.release()
+    await runB.value
+    #expect(secondToken.isValid)
+    #expect(await repository.commits == 2)
+    await runner.shutdown()
+  }
+
   @Test func interruptedRequestDoesNotConsumeAnotherBudgetWhileItsSlotIsOccupied() async throws {
     let repository = MaintenanceRepositoryProbe()
     let provider = MaintenanceProviderProbe()
@@ -58,6 +94,38 @@ struct MemoryMaintenanceRunnerTests {
 private actor MaintenanceActivityProbe {
   var idle = false
   func setIdle(_ value: Bool) { idle = value }
+}
+
+private final class MonitorLifetime: Sendable {
+  @TaskLocal static var current: MonitorLifetime?
+  let retired: AsyncStream<Void>.Continuation
+  init(_ retired: AsyncStream<Void>.Continuation) { self.retired = retired }
+  deinit { retired.finish() }
+}
+
+private actor PausedMaintenancePoll {
+  private var entered: AsyncStream<Void>.Continuation?
+  private var pending: CheckedContinuation<Bool, Never>?
+
+  func pauseNext() -> AsyncStream<Void> {
+    let signal = AsyncStream<Void>.makeStream()
+    entered = signal.continuation
+    return signal.stream
+  }
+
+  func check() async -> Bool {
+    guard let entered else { return true }
+    self.entered = nil
+    return await withCheckedContinuation {
+      pending = $0
+      entered.finish()
+    }
+  }
+
+  func resume() {
+    pending?.resume(returning: true)
+    pending = nil
+  }
 }
 private actor MaintenanceProviderProbe: MemoryConsolidating {
   private(set) var entered = false
