@@ -140,7 +140,10 @@ jobs:
           uv run --no-build --directory tools --python 3.13 --frozen --group quality radon cc --json src > .artifacts/quality/python-complexity.json
       - shell: bash
         run: |
-          git ls-files -z '*.md' ':(exclude).agents/notes/**' | xargs -0 uvx --from lychee-bin==0.24.2 lychee --scheme https --scheme http --exclude '^https://github.com/zrr1999/rill/settings/' --timeout 20 --max-retries 1 --no-progress --format json --output .artifacts/quality/links.json
+          git ls-files -z '*.md' ':(exclude).agents/notes/**' | xargs -0 uvx --from lychee-bin==0.24.2 lychee \
+            --scheme https --scheme http --exclude '^https://github.com/zrr1999/rill/settings/' \
+            --remap "^https://github[.]com/([^/]+/[^/]+)/blob/ https://raw.githubusercontent.com/\$1/" \
+            --timeout 20 --max-retries 1 --no-progress --format json --output .artifacts/quality/links.json
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
