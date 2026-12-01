@@ -47,6 +47,7 @@ public actor MemoryMaintenanceRunner {
         while !Task.isCancelled {
           do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
           let remainsEligible = await eligible()
+          guard self.operationID == id, !Task.isCancelled else { return }
           if !session.authorization.isValid || !remainsEligible {
             self.interrupt()
             return
