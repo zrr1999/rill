@@ -13,6 +13,36 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  codeql-swift:
+    name: CodeQL (swift)
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install locked development tools
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: "2026.11.15"
+      - name: Resolve locked packages before tracing
+        run: |
+          swift package --scratch-path .artifacts/build/codeql --force-resolved-versions resolve
+          git diff --exit-code -- Package.resolved
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Build application sources with tracing
+        # SwiftBuild's Metal resource compilation fails under the macOS tracer.
+        run: uv run --no-build --script scripts/build_driver.py build --build-system native --scratch-path .artifacts/build/codeql --arch arm64
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:swift
+
   dependencies:
     name: Dependency Vulnerabilities
     runs-on: ubuntu-latest
