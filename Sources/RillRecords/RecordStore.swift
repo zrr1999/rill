@@ -2056,12 +2056,23 @@ private extension RecordStore {
     else { throw RecordStoreError.invalidGraph }
     graphState.recordOrder = catalog.manifest.recordOrder
     graphState.collectionOrder = catalog.manifest.collectionOrder
+    if let order = catalog.manifest.captureRuleOrder {
+      let rules = Dictionary(uniqueKeysWithValues: graphState.captureRules.map { ($0.id, $0) })
+      guard order.count == rules.count, Set(order) == Set(rules.keys) else { throw RecordStoreError.invalidGraph }
+      graphState.captureRules = order.compactMap { rules[$0] }
+    }
     graphState.repositoryRevision = catalog.revision
     graphState.durableBlobReferencesByRecordID = references
   }
 
   private func markCatalogChange<K: RecordIdentifier>(_ kind: RecordCatalogNode.Kind, id: K) {
     dirtyCatalogIDs[kind, default: []].insert(id.rawValue)
+  }
+
+  private var catalogManifest: RecordCatalogManifest {
+    .init(
+      nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder,
+      collectionOrder: graphState.collectionOrder, captureRuleOrder: graphState.captureRules.map(\.id))
   }
 
   func prepareCatalogMutation(
@@ -2131,8 +2142,7 @@ private extension RecordStore {
     removedKeys += removedBufferEntries.map { "bufferEntry/\($0)" }
     let mutation = RecordCatalogMutation(
       expectedRevision: graphState.repositoryRevision,
-      manifest: RecordCatalogManifest(
-        nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder, collectionOrder: graphState.collectionOrder),
+      manifest: catalogManifest,
       upserts: nodes, removedKeys: removedKeys, newPayloadBlobs: blobs, removedPayloadBlobIDs: removedBlobs
     )
     return (mutation, references)
@@ -2697,8 +2707,7 @@ private extension RecordStore {
     defer { finishGraphPersistence() }
     if let persistence {
       guard let catalog = persistence as? any RecordCatalogPersistenceStore else { throw RecordStoreError.persistenceUnavailable }
-      let manifest = RecordCatalogManifest(
-        nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder, collectionOrder: graphState.collectionOrder)
+      let manifest = catalogManifest
       var upserts = nodes
       if !buffersArePersisted {
         let changed = Set(nodes.map(\.key))
