@@ -27,7 +27,8 @@ final class RecordRoutingTests: XCTestCase {
   func testRetiredPackagedVoiceTargetUsesMatchingRoutesWithoutFallingBackToInbox() async throws {
     let store = RecordStore()
     try await store.deleteCollection(RecordCollection.voiceInputID)
-    let envelope = RecordCaptureEnvelope(draft: draft("voice"), preferredCollectionID: RecordCollection.voiceInputID)
+    let envelope = RecordCaptureEnvelope(
+      draft: draft("voice"), requestedCollectionIDs: [RecordCollection.voiceInputID], optionalCollectionID: RecordCollection.voiceInputID)
     let unrouted = try await RecordIngestionCoordinator(store: store).ingest(envelope)
     XCTAssertTrue(unrouted.memberships.isEmpty)
     let custom = try await store.createCollection(name: "Work", preset: .list)

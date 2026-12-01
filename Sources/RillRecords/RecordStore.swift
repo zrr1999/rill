@@ -848,14 +848,12 @@ public actor RecordStore {
     for envelope: RecordCaptureEnvelope
   ) async throws -> [RecordCollectionID] {
     try await ensureInitialized()
-    guard envelope.requestedCollectionIDs.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
-      throw RecordStoreError.collectionUnavailable
-    }
     var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
-    if let preferred = envelope.preferredCollectionID, graphState.collectionsByID[preferred] != nil,
-      !result.contains(preferred)
-    {
-      result.append(preferred)
+    if let optional = envelope.optionalCollectionID, graphState.collectionsByID[optional] == nil {
+      result.removeAll { $0 == optional }
+    }
+    guard result.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
+      throw RecordStoreError.collectionUnavailable
     }
     for rule in graphState.captureRules
     where rule.isEnabled && rule.matcher.matches(envelope.draft.provenance) {
@@ -863,7 +861,7 @@ public actor RecordStore {
         result.append(collectionID)
       }
     }
-    if result.isEmpty, envelope.preferredCollectionID == nil {
+    if result.isEmpty, envelope.requestedCollectionIDs.isEmpty {
       let fallback = envelope.draft.provenance.source.kind == .voiceInput ? RecordCollection.voiceInputID : RecordCollection.inboxID
       if graphState.collectionsByID[fallback] != nil { result.append(fallback) }
     }
