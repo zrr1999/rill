@@ -593,7 +593,7 @@ public extension SessionCoordinator {
       try Task.checkCancellation()
       if correctionContext?.request.authorization?.isValid == false { throw CancellationError() }
       let finalText = transformation.finalText
-      let correctionSource = RecognitionCorrectionSource(
+      var correctionSource = RecognitionCorrectionSource(
         preMappingText: resolvedRecognition.bestText,
         context: vocabularyContext(in: session),
         languageModelInputTexts:
@@ -617,6 +617,7 @@ public extension SessionCoordinator {
         recognition: resolvedRecognition,
         in: session
       )
+      correctionSource.storedRecordID = deliverySummary.storedRecordID
       await finishRunReceipt(
         runID: runID,
         isActive: receiptIsActive,
@@ -911,7 +912,7 @@ public extension SessionCoordinator {
           runID: runID,
           workflow: workflow.presentation,
           actionID: selectedActionID,
-          result: .storedRecord
+          result: .storedRecord(lease.record.id)
         )
         _ = try await recordDeliveryCoordinator.completeDelivery(lease.id)
         await finishRunReceipt(

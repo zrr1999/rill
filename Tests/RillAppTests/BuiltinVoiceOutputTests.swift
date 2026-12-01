@@ -5,6 +5,7 @@ import RillDomainTestSupport
 import Foundation
 import RillCore
 import RillProviders
+import RillPersistence
 import Testing
 
 struct BuiltinVoiceOutputTests {
@@ -22,11 +23,18 @@ struct BuiltinVoiceOutputTests {
       return
     }
     let workflow = plan.executionWorkflow
-    let store = RecordStore()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("rill.sqlite")
+    let protector = try AESGCMDataProtector(key: Data(repeating: 0x42, count: AESGCMDataProtector.keyByteCount))
+    let receipts = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let store = RecordStore(persistence: receipts)
+    if title == .speechRecognition {
+      _ = try await store.ingest(.init(payload: .text("recognized text"), provenance: .init(source: .init(kind: .systemClipboard))), into: [])
+    }
     let probe = VoiceDeliveryProbe()
     let sinkID = title == .voiceAssistant ? SpeechOutputActionID.speak : "focused-application.insert"
     let bus = EventBus()
-    let receipts = InMemoryWorkflowRunReceiptRepository()
     let coordinator = makeTestSessionCoordinator(
 
       recognizerRegistry: SpeechRecognizerRegistry(recognizers: []),
@@ -60,6 +68,29 @@ struct BuiltinVoiceOutputTests {
     #expect(pending.remainingCount == (expectsPending ? 1 : 0))
     #expect(pending.next?.state == (expectsPending ? .ready : nil))
     #expect(receipt.termination == (deliveryFails ? .partiallyCompleted(code: .processing) : .completed))
+
+    guard title == .speechRecognition else { return }
+    _ = await coordinator.runReportingOutcome(
+      workflow: workflow, contextSnapshot: .empty, preRecognizedText: "recognized text"
+    )
+    let reopened = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let history = try await reopened.records(matching: .all)
+    #expect(history.count == 2)
+    let second = try #require(history.first { $0.runID != receipt.runID })
+    let secondRunID = try #require(second.runID)
+    let source = try #require(second.correctionSource)
+    #expect(source.storedRecordID == saved.id)
+    #expect(source.restrictedStepPreview?.storedRecordID == nil)
+    let recordsAfterRestart = RecordStore(persistence: reopened, correctionHistory: reopened)
+    #expect(try await recordsAfterRestart.catalogSnapshot().records.count == 1)
+    let operationID = UUID()
+    let subject = RecordTextCorrectionSubject.workflowRun(secondRunID)
+    let correction = try await recordsAfterRestart.saveTextCorrection(subject: subject, text: "corrected", operationID: operationID)
+    #expect(correction.record.provenance.derivedFrom == saved.id)
+    #expect(correction.record.provenance.workflowRunID == second.runID)
+    #expect(correction.record.provenance.workflowID == workflow.id)
+    #expect(correction.record.provenance.workflow == workflow.presentation)
+    #expect(try await recordsAfterRestart.saveTextCorrection(subject: subject, text: "corrected", operationID: operationID).id == correction.id)
   }
 }
 
