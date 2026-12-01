@@ -24,7 +24,7 @@ public actor MemoryMaintenanceRunner {
   private let eligible: @Sendable () async -> Bool
   private let session: @Sendable () async -> MemoryMaintenanceSession?
   private var work: Task<Void, Never>?
-  private var operationID: UUID?
+  private(set) var operationID: UUID?
   private var stopped = false
 
   public init(
@@ -46,12 +46,7 @@ public actor MemoryMaintenanceRunner {
       let monitor = Task {
         while !Task.isCancelled {
           do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-          let remainsEligible = await eligible()
-          guard self.operationID == id, !Task.isCancelled else { return }
-          if !session.authorization.isValid || !remainsEligible {
-            self.interrupt()
-            return
-          }
+          guard await self.checkEligibility(for: id, authorization: session.authorization) else { return }
         }
       }
       defer { monitor.cancel() }
@@ -84,6 +79,16 @@ public actor MemoryMaintenanceRunner {
       work = nil
       operationID = nil
     }
+  }
+
+  func checkEligibility(for id: UUID, authorization: ContextReferenceAuthorization) async -> Bool {
+    let remainsEligible = await eligible()
+    guard operationID == id, !Task.isCancelled else { return false }
+    guard remainsEligible, authorization.isValid else {
+      interrupt()
+      return false
+    }
+    return true
   }
 
   public func interrupt() { work?.cancel() }
