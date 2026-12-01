@@ -80,8 +80,8 @@ final class BuiltinActionReplacementTests: XCTestCase {
       _ = try await action.execute(record: draft, context: context)
     }
     let captures = await ingestion.captured()
-    XCTAssertEqual(captures.map(\.requestedCollectionIDs), [[RecordCollection.voiceInputID], []])
-    XCTAssertEqual(captures.map(\.preferredCollectionID), [nil, RecordCollection.voiceInputID])
+    XCTAssertEqual(captures.map(\.requestedCollectionIDs), [[RecordCollection.voiceInputID], [RecordCollection.voiceInputID]])
+    XCTAssertEqual(captures.map(\.optionalCollectionID), [nil, RecordCollection.voiceInputID])
   }
 }
 

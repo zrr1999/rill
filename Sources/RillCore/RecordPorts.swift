@@ -3,8 +3,8 @@ import Foundation
 public struct RecordCaptureEnvelope: Sendable, Equatable {
   public var draft: RecordDraft
   public var requestedCollectionIDs: [RecordCollectionID]
-  /// A packaged destination to include when its collection still exists.
-  public var preferredCollectionID: RecordCollectionID?
+  /// A requested default destination that may have been deleted.
+  public var optionalCollectionID: RecordCollectionID?
   public var bufferEntryID: BufferEntryID?
   public var recognitionText: String?
   public var draftInput: BufferDraftInputIntent?
@@ -12,7 +12,7 @@ public struct RecordCaptureEnvelope: Sendable, Equatable {
   public init(
     draft: RecordDraft,
     requestedCollectionIDs: [RecordCollectionID] = [],
-    preferredCollectionID: RecordCollectionID? = nil,
+    optionalCollectionID: RecordCollectionID? = nil,
     bufferEntryID: BufferEntryID? = nil,
     recognitionText: String? = nil,
     draftInput: BufferDraftInputIntent? = nil
@@ -23,7 +23,7 @@ public struct RecordCaptureEnvelope: Sendable, Equatable {
     self.draftInput = draftInput
     self.draft = draft
     self.requestedCollectionIDs = requestedCollectionIDs
-    self.preferredCollectionID = preferredCollectionID
+    self.optionalCollectionID = optionalCollectionID
   }
 }
 
