@@ -275,11 +275,14 @@ extension SQLitePersistenceSession {
   }
 
   private func validateCatalogManifest(_ manifest: RecordCatalogManifest) throws {
+    let captureRules = manifest.captureRuleOrder ?? []
     guard (2...4).contains(manifest.schemaVersion), manifest.nextMembershipOrdinal > 0,
       manifest.recordOrder.count <= RecordStorageLimits.productDefault.maximumRecordCount,
       Set(manifest.recordOrder).count == manifest.recordOrder.count,
       manifest.collectionOrder.count <= RecordStorageLimits.productDefault.maximumCollectionCount,
-      Set(manifest.collectionOrder).count == manifest.collectionOrder.count
+      Set(manifest.collectionOrder).count == manifest.collectionOrder.count,
+      captureRules.count <= RecordStorageLimits.productDefault.maximumCaptureRouteCount,
+      Set(captureRules).count == captureRules.count
     else {
       throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
     }
