@@ -312,11 +312,14 @@ enum LegacyClipboardMigration {
       if (schemaVersion ?? 0) >= 8 {
         let entries = try container.decode([LegacyItemEntry].self, forKey: .items)
         items = entries.map(\.metadata)
-        imageBlobReferencesByItemID = Dictionary(
-          uniqueKeysWithValues: entries.compactMap { entry in
-            entry.imageBlob.map { (entry.metadata.id, $0) }
+        imageBlobReferencesByItemID = [:]
+        for entry in entries {
+          if let blob = entry.imageBlob,
+            imageBlobReferencesByItemID.updateValue(blob, forKey: entry.metadata.id) != nil
+          {
+            throw RecordStoreError.invalidGraph
           }
-        )
+        }
       } else {
         items = try container.decode([LegacyItem].self, forKey: .items)
         imageBlobReferencesByItemID = [:]
@@ -339,9 +342,12 @@ enum LegacyClipboardMigration {
       state.appAssignments.count == Set(state.appAssignments.map(\.bundleIdentifier)).count
     else { throw RecordStoreError.invalidGraph }
 
-    let blobsByItemID = Dictionary(
-      uniqueKeysWithValues: imageBlobs.map { ($0.reference.itemID, $0) }
-    )
+    var blobsByItemID: [UUID: LegacyRecordGraphImageBlob] = [:]
+    for blob in imageBlobs {
+      guard blobsByItemID.updateValue(blob, forKey: blob.reference.itemID) == nil else {
+        throw RecordStoreError.invalidGraph
+      }
+    }
     guard blobsByItemID.count == state.imageBlobReferencesByItemID.count else {
       throw RecordStoreError.invalidGraph
     }
