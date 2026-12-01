@@ -19,9 +19,6 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   membership keeps its identity and assigns a new ordinal.
 - All Records is a virtual de-duplicated timeline, not a privileged collection.
 - Removing a membership never deletes its Record; global deletion is explicit.
-- Voice history retains the Record ID returned by the first successful store
-  action. A correction for a repeated dictation derives from that Record and
-  carries the correcting run's ID. Older history uses the original run provenance.
 - Selection and consumption are independent policies. Stack, Queue, and List
   are only presets.
 - Capture routing creates one Record and the stable union of every matched
@@ -116,6 +113,10 @@ The sheet shows separate 0–2 scores, elapsed request/validation time and token
 See [Architecture](architecture.md) for the dependency graph and state owners.
 
 ### Explicit recognition corrections
+
+Voice history retains the Record ID returned by the first successful store
+action. A correction for a repeated dictation derives from that Record and
+carries the correcting run's identity. Older history uses the original run provenance.
 
 `RecordStore.saveTextCorrection` resolves the original immutable text by exact Record ID or workflow run ID and creates a new user-derived Record. Collections expose the same correction editor as Activity, using the selected Record's current text and known application scope. Its original recognition collection and locale remain explicitly unknown; current membership does not establish recognition scope. This works even after the workflow history has expired or for text without a run ID. It preserves the source and its memberships. The correction has no collection membership, so saving it cannot trigger routing or repeat delivery. An operation ID makes retries idempotent; a deleted original is not resurrected. The workspace owns and drains the accepted write. Remembering vocabulary is a separate, scope-visible command.
 
