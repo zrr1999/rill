@@ -97,7 +97,8 @@ final class RecordPanelControllerTests: XCTestCase {
     let workspace = RecordWorkspaceModel(store: RecordStore())
     let model = makeModel(recordWorkspace: workspace)
     let controller = RecordPanelController(pasteTargetProvider: { nil }, pasteTargetRestorer: { _ in false }, reduceMotionProvider: { true })
-    let existing = Set(NSApp.windows.map(\.windowNumber))
+    let application = NSApplication.shared
+    let existing = Set(application.windows.map(\.windowNumber))
     controller.show(
       model: model, mode: .drafts,
       deliverSelection: { _, _ in
@@ -107,14 +108,17 @@ final class RecordPanelControllerTests: XCTestCase {
     let editor = workspace.buffers.editor
     editor.newItem()
     await editor.waitForPendingWrites()
-    let window = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible && !existing.contains($0.windowNumber) })
+    let window = try XCTUnwrap(
+      application.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible && !existing.contains($0.windowNumber) })
     let pageFrame = window.frame
     func nativeEditor(in view: NSView) -> NSTextView? {
       if let text = view as? NSTextView, text.accessibilityIdentifier() == "record-buffer.editor" { return text }
       return view.subviews.lazy.compactMap { nativeEditor(in: $0) }.first
     }
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
-    let native = try XCTUnwrap(nativeEditor(in: XCTUnwrap(window.contentView)))
+    let content = try XCTUnwrap(window.contentView)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while nativeEditor(in: content) == nil, ContinuousClock.now < deadline { await waitForMainRunLoopDefaultMode() }
+    let native = try XCTUnwrap(nativeEditor(in: content))
     XCTAssertTrue(window.makeFirstResponder(native))
     native.insertText("保留这段编辑", replacementRange: NSRange(location: 0, length: 0))
     native.breakUndoCoalescing()
@@ -130,14 +134,20 @@ final class RecordPanelControllerTests: XCTestCase {
     controller.selectMode(.drafts)
     XCTAssertEqual(controller.quickPanelModel?.searchText, "保留")
     controller.dismiss()
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
     XCTAssertFalse(controller.isVisible)
     XCTAssertEqual(window.frame, pageFrame)
     XCTAssertFalse(window.isVisible)
     XCTAssertFalse(controller.digitSelectionHandler?(0) ?? true)
     controller.show(
       model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {})
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
+    await editor.waitForPendingWrites()
+    let focusDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while (window.firstResponder !== native || !native.isEditable), controller.isVisible, ContinuousClock.now < focusDeadline {
+      await waitForMainRunLoopDefaultMode()
+    }
+    XCTAssertTrue(controller.isVisible)
+    XCTAssertTrue(window.firstResponder === native)
+    XCTAssertTrue(native.isEditable)
     XCTAssertEqual(controller.presentation.mode, .drafts)
     XCTAssertTrue(nativeEditor(in: try XCTUnwrap(window.contentView)) === native)
     XCTAssertEqual(editor.session?.id, sessionID)
@@ -147,6 +157,7 @@ final class RecordPanelControllerTests: XCTestCase {
     native.undoManager?.undo()
     XCTAssertEqual(native.string, "")
     native.setMarkedText("中文", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    XCTAssertTrue(native.hasMarkedText())
     controller.selectMode(.collections)
     controller.dismiss()
     XCTAssertEqual(controller.presentation.mode, .drafts)
