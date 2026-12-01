@@ -11,24 +11,20 @@ enum QwenStreamingText {
     guard !isIncompleteQwenLanguageEnvelope(trimmedRawCandidate) else { return "" }
 
     var candidate = trimmedRawCandidate
-    var removedEnvelope = false
+    if let end = candidate.range(of: "<|im_end|>", options: .backwards),
+      isIncompleteQwenLanguageEnvelope(candidate[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+      candidate.removeSubrange(end.lowerBound...)
+    }
     let completeEnvelope = try? NSRegularExpression(
-      pattern: #"(?i)(?:^|\s)language\s+[^<\r\n]{0,64}<asr_text>"#
+      pattern: #"(?i)(?:^|\s|(?<=<\|im_end\|>))language[ \t]+(?:(?!\blanguage\b)[^<\r\n]){0,64}<asr_text>"#
     )
     if let completeEnvelope {
       let range = NSRange(candidate.startIndex..., in: candidate)
-      if completeEnvelope.firstMatch(in: candidate, range: range) != nil {
-        removedEnvelope = true
-        candidate = completeEnvelope.stringByReplacingMatches(
-          in: candidate,
-          range: range,
-          withTemplate: " "
-        )
-      }
+      candidate = completeEnvelope.stringByReplacingMatches(in: candidate, range: range, withTemplate: " ")
     }
 
     if candidate.contains("<asr_text>") {
-      removedEnvelope = true
       candidate = candidate.replacingOccurrences(of: "<asr_text>", with: " ")
     }
     if let specialToken = try? NSRegularExpression(
@@ -42,26 +38,7 @@ enum QwenStreamingText {
       )
     }
 
-    if removedEnvelope,
-      let partialEnvelope = try? NSRegularExpression(
-        pattern: #"(?i)(?:^|\s)language(?:\s+[^<\r\n]{0,64})?$"#
-      )
-    {
-      let range = NSRange(candidate.startIndex..., in: candidate)
-      candidate = partialEnvelope.stringByReplacingMatches(
-        in: candidate,
-        range: range,
-        withTemplate: ""
-      )
-    }
-    let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.range(
-      of: #"(?i)^language\s+(?:none|auto|chinese|english|cantonese)$"#,
-      options: .regularExpression
-    ) != nil {
-      return ""
-    }
-    return trimmed
+    return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   /// Incremental decoding exposes the automatic-language response envelope one
@@ -72,18 +49,16 @@ enum QwenStreamingText {
   /// an upstream decoder stops emitting the protocol marker.
   private static func isIncompleteQwenLanguageEnvelope(_ candidate: String) -> Bool {
     guard candidate.count <= 96 else { return false }
-    guard
-      candidate.range(
-        of: #"(?i)^language(?:\s|$)"#,
-        options: .regularExpression
-      ) != nil
-    else {
-      return false
-    }
-    return candidate.range(
-      of: #"(?i)<asr_text>"#,
-      options: .regularExpression
-    ) == nil
+    guard let prefix = candidate.range(of: #"(?i)^language(?:\s+|$)"#, options: .regularExpression) else { return false }
+    let field = candidate[prefix.upperBound...]
+    if field.isEmpty { return true }
+    let label = field.prefix { $0.isLetter || $0 == "-" || $0 == " " }
+    let words = label.split(separator: " ")
+    guard !words.isEmpty, label.count <= 64,
+      words.allSatisfy({ $0.first?.isUppercase == true }) || ["none", "auto", "chinese", "english", "cantonese"].contains(label.lowercased())
+    else { return false }
+    let marker = field.dropFirst(label.count).lowercased()
+    return marker != "<asr_text>" && "<asr_text>".hasPrefix(marker)
   }
 
 }

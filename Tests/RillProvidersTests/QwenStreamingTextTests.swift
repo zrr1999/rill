@@ -80,6 +80,19 @@ final class QwenStreamingTextTests: XCTestCase {
     }
     XCTAssertEqual(QwenStreamingText.sanitize("Keep the original text."), "Keep the original text.")
   }
+
+  func testOrdinaryLanguageWordsSurviveTheInitialAndRestartEnvelopes() {
+    let header = "language English<asr_text>"
+    for text in ["I love language learning", "language Chinese", "language", "a language learner"] {
+      XCTAssertEqual(QwenStreamingText.sanitize(header + text), text)
+      XCTAssertEqual(QwenStreamingText.sanitize(header + text + "<|im_end|> language Ch"), text)
+      XCTAssertEqual(QwenStreamingText.sanitize(header + text + " language None<asr_text>"), text)
+    }
+    XCTAssertEqual(QwenStreamingText.sanitize("language learning is fun"), "language learning is fun")
+    XCTAssertEqual(QwenStreamingText.sanitize("language Serbian Latin<asr_text>text"), "text")
+    XCTAssertEqual(QwenStreamingText.sanitize(header + "text<|im_end|>language Serbian Latin<asr_text>"), "text")
+    XCTAssertEqual(QwenStreamingText.sanitize(header + "text<|im_end|>language Serbian La"), "text")
+  }
 }
 
 private final class PreviewFrameRecorder: @unchecked Sendable {
