@@ -3,10 +3,15 @@ import Foundation
 public enum ActionResult: Sendable, Equatable {
   case injected
   case copiedToClipboard
-  case storedRecord
+  case storedRecord(RecordID)
   case externalOutput(String)
   case skipped(String)
   case failed(String)
+
+  public var storedRecordID: RecordID? {
+    if case .storedRecord(let id) = self { return id }
+    return nil
+  }
 }
 
 public struct ActionContext: Sendable, Equatable {
@@ -98,6 +103,7 @@ public struct RecognitionCorrectionSource: Codable, Sendable, Equatable {
   public var processingSteps: [WorkflowTextStep]?
   public var references: CorrectionReferenceReceipt?
   public var userCorrections: [ConfirmedMemoryCorrection]?
+  public var storedRecordID: RecordID?
 
   public init(
     preMappingText: String,

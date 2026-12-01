@@ -580,6 +580,7 @@ private enum AppContainerFactory {
     )
     let recordStore = RecordStore(
       persistence: persistence.recordGraphPersistenceStore,
+      correctionHistory: persistence.historyRepository,
       collectionEventSink: recordCollectionEventScheduler
     )
     let recordIngestion = RecordIngestionCoordinator(store: recordStore)
