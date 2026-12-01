@@ -7,6 +7,35 @@ import XCTest
 @testable import RillCore
 
 final class RecordRoutingTests: XCTestCase {
+  func testDeletingDefaultCollectionsKeepsUnroutedCapturesInHistory() async throws {
+    let store = RecordStore()
+    let ingestion = RecordIngestionCoordinator(store: store)
+    for (kind, id) in [(RecordSourceKind.systemClipboard, RecordCollection.inboxID), (.voiceInput, RecordCollection.voiceInputID)] {
+      try await store.deleteCollection(id)
+      let draft = RecordDraft(payload: .text(kind.rawValue), provenance: .init(source: .init(kind: kind)))
+      let saved = try await ingestion.ingest(.init(draft: draft))
+      XCTAssertTrue(saved.memberships.isEmpty)
+      let record = try await store.record(id: saved.id)
+      XCTAssertNotNil(record)
+      do {
+        _ = try await ingestion.ingest(.init(draft: draft, requestedCollectionIDs: [id]))
+        XCTFail("A missing explicit target must be reported")
+      } catch let error as RecordStoreError { XCTAssertEqual(error, .collectionUnavailable) }
+    }
+  }
+
+  func testRetiredPackagedVoiceTargetUsesMatchingRoutesWithoutFallingBackToInbox() async throws {
+    let store = RecordStore()
+    try await store.deleteCollection(RecordCollection.voiceInputID)
+    let envelope = RecordCaptureEnvelope(draft: draft("voice"), preferredCollectionID: RecordCollection.voiceInputID)
+    let unrouted = try await RecordIngestionCoordinator(store: store).ingest(envelope)
+    XCTAssertTrue(unrouted.memberships.isEmpty)
+    let custom = try await store.createCollection(name: "Work", preset: .list)
+    try await store.replaceCaptureRules([.init(matcher: .init(), destinationCollectionIDs: [custom.id])])
+    let routed = try await RecordIngestionCoordinator(store: store).ingest(envelope)
+    XCTAssertEqual(routed.memberships.map(\.collectionID), [custom.id])
+  }
+
   func testCaptureCreatesOneRecordInStableUnionOfCollections() async throws {
     let store = RecordStore()
     let second = try await store.createCollection(name: "Second", preset: .queue)

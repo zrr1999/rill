@@ -852,18 +852,20 @@ public actor RecordStore {
       throw RecordStoreError.collectionUnavailable
     }
     var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
+    if let preferred = envelope.preferredCollectionID, graphState.collectionsByID[preferred] != nil,
+      !result.contains(preferred)
+    {
+      result.append(preferred)
+    }
     for rule in graphState.captureRules
     where rule.isEnabled && rule.matcher.matches(envelope.draft.provenance) {
       for collectionID in rule.destinationCollectionIDs where !result.contains(collectionID) {
         result.append(collectionID)
       }
     }
-    if result.isEmpty {
-      result = [
-        envelope.draft.provenance.source.kind == .voiceInput
-          ? RecordCollection.voiceInputID
-          : RecordCollection.inboxID
-      ]
+    if result.isEmpty, envelope.preferredCollectionID == nil {
+      let fallback = envelope.draft.provenance.source.kind == .voiceInput ? RecordCollection.voiceInputID : RecordCollection.inboxID
+      if graphState.collectionsByID[fallback] != nil { result.append(fallback) }
     }
     guard result.count <= RecordGraphLimits.maximumRouteCollections else {
       throw RecordStoreError.routeCollectionLimitReached
