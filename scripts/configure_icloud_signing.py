@@ -15,6 +15,9 @@ def configure(profile: dict, existing: dict, bundle: str, certificate: bytes, en
     team = allowed["com.apple.developer.team-identifier"]
     app = allowed["com.apple.application-identifier"]
     container = f"iCloud.{bundle}"
+    services = allowed.get("com.apple.developer.icloud-services", [])
+    if isinstance(services, str):
+        services = [services]
     environments = allowed.get("com.apple.developer.icloud-container-environment", [])
     if isinstance(environments, str):
         environments = [environments]
@@ -25,7 +28,7 @@ def configure(profile: dict, existing: dict, bundle: str, certificate: bytes, en
         and profile["ExpirationDate"].replace(tzinfo=UTC) > datetime.now(UTC)
         and certificate in profile["DeveloperCertificates"]
         and container in allowed.get("com.apple.developer.icloud-container-identifiers", [])
-        and "CloudKit" in allowed.get("com.apple.developer.icloud-services", [])
+        and ("CloudKit" in services or "*" in services)
         and environment in environments
     ):
         raise ValueError("Profile does not authorize this Mac app, signing certificate, CloudKit container and environment")

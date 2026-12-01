@@ -37,6 +37,25 @@ class CloudKitSigningTests(unittest.TestCase):
         self.assertEqual(signed["com.apple.developer.icloud-container-environment"], "Production")
         self.assertNotIn("unrelated-entitlement", signed)
 
+    def test_wildcard_services_authorize_only_the_app_cloudkit_container(self):
+        allowed = self.profile["Entitlements"]
+        for grant in ("*", ["*"]):
+            with self.subTest(grant=grant):
+                allowed["com.apple.developer.icloud-services"] = grant
+                signed = self.configure()
+                self.assertEqual(signed["com.apple.developer.icloud-services"], ["CloudKit"])
+                self.assertEqual(signed["com.apple.developer.icloud-container-identifiers"], ["iCloud.dev.zrr.Rill"])
+        allowed["com.apple.developer.icloud-container-identifiers"] = ["iCloud.dev.other"]
+        with self.assertRaises(ValueError):
+            self.configure()
+
+    def test_service_grant_must_match_the_whole_name(self):
+        for grant in ("CloudDocuments", "NotCloudKit", ["CloudDocuments"]):
+            with self.subTest(grant=grant):
+                self.profile["Entitlements"]["com.apple.developer.icloud-services"] = grant
+                with self.assertRaises(ValueError):
+                    self.configure()
+
     def test_rejects_other_certificate_app_or_environment(self):
         with self.assertRaises(ValueError):
             self.configure(certificate=b"another certificate")

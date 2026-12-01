@@ -48,7 +48,9 @@ SIGN_IDENTITY="Developer ID Application" \
 
 ### iCloud 同步签名
 
-在 Apple Developer 的 macOS App ID `dev.zrr.Rill` 上启用 CloudKit，关联 `iCloud.dev.zrr.Rill`。使用匹配签名证书的 macOS 描述文件，把其绝对路径传入 `RILL_ICLOUD_PROVISIONING_PROFILE` 后运行现有签名命令。Apple Development 构建使用 Development 环境，Developer ID 分发使用 Production 环境。GitHub 的 `release` Environment 可通过 `APPLE_ICLOUD_PROFILE_BASE64` 提供同一份分发描述文件。省略描述文件的构建仅提供本地功能。
+在 Apple Developer 的 macOS App ID `dev.zrr.Rill` 上启用 CloudKit，关联 `iCloud.dev.zrr.Rill`。本地签名时，将匹配证书的描述文件绝对路径传入 `RILL_ICLOUD_PROVISIONING_PROFILE`。Apple Development 构建使用 Development 环境，对外分发使用授权发布证书的 Developer ID 描述文件和 Production 环境。省略描述文件的构建仅提供本地功能。
+
+从最终 DMG 复制 Rill.app 后，运行 `codesign -d --entitlements - --xml /Applications/Rill.app`。确认主 App 的 iCloud 服务为 `CloudKit`，容器为 `iCloud.dev.zrr.Rill`，环境为 `Production`。Apple 可在描述文件中用 `*` 授权服务，App 签名只声明实际使用的 `CloudKit`。
 
 在 Development 环境使用合成数据分别同步小条目和图片，确认 CloudKit 私有数据库的 `RillSyncItem` 类型已包含加密的 `removed`、`mutation` 和 `body` 字段及 `attachment` 资产，再通过 CloudKit Console 将 schema 部署到 Production。正式分发需使用两台登录同一测试 Apple 账户的 Mac 验证文字、图片、删除、离线词库编辑和 Rime 合并。
 
@@ -58,7 +60,7 @@ Rill 支持维护者本机和受保护的 GitHub Actions 两种草稿准备入�
 
 ### GitHub Actions 准备草稿
 
-仓库管理员先在 Settings → Environments 创建 `release`，限制部署来源为 `main`，配置 required reviewer，再将以下凭据保存为该 Environment 的 Secrets。 `release` Environment 目前尚未配置；工作流在缺少凭据时会停止。证书和私钥不应进入仓库、PR、日志或普通 CI 的 Secrets。
+仓库管理员在 Settings → Environments 配置 `release`，限制部署来源为 `main`，配置 required reviewer，再将以下凭据保存为该 Environment 的 Secrets。证书和私钥不应进入仓库、PR、日志或普通 CI 的 Secrets。
 
 | Secret | 内容 |
 | --- | --- |
@@ -67,6 +69,7 @@ Rill 支持维护者本机和受保护的 GitHub Actions 两种草稿准备入�
 | `APPLE_NOTARY_KEY_BASE64` | 可用于 `notarytool` 的团队 App Store Connect API `.p8`，Base64 编码 |
 | `APPLE_NOTARY_KEY_ID` | API Key ID |
 | `APPLE_NOTARY_ISSUER_ID` | 团队 API Issuer ID |
+| `APPLE_ICLOUD_PROFILE_BASE64` | 启用 iCloud 的分发构建所需，内容为 Base64 编码的 Developer ID 描述文件 |
 
 配置完成、候选代码与 `vMAJOR.MINOR.PATCH` 标签已在 `main` 上通过审核后，由维护者在 Actions → CD - Release 手动输入标签，或运行：
 
