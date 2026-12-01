@@ -270,14 +270,17 @@ public struct RecordCatalogManifest: Codable, Sendable, Equatable {
   public let nextMembershipOrdinal: UInt64
   public let recordOrder: [RecordID]
   public let collectionOrder: [RecordCollectionID]
+  public let captureRuleOrder: [RecordRouteRuleID]?
 
   public init(
-    nextMembershipOrdinal: UInt64, recordOrder: [RecordID], collectionOrder: [RecordCollectionID]
+    nextMembershipOrdinal: UInt64, recordOrder: [RecordID], collectionOrder: [RecordCollectionID],
+    captureRuleOrder: [RecordRouteRuleID]? = nil
   ) {
     schemaVersion = 4
     self.nextMembershipOrdinal = nextMembershipOrdinal
     self.recordOrder = recordOrder
     self.collectionOrder = collectionOrder
+    self.captureRuleOrder = captureRuleOrder
   }
 }
 

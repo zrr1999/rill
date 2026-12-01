@@ -21,10 +21,11 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 - Removing a membership never deletes its Record; global deletion is explicit.
 - Selection and consumption are independent policies. Stack, Queue, and List
   are only presets.
-- Capture routing creates one Record and the stable union of every matched
-  destination, unless the canonical payload matches an existing Record. A match
-  reuses the earliest Record: its SHA-256 selects candidates and exact payload
-  equality confirms them. Provenance and creation time stay with that Record.
+- Capture routing visits matching rules in their saved order and adds each
+  destination once. Older catalogs retain the order in which their rules load.
+  Capture creates a Record or reuses the earliest one with the same payload.
+  SHA-256 selects candidates and exact payload equality confirms a match.
+  Provenance and creation time stay with that Record.
   Missing destination memberships are added. A consumed membership in a requested
   destination becomes active and receives a new ordinal at the front of that
   collection. Edit and Replace still create a derived Record and are not folded
