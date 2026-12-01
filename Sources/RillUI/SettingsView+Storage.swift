@@ -5,6 +5,10 @@ import RillCore
 extension SettingsView {
   var localDataAndRetentionSection: some View {
     settingsDisclosure(.storage) {
+      if let sync = model.iCloudSync {
+        ICloudSyncSettingsView(model: sync, language: model.settings.language)
+        Divider()
+      }
       Picker(
         L10n.historySettingsText(.recordRetention, language: model.settings.language),
         selection: Binding(

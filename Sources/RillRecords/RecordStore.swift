@@ -493,7 +493,12 @@ public actor RecordStore {
   }
 
   public func deleteRecord(_ recordID: RecordID) async throws {
+    try await deleteRecord(recordID, publishMembershipEvents: true)
+  }
+
+  func deleteRecord(_ recordID: RecordID, publishMembershipEvents: Bool) async throws {
     try await ensureInitialized()
+    try Task.checkCancellation()
     guard graphState.recordsByID[recordID] != nil else { throw RecordStoreError.recordUnavailable }
     guard activeBufferOutput.flatMap({ bufferEntries[$0]?.recordID }) != recordID,
       !reuseLeases.values.contains(where: { $0.record.id == recordID })
@@ -521,7 +526,7 @@ public actor RecordStore {
     graphState.durableBlobReferencesByRecordID.removeValue(forKey: recordID)
     noteMutation()
     try await persistCurrentGraph(removingBufferEntries: removedBufferEntries)
-    if let removedRecord {
+    if publishMembershipEvents, let removedRecord {
       await publishCollectionEvents(
         removedMemberships.map {
           collectionEvent(.recordRemoved, membership: $0, record: removedRecord)
@@ -1244,9 +1249,10 @@ public actor RecordStore {
   }
 
   private func insertRecordWithoutPersistence(
-    _ draft: RecordDraft, encoded: Data, digest: Data, destinations: [RecordCollectionID]
+    _ draft: RecordDraft, encoded: Data, digest: Data, destinations: [RecordCollectionID], id: RecordID = RecordID()
   ) throws -> Record {
     let record = Record(
+      id: id,
       payload: draft.payload,
       provenance: draft.provenance,
       createdAt: draft.createdAt
@@ -1273,6 +1279,50 @@ public actor RecordStore {
       _ = try addMembershipWithoutPersistence(recordID: record.id, collectionID: collectionID)
     }
     return record
+  }
+
+  func clipboardHistoryHeader(_ id: RecordID) async throws -> RecordHeader? {
+    try await ensureInitialized()
+    return graphState.recordsByID[id]
+  }
+
+  // Cloud arrivals enter history only. They must not increment a local copy
+  // counter, reactivate a membership, or dispatch a collection automation.
+  func importClipboardHistory(_ remote: Record) async throws -> RecordID? {
+    try await ensureInitialized()
+    guard remote.provenance.source.kind == .systemClipboard, remote.payload.kind != .files
+    else { throw ICloudSyncError.invalidData }
+    if let existing = try await materializedRecord(remote.id) {
+      guard existing.payload == remote.payload, existing.provenance.source.kind == .systemClipboard
+      else { throw ICloudSyncError.conflict }
+      return existing.id
+    }
+    let encoded = try encodedPayload(remote.payload)
+    let digest = contentDigest(of: encoded)
+    let lookup = try await lookupExistingRecord(matching: remote.payload, digest: digest)
+    try await ensureInitialized()
+    try Task.checkCancellation()
+    if let match = lookup.match, let header = graphState.recordsByID[match] {
+      return header.provenance.source.kind == .systemClipboard ? match : nil
+    }
+    if let existing = graphState.recordsByID[remote.id] {
+      guard existing.contentDigest == digest, existing.provenance.source.kind == .systemClipboard
+      else { throw ICloudSyncError.conflict }
+      return existing.id
+    }
+    let draft = RecordDraft(payload: remote.payload, provenance: remote.provenance, createdAt: remote.createdAt)
+    try prepareNewRecordAdmission(draft, destinations: [])
+    storeContentDigests(lookup.digests)
+    _ = try insertRecordWithoutPersistence(draft, encoded: encoded, digest: digest, destinations: [], id: remote.id)
+    graphState.recordOrder.removeFirst()
+    let position =
+      graphState.recordOrder.firstIndex {
+        (graphState.recordsByID[$0]?.createdAt ?? .distantPast) <= remote.createdAt
+      } ?? graphState.recordOrder.endIndex
+    graphState.recordOrder.insert(remote.id, at: position)
+    noteMutation()
+    try await persistCurrentGraph()
+    return remote.id
   }
 
   private func prepareNewRecordAdmission(

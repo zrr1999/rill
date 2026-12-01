@@ -19,6 +19,7 @@ typedef struct {
 
 int rill_rime_open(const char *library, const char *user_data);
 void rill_rime_close(void);
+int rill_rime_sync_dictionaries(void);
 RillRimeSession rill_rime_create_session(void);
 void rill_rime_destroy_session(RillRimeSession session);
 int rill_rime_process_key(RillRimeSession session, int key, int modifiers);

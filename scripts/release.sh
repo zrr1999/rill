@@ -1509,6 +1509,20 @@ codesign --force --options runtime --timestamp \
   --sign "$RESOLVED_SIGN_IDENTITY" \
   "$SPEECH_WORKER_EXECUTABLE"
 
+if [[ -n "${RILL_ICLOUD_PROVISIONING_PROFILE:-}" ]]; then
+  cloud_profile="$APP_BUNDLE/Contents/embedded.provisionprofile"
+  /usr/bin/install -m 644 "$RILL_ICLOUD_PROVISIONING_PROFILE" "$cloud_profile"
+  security cms -D -i "$cloud_profile" -o "$RELEASE_TEMP_DIR/icloud-profile.plist"
+  codesign --display --extract-certificates="$RELEASE_TEMP_DIR/icloud-signer-" "$SPEECH_WORKER_EXECUTABLE"
+  cloud_environment=Development
+  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
+    cloud_environment=Production
+  fi
+  uv run --no-build --script "$SCRIPT_DIR/configure_icloud_signing.py" \
+    "$RELEASE_TEMP_DIR/icloud-profile.plist" "$ENTITLEMENTS" "$BUNDLE_ID" \
+    "$RELEASE_TEMP_DIR/icloud-signer-0" "$cloud_environment"
+fi
+
 info "签名外层应用..."
 uv run --no-build --script "$SCRIPT_DIR/assemble_input_method.py" \
   --sign-existing "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app" \

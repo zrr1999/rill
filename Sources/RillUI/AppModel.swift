@@ -9,6 +9,7 @@ import RillKnowledge
 @Observable
 public final class AppModel {
   public var inputMethod: InputMethodFeatureModel?
+  public var iCloudSync: ICloudSyncModel?
   static let vocabularyRulesSettingKey = AppSettingsCodec.vocabularyRulesSettingKey
   static let workflowLibrarySettingKey = AppSettingsCodec.workflowLibrarySettingKey
 
@@ -583,6 +584,7 @@ extension AppModel {
     guard hasBegunApplicationShutdown, !oldValue else { return }
     history.hasBegunApplicationShutdown = true
     corpusArchive.beginShutdown()
+    iCloudSync?.beginShutdown()
     settings.beginShutdown()
     voice.stopResourcePreparationForApplicationShutdown()
     workflowLibrary.cancelWorkflowExplanation()

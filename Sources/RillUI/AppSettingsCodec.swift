@@ -257,6 +257,8 @@ enum AppSettingsCodec {
   static func settingsSaveCategory(for key: AppSettingKey) -> SettingsSaveCategory? {
     switch key {
     case .inputMethodLearning: .input
+    case .iCloudSyncSettings: .privacy
+    case .iCloudClipboardCheckpoint, .iCloudVocabularyCheckpoint, .iCloudRimeCheckpoint: nil
     case .interfaceLanguage:
       .interface
     case .systemClipboardCaptureEnabled,

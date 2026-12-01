@@ -55,9 +55,15 @@ Search weights are stored under `~/Library/Application Support/Rill/Models/recor
 
 Downloaded ASR models remain under `~/Library/Application Support/Rill/Models/mlx-audio-swift`; synthesis models and Hugging Face download caches use their own Rill-managed model/cache directories. The ASR catalog currently requires approximately 1.01 GB for the 0.6B model or 2.46 GB for the 1.7B model, plus temporary download/cache space. Old sherpa-onnx directories can remain after an upgrade but are not the current recognition runtime. Removing the App does not automatically remove downloaded models or caches. Model weights do not contain the user's recordings or transcripts.
 
+### Optional iCloud sync
+
+Each Mac starts with clipboard history, personal vocabulary and learned input dictionaries turned off. Enabling a category uploads existing eligible content and future changes to this Apple Account’s private CloudKit database. Clipboard records include text or image bytes, creation time and source bundle identifier. Capture exclusions and sensitive-app rules apply. Vocabulary includes saved entries and the collection information needed to initialize their scope. Typing suggestions, typing statistics, file references, recordings, workflow history and credentials stay local. Rime exchanges only dictionary snapshots containing words and frequency information.
+
+Small values use CloudKit encrypted fields. Large values travel as encrypted CloudKit assets via a private temporary directory during upload. Local sync checkpoints use Rill’s encrypted settings store. Deleting synchronized clipboard history or a word propagates to other enabled Macs. A cloud deletion marker retains its opaque identifier to prevent an offline Mac from restoring the body. Turning a category off keeps existing copies. A changed Apple Account requires a new opt-in.
+
 ### Optional input method vocabulary suggestions
 
-The Rill input method runs in its own process. Its bundled default scheme works without Squirrel; importing an existing profile is optional and happens once. Rime stores its schemas, full personal userdb and language resources under `~/Library/Application Support/Rill/InputMethod/`, independently of Squirrel. Imported files are preserved locally; this version does not request Rime user-data synchronization or write Rill vocabulary back to Rime.
+The Rill input method runs in its own process. Its bundled default scheme works without Squirrel; importing an existing profile is optional and happens once. Rime stores its schemas, full personal userdb and language resources under `~/Library/Application Support/Rill/InputMethod/`, independently of Squirrel. Imported profiles stay local. The optional iCloud input dictionary switch exchanges Rime's learned-word snapshots. Rill vocabulary and Rime learning are independent.
 
 Typing suggestions are off by default and the allowed-app list starts empty. When enabled for an application, committed text (at most 2 KiB per event) crosses a nonblocking local Unix stream connection protected by a mode-0700 directory and mode-0600 socket files. Both peers verify the connected process audit token and require the expected application identity signed by the same Apple developer team. Disconnected or unverified peers receive no learning content; ad-hoc development builds keep typing available but do not enable this learning connection. The host checks the current authorization revision, client app, existing sensitive-app policy, secure-input state, event age and event ID. Disconnects drop events; reconnection never replays missed typing.
 
@@ -138,9 +144,15 @@ Rill 在用户的 Application Support 区域保存设置、剪贴板状态、运
 
 ASR 模型保存在 `~/Library/Application Support/Rill/Models/mlx-audio-swift`；语音合成模型和 Hugging Face 下载缓存使用各自的 Rill 模型／缓存目录。当前 ASR 目录中的 0.6B 模型约需 1.01 GB，1.7B 模型约需 2.46 GB，下载时还需要临时文件和缓存空间。升级后旧 sherpa-onnx 目录可能仍然存在，但当前识别不使用它。移除 App 不会自动删除模型和缓存；模型权重不包含用户录音或转写正文。
 
+### 可选的 iCloud 同步
+
+每台 Mac 的剪贴板历史、个人词汇、输入法学习词库默认分别关闭。开启某一项后，已有的合规数据及后续变化会上传到该 Apple 账户的 CloudKit 私有数据库。剪贴板同步文字、图片、创建时间和来源应用标识，沿用捕获排除和敏感应用规则。个人词汇包含已保存的词条和初始化其适用范围所需的集合信息。打字建议和统计、文件引用、录音、工作流历史及凭据保存在本机。输入法交换含词条和词频的 Rime 用户词典快照。
+
+小条目使用 CloudKit 加密字段，大条目通过私有临时目录作为 CloudKit 加密附件上传。同步进度保存在 Rill 的本地加密设置中。删除已同步的剪贴板记录或个人词条会传到其他已开启该项的 Mac。云端保留条目标识的删除标记，以便离线设备重新上线后应用删除。关闭开关会保留现有副本。切换 Apple 账户后需重新选择同步项目。
+
 ### 可选的输入法词汇建议
 
-Rill 输入法运行在独立进程中。随包的默认方案不依赖 Squirrel；导入已有配置是可选的，且只进行一次。Rime 把方案、完整的个人 userdb 和语言资源保存在 `~/Library/Application Support/Rill/InputMethod/`，与 Squirrel 相互独立。导入的文件只保留在本机；此版本不请求 Rime 用户数据同步，也不把 Rill 词汇写回 Rime。
+Rill 输入法运行在独立进程中。随包的默认方案不依赖 Squirrel；导入已有配置是可选的，且只进行一次。Rime 把方案、完整的个人 userdb 和语言资源保存在 `~/Library/Application Support/Rill/InputMethod/`，与 Squirrel 相互独立。导入的配置保存在本机。可单独开启 iCloud 输入法学习词库同步，交换 Rime 的用户词典快照。Rill 个人词汇与 Rime 学习独立管理。
 
 打字建议默认关闭，允许的 App 列表开始时为空。为某个 App 开启后，上屏文本（每次事件最多 2 KiB）通过非阻塞的本地 Unix 流连接传递。该连接由权限为 0700 的目录和 0600 的套接字文件保护。两端都核对接通进程的 audit token，并要求对端是由同一 Apple 开发者团队签名的预期应用身份。断开或未通过核验的对端不会收到学习内容；ad-hoc 开发构建仍可输入，但不会启用这条学习连接。宿主检查当前授权版本、客户端 App、既有敏感 App 策略、Secure Input 状态、事件时间和事件 ID。断开时丢弃事件；重新连接不会重放错过的输入。
 

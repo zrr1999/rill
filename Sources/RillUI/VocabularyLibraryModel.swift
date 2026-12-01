@@ -21,6 +21,30 @@ public final class VocabularyLibraryModel {
   private let settings: SettingsPersistenceModel
   private let source: VocabularyRuleSource
 
+  private struct CloudEntry: Codable {
+    let entry: VocabularyEntry
+    let collectionID: UUID
+    let collectionName: String
+    let collectionEnabled: Bool
+    let bindings: [VocabularyCollectionBinding]
+
+    // Local workflow bindings belong to the receiving Mac. Include the source
+    // defaults only to initialize a collection that does not exist there yet.
+    var fingerprint: String {
+      get throws {
+        try collectionID.uuidString + ICloudSyncEncoding.fingerprint(ICloudSyncEncoding.encode(entry))
+      }
+    }
+  }
+
+  private func durableLibrary() async throws {
+    await settings.writes.flush()
+    try Task.checkCancellation()
+    guard canEdit, !settings.isRestoringSettings,
+      !settings.hasUnsavedWrite(for: AppSettingsCodec.vocabularyLibrarySettingKey)
+    else { throw ICloudSyncError.notReady }
+  }
+
   private let didChange: @MainActor ([VocabularyCollectionBinding]) -> Void
 
   init(
@@ -324,4 +348,82 @@ public final class VocabularyLibraryModel {
     commit()
   }
 
+}
+
+extension VocabularyLibraryModel: ICloudSyncReplica {
+  public func contains(_ localID: String) async throws -> Bool {
+    try await durableLibrary()
+    return vocabularyCollections.contains { $0.entries.contains { $0.id.uuidString == localID } }
+  }
+
+  public func validateUpload(_ localID: String, fingerprint: String?) async throws {
+    if let fingerprint {
+      _ = try await read(localID, matching: fingerprint)
+    } else if try await contains(localID) {
+      throw ICloudSyncError.conflict
+    }
+  }
+
+  public func index() async throws -> [String: String] {
+    try await durableLibrary()
+    var index: [String: String] = [:]
+    for collection in vocabularyCollections {
+      for entry in collection.entries {
+        index[entry.id.uuidString] = try collection.id.uuidString + ICloudSyncEncoding.fingerprint(ICloudSyncEncoding.encode(entry))
+      }
+    }
+    return index
+  }
+
+  public func read(_ id: String, matching fingerprint: String) async throws -> Data {
+    try await durableLibrary()
+    for collection in vocabularyCollections {
+      if let entry = collection.entries.first(where: { $0.id.uuidString == id }) {
+        let item = CloudEntry(
+          entry: entry, collectionID: collection.id, collectionName: collection.name,
+          collectionEnabled: collection.enabled, bindings: vocabularyCollectionBindings.filter { $0.collectionID == collection.id })
+        guard try item.fingerprint == fingerprint else { throw ICloudSyncError.conflict }
+        return try ICloudSyncEncoding.encode(item)
+      }
+    }
+    throw ICloudSyncError.conflict
+  }
+
+  public func apply(_ body: Data?, id: String, localID: String?) async throws -> (id: String, fingerprint: String)? {
+    try await durableLibrary()
+    guard let uuid = UUID(uuidString: id) else { throw ICloudSyncError.invalidData }
+    guard let body else {
+      deleteVocabularyRule(uuid)
+      try await durableLibrary()
+      return nil
+    }
+    let item = try JSONDecoder().decode(CloudEntry.self, from: body)
+    guard item.entry.id == uuid, validatedEntry(item.entry) == item.entry,
+      !item.collectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      Set(item.bindings.map(\.id)).count == item.bindings.count,
+      item.bindings.allSatisfy({ $0.collectionID == item.collectionID })
+    else { throw ICloudSyncError.invalidData }
+    if !vocabularyCollections.contains(where: { $0.id == item.collectionID }) {
+      guard Set(item.bindings.map(\.id)).isDisjoint(with: vocabularyCollectionBindings.map(\.id))
+      else { throw ICloudSyncError.conflict }
+      vocabularyCollections.append(.init(id: item.collectionID, name: item.collectionName, enabled: item.collectionEnabled))
+      vocabularyCollectionBindings.append(contentsOf: item.bindings)
+    }
+    guard let target = vocabularyCollections.firstIndex(where: { $0.id == item.collectionID }) else { throw ICloudSyncError.invalidData }
+    if let old = vocabularyCollections.firstIndex(where: { $0.entries.contains(where: { $0.id == uuid }) }),
+      let position = vocabularyCollections[old].entries.firstIndex(where: { $0.id == uuid })
+    {
+      if old == target {
+        vocabularyCollections[target].entries[position] = item.entry
+      } else {
+        vocabularyCollections[old].entries.remove(at: position)
+        vocabularyCollections[target].entries.append(item.entry)
+      }
+    } else {
+      vocabularyCollections[target].entries.append(item.entry)
+    }
+    commit()
+    try await durableLibrary()
+    return (id, try item.fingerprint)
+  }
 }
