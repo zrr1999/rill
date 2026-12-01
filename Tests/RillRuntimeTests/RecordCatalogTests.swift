@@ -8,6 +8,59 @@ import XCTest
 @testable import RillRecords
 
 final class RecordCatalogTests: XCTestCase {
+  func testFirstBufferWriteCommitsDefaultCollectionsWithTheBuffer() async throws {
+    for reserve in [true, false] {
+      let database = try fixture().persistence
+      let store = RecordStore(persistence: database)
+      if reserve {
+        _ = try await store.reserveBufferInput(in: RecordBuffer.speechID)
+      } else {
+        try await store.updateBuffer(.init(name: "Saved", policy: .set))
+      }
+      let catalog = try await database.loadRecordCatalog()
+      XCTAssertEqual(catalog?.revision, 1)
+      XCTAssertEqual(catalog?.nodes.filter { $0.kind == .collection }.count, 2)
+      let reopened = RecordStore(persistence: database)
+      let snapshot = try await reopened.catalogSnapshot()
+      XCTAssertEqual(snapshot.collections.map(\.id), [RecordCollection.inboxID, RecordCollection.voiceInputID])
+    }
+  }
+
+  func testOlderBufferOnlyCatalogRestoresBothDefaultsAndRetainsTheUserBuffer() async throws {
+    let database = try fixture().persistence
+    let saved = RecordBuffer(name: "Saved", policy: .set)
+    try await RecordStore(persistence: database).updateBuffer(saved)
+    let loaded = try await database.loadRecordCatalog()
+    let before = try XCTUnwrap(loaded)
+    _ = try await database.commitRecordCatalog(
+      .init(
+        expectedRevision: before.revision, manifest: before.manifest, upserts: [],
+        removedKeys: before.nodes.filter { $0.kind == .collection }.map(\.key),
+        newPayloadBlobs: [], removedPayloadBlobIDs: []))
+    let reopened = RecordStore(persistence: database)
+    let buffer = try await reopened.bufferSnapshot()
+    XCTAssertTrue(buffer.buffers.contains { $0.buffer.id == saved.id })
+    let repaired = try await database.loadRecordCatalog()
+    XCTAssertEqual(repaired?.nodes.filter { $0.kind == .collection }.count, 2)
+    _ = try await RecordStore(persistence: database).catalogSnapshot()
+    let reread = try await database.loadRecordCatalog()
+    XCTAssertEqual(reread?.revision, repaired?.revision)
+
+    let healthy = try XCTUnwrap(reread)
+    let missingOne = try await database.commitRecordCatalog(
+      .init(
+        expectedRevision: healthy.revision, manifest: healthy.manifest, upserts: [],
+        removedKeys: ["collection/\(RecordCollection.inboxID)"], newPayloadBlobs: [], removedPayloadBlobIDs: []))
+    do {
+      _ = try await RecordStore(persistence: database).catalogSnapshot()
+      XCTFail("A partially missing collection catalog must still fail validation")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .persistenceUnavailable)
+    }
+    let stillIncomplete = try await database.loadRecordCatalog()
+    XCTAssertEqual(stillIncomplete?.revision, missingOne)
+  }
+
   func testCatalogSnapshotsKeepTheirValuesAcrossMetadataAndMembershipChanges() async throws {
     let store = RecordStore()
     let record = try await store.ingest(draft("snapshot"), into: [RecordCollection.inboxID])
