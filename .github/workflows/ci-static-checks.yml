@@ -59,65 +59,28 @@ jobs:
 
   codeql:
     name: CodeQL (${{ matrix.language }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.language == 'swift' && 90 || 45 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       security-events: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: actions
-            os: ubuntu-latest
-            build: none
-          - language: python
-            os: ubuntu-latest
-            build: none
-          - language: c-cpp
-            os: ubuntu-latest
-            build: none
-          - language: swift
-            os: macos-26
-            build: manual
+        language: [actions, python, c-cpp]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install locked development tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        if: matrix.language == 'swift'
-        with:
-          version: "2026.11.15"
-
-      - name: Restore Python and hook caches
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.language == 'swift'
-        with:
-          path: |
-            .artifacts/uv-cache
-            .artifacts/prek-cache
-          key: python-hooks-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('mise.lock', 'prek.toml', '**/uv.lock', 'scripts/**/*.py.lock') }}
-
-      - name: Resolve locked packages before tracing
-        if: matrix.language == 'swift'
-        run: |
-          swift package --scratch-path .artifacts/build/codeql --force-resolved-versions resolve
-          git diff --exit-code -- Package.resolved
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build }}
+          build-mode: none
           config: |
             paths-ignore:
               - tools/tests/semgrep_privacy.py
               - Sources/CRime/include/rime_api.h
               - Sources/CRime/include/rime_api_deprecated.h
-      - name: Build application sources with tracing
-        if: matrix.language == 'swift'
-        # CodeQL traces source compilation; this arena is never used for an App bundle.
-        # SwiftBuild's Metal resource compilation fails under the macOS tracer.
-        run: uv run --no-build --script scripts/build_driver.py build --build-system native --scratch-path .artifacts/build/codeql --arch arm64
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:${{ matrix.language }}

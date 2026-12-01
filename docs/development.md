@@ -67,7 +67,7 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 `Coverage` 作业负责采集覆盖率并上传到 Codecov。SonarQube Cloud 统一使用自动分析，通过 GitHub 集成读取源码并发布独立检查；源码与测试范围由根目录的 `.sonarcloud.properties` 配置。CI 和 CE 不再运行 SonarScanner，也不需要 `SONAR_TOKEN`。自动分析不接收覆盖率报告，覆盖率由 Codecov 和本地报告负责。
 
-[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 独立维护每周和手动触发的质量检查，包括结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现用的命令在各自的工作流步骤中。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
+[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现用的命令在各自的工作流步骤中。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
 
 ## GitHub Actions
 
@@ -83,7 +83,7 @@ Workflow 文件名和 job ID 使用小写 kebab-case。文件按职责使用 `ci
 
 jactionlint 本地离线检查 Git 可见的 workflow 和 action 文件，并实际运行 ShellCheck 与 Ruff；下载依赖中的第三方 action 不属于扫描输入。zizmor 继续检查安全规则。仓库 CE 在受信任的主分支执行严格在线审计，查询失败不能算作通过。CodeQL 分析 Swift、C、Python 与 Actions。Swift 源码分析使用独立的 native 构建目录，避开 tracer 与 SwiftBuild Metal 资源编译的冲突；这份分析产物不用于 App 装配，生产构建仍使用 SwiftBuild；`mise run audit:dependencies` 使用 OSV-Scanner 审计 Swift 锁定版本、精确 Git 提交和全部受 Git 跟踪的 uv 锁文件（`uv.lock` 和 `*.py.lock`）。
 
-仓库规则使用实际检查名称：[Policy - Check](../.github/workflows/policy-check.yml) 的检查是 `PR message`，[CI - Tests](../.github/workflows/ci-tests.yml) 的汇总检查是 `Release preflight`。后者要求范围判定、开发工具测试、所需的 tests / release lane 和 Record workload 检查成功，仅接受范围判定明确不需要运行的跳过项；失败、取消或缺少范围输出均阻断。[CI - Static Checks](../.github/workflows/ci-static-checks.yml) 保留 `Static checks` 名称作为汇总检查，要求文档与仓库检查、完整 CodeQL 矩阵及 Swift/Python 依赖审计全部成功；失败、取消或跳过均阻断。仓库规则同时要求各语言 CodeQL 和 `Dependency Vulnerabilities`，使尚未包含汇总逻辑的 PR 也受到安全门禁约束。修改检查名称时同步核对[当前仓库规则](https://github.com/zrr1999/rill/rules/23828255)，合并步骤见[发布文档](releasing.md#合并门禁)。
+仓库规则使用实际检查名称：[Policy - Check](../.github/workflows/policy-check.yml) 的检查是 `PR message`，[CI - Tests](../.github/workflows/ci-tests.yml) 的汇总检查是 `Release preflight`。后者要求范围判定、开发工具测试、所需的 tests / release lane 和 Record workload 检查成功，仅接受范围判定明确不需要运行的跳过项；失败、取消或缺少范围输出均阻断。[CI - Static Checks](../.github/workflows/ci-static-checks.yml) 的汇总检查 `Static checks` 要求文档与仓库检查、Actions、Python、C/C++ 的 CodeQL 分析及 Swift/Python 依赖审计全部成功。失败、取消或跳过均阻断。合并规则应同时要求这三项 CodeQL 检查和 `Dependency Vulnerabilities`。修改检查名称时同步核对[当前仓库规则](https://github.com/zrr1999/rill/rules/23828255)，合并步骤见[发布文档](releasing.md#合并门禁)。
 
 CodeQL job 成功表示分析完成；PR 的漏洞阻断由仓库规则中的 CodeQL 扫描结果要求负责，采用 GitHub 默认阈值：普通告警为 error，安全告警为 high 或 critical。GitHub 的[扫描结果规则](https://docs.github.com/en/code-security/concepts/code-scanning/merge-protection)不适用于 merge group，因此队列仍保留上述分析与依赖审计的必需检查。
 
