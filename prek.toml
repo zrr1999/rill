@@ -146,5 +146,5 @@ hooks = [
 repo = "https://github.com/scop/pre-commit-shfmt"
 rev = "v3.14.1-1"
 hooks = [
-  { id = "shfmt", name = "Shell script formatting", types = ["shell"], stages = ["pre-commit"], args = ["-d", "-i", "2", "-bn"] },
+  { id = "shfmt-src", alias = "shfmt", name = "Shell script formatting", types = ["shell"], stages = ["pre-commit"], args = ["-d", "-i", "2", "-bn"] },
 ]
