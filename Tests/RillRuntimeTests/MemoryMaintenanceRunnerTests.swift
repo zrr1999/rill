@@ -11,20 +11,31 @@ struct MemoryMaintenanceRunnerTests {
     let first = MaintenanceProviderProbe(), second = MaintenanceProviderProbe()
     let firstToken = ContextReferenceAuthorization(providerFingerprint: "first")
     let secondToken = ContextReferenceAuthorization(providerFingerprint: "second")
-    let poll = PausedMaintenancePoll()
-    let retired = AsyncStream<Void>.makeStream()
-    let runner = MemoryMaintenanceRunner(repository: repository, eligible: { await poll.check() }) {
-      if MonitorLifetime.current != nil {
-        return .init(authorization: firstToken, workflowIDs: [], consolidator: first)
+    let entered = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+    let runner = MemoryMaintenanceRunner(
+      repository: repository,
+      eligible: {
+        if DelayedMaintenancePoll.isPaused {
+          entered.continuation.finish()
+          for await _ in resume.stream {}
+        }
+        return true
       }
-      return .init(authorization: secondToken, workflowIDs: [], consolidator: second)
+    ) {
+      await repository.preparations == 0
+        ? .init(authorization: firstToken, workflowIDs: [], consolidator: first)
+        : .init(authorization: secondToken, workflowIDs: [], consolidator: second)
     }
-    let runA = Task {
-      await MonitorLifetime.$current.withValue(MonitorLifetime(retired.continuation)) { await runner.runIfEligible() }
-    }
+    let runA = Task { await runner.runIfEligible() }
     await first.waitUntilEntered()
-    let entered = await poll.pauseNext()
-    for await _ in entered {}
+    let id = try #require(await runner.operationID)
+    let oldCheck = Task {
+      await DelayedMaintenancePoll.$isPaused.withValue(true) {
+        await runner.checkEligibility(for: id, authorization: firstToken)
+      }
+    }
+    for await _ in entered.stream {}
     await first.release()
     await runA.value
     #expect(await repository.commits == 1)
@@ -32,9 +43,8 @@ struct MemoryMaintenanceRunnerTests {
 
     let runB = Task { await runner.runIfEligible() }
     await second.waitUntilEntered()
-    await poll.resume()
-    // The suspended monitor is the last task retaining A's task-local value.
-    for await _ in retired.stream {}
+    resume.continuation.finish()
+    #expect(await oldCheck.value == false)
     await second.release()
     await runB.value
     #expect(secondToken.isValid)
@@ -96,36 +106,8 @@ private actor MaintenanceActivityProbe {
   func setIdle(_ value: Bool) { idle = value }
 }
 
-private final class MonitorLifetime: Sendable {
-  @TaskLocal static var current: MonitorLifetime?
-  let retired: AsyncStream<Void>.Continuation
-  init(_ retired: AsyncStream<Void>.Continuation) { self.retired = retired }
-  deinit { retired.finish() }
-}
-
-private actor PausedMaintenancePoll {
-  private var entered: AsyncStream<Void>.Continuation?
-  private var pending: CheckedContinuation<Bool, Never>?
-
-  func pauseNext() -> AsyncStream<Void> {
-    let signal = AsyncStream<Void>.makeStream()
-    entered = signal.continuation
-    return signal.stream
-  }
-
-  func check() async -> Bool {
-    guard let entered else { return true }
-    self.entered = nil
-    return await withCheckedContinuation {
-      pending = $0
-      entered.finish()
-    }
-  }
-
-  func resume() {
-    pending?.resume(returning: true)
-    pending = nil
-  }
+private enum DelayedMaintenancePoll {
+  @TaskLocal static var isPaused = false
 }
 private actor MaintenanceProviderProbe: MemoryConsolidating {
   private(set) var entered = false
