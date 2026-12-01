@@ -48,7 +48,16 @@ SIGN_IDENTITY="Developer ID Application" \
 
 ### iCloud 同步签名
 
-在 Apple Developer 的 macOS App ID `dev.zrr.Rill` 上启用 CloudKit，关联 `iCloud.dev.zrr.Rill`。本地签名时，将匹配证书的描述文件绝对路径传入 `RILL_ICLOUD_PROVISIONING_PROFILE`。Apple Development 构建使用 Development 环境，对外分发使用授权发布证书的 Developer ID 描述文件和 Production 环境。省略描述文件的构建仅提供本地功能。
+在 Apple Developer 的 macOS App ID `dev.zrr.Rill` 上启用 CloudKit，关联 `iCloud.dev.zrr.Rill`。通过 `RILL_ICLOUD_PROVISIONING_PROFILE` 显式传入描述文件时，Apple Development 签名使用 Development 环境，Developer ID 签名使用 Production 环境。没有配置描述文件的构建仅提供本地功能。
+
+已登记的开发 Mac 也可以默认使用 Production。选择包含当前 Mac、授权本机开发证书和 Production 环境的开发描述文件，在本机仓库执行一次：
+
+```bash
+git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-Development.provisionprofile"
+./scripts/release.sh --install --validate-config
+```
+
+预检会显示选中的 CloudKit 环境。随后执行 `./scripts/release.sh --install` 即可安装。本设置供该仓库各工作树的 Apple Development 构建使用。显式传入描述文件优先，传入空的 `RILL_ICLOUD_PROVISIONING_PROFILE` 可临时构建本地功能版。运行 `git config --local --unset rill.icloudProductionProfile` 可取消默认值。
 
 从最终 DMG 复制 Rill.app 后，运行 `codesign -d --entitlements - --xml /Applications/Rill.app`。确认主 App 的 iCloud 服务为 `CloudKit`，容器为 `iCloud.dev.zrr.Rill`，环境为 `Production`。Apple 可在描述文件中用 `*` 授权服务，App 签名只声明实际使用的 `CloudKit`。
 

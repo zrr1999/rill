@@ -690,6 +690,49 @@ run_release_source_revalidation_case() {
   echo "PASS: source revalidation rejects drift after initial validation"
 }
 
+run_local_icloud_profile_case() {
+  local fixture="$TEST_ROOT/local-icloud"
+  git init -q "$fixture"
+  (
+    set --
+    # shellcheck source=/dev/null
+    source "$RELEASE_SCRIPT"
+    PROJECT_DIR="$fixture"
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Apple Development: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+
+    touch "$fixture/local profile" "$fixture/explicit"
+    git -C "$fixture" config --local rill.icloudProductionProfile "$fixture/local profile"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/local profile" && "$ICLOUD_ENVIRONMENT" == Production ]]
+
+    RILL_ICLOUD_PROVISIONING_PROFILE=explicit
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Development ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE=""
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/explicit"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Production ]]
+
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/missing"
+    if (resolve_icloud_signing) >/dev/null 2>&1; then
+      echo "FAIL: accepted a missing iCloud provisioning profile" >&2
+      exit 1
+    fi
+  )
+  PASSED=$((PASSED + 1))
+  echo "PASS: local Production profile and explicit signing overrides"
+}
+
 run_install_quit_policy_case
 run_orphaned_speech_worker_install_policy_case
 run_install_staging_verification_failure_case
@@ -701,5 +744,6 @@ run_first_install_concurrent_target_case
 run_existing_install_concurrent_identity_case
 run_release_index_flags_case
 run_release_source_revalidation_case
+run_local_icloud_profile_case
 
 echo "All $PASSED release safety tests passed."
