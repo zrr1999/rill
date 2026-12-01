@@ -274,15 +274,22 @@ struct HotwordSelectionTests {
     #expect(try fixture.select().status == .disabled)
   }
 
-  @Test func deadlineDoesNotRetryOrAcceptLateResults() async throws {
-    let fixture = HotwordFixture(timeout: .milliseconds(40))
-    let selected = try fixture.select()
-    selected.preparation?.recordingStarted()
-    await fixture.provider.waitForRequest()
-    await selected.preparation?.wait()
-    #expect(await fixture.provider.requests.count == 1)
+  @Test(arguments: [false, true])
+  func deadlineDoesNotRetryOrAcceptLateResults(expiresBeforeRequest: Bool) async throws {
+    let clock = HotwordDeadlineClock()
+    let timeout: Duration = expiresBeforeRequest ? .zero : .seconds(2)
+    let fixture = HotwordFixture(timeout: timeout, deadlineClock: clock)
+    let preparation = try #require(try fixture.select().preparation)
+    preparation.recordingStarted()
+    if !expiresBeforeRequest {
+      await fixture.provider.waitForRequest()
+      clock.advance(by: timeout)
+    }
+    await preparation.wait()
+    #expect(fixture.events.withLock { $0.last?.metadata["hotwordRankingOutcome"] } == "timeout")
+    #expect(await fixture.provider.requests.count == (expiresBeforeRequest ? 0 : 1))
+    if !expiresBeforeRequest { await fixture.provider.finish() }
     #expect(try fixture.select().status == .miss)
-    await fixture.provider.finish()
     await fixture.selection.shutdown()
   }
 
@@ -378,7 +385,7 @@ private final class HotwordFixture {
   let selection: HotwordSelection
   let options = SpeechRecognitionRequestOptions(modelID: "model-a", language: "Chinese")
 
-  init(timeout: Duration = .seconds(2)) {
+  init(timeout: Duration = .seconds(2), deadlineClock: any Clock<Duration> = ContinuousClock()) {
     context = hotwordContext()
     focus = HotwordFocus(context.focus)
     collections = [
@@ -395,7 +402,7 @@ private final class HotwordFixture {
       provider: provider, settings: credentials, privacy: privacy,
       currentFocus: { [focus] in focus.value },
       report: { [events] event in events.withLock { $0.append(DiagnosticEventSanitizer.sanitize(event)) } },
-      now: { [clock] in Date(timeIntervalSince1970: clock.withLock { $0 }) }, timeout: timeout)
+      now: { [clock] in Date(timeIntervalSince1970: clock.withLock { $0 }) }, timeout: timeout, deadlineClock: deadlineClock)
     try! credentials.setKey("unit-test-key")
     selection.configure(isEnabled: true)
   }
@@ -419,6 +426,23 @@ private final class HotwordFixture {
     await provider.waitForRequest()
     await provider.finish()
     await selected.preparation?.wait()
+  }
+}
+
+private struct HotwordDeadlineClock: Clock {
+  private let instant = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+  private let expiry = AsyncStream<Void>.makeStream()
+  var now: ContinuousClock.Instant { instant.withLock { $0 } }
+  let minimumResolution: Duration = .nanoseconds(1)
+
+  func sleep(until deadline: Instant, tolerance _: Duration?) async throws {
+    if now < deadline { for await _ in expiry.stream {} }
+    try Task.checkCancellation()
+  }
+
+  func advance(by duration: Duration) {
+    instant.withLock { $0 = $0.advanced(by: duration) }
+    expiry.continuation.finish()
   }
 }
 
