@@ -42,6 +42,7 @@ public final class HotwordSelection {
   private let currentFocus: @MainActor @Sendable () -> FocusSnapshot
   private let now: @Sendable () -> Date
   private let timeout: Duration
+  private let deadlineClock: any Clock<Duration>
   private let operations = BoundedOperation(maxConcurrentOperations: 1)
   private let report: @Sendable (DiagnosticEvent) async -> Void
   private var authorization: UUID?
@@ -57,7 +58,8 @@ public final class HotwordSelection {
     provider: any HotwordRankingProvider, settings: DecisionModelSettingsSource, privacy: PrivacyPolicySettingsSource,
     currentFocus: @escaping @MainActor @Sendable () -> FocusSnapshot,
     report: @escaping @Sendable (DiagnosticEvent) async -> Void = { _ in },
-    now: @escaping @Sendable () -> Date = Date.init, timeout: Duration = .seconds(2)
+    now: @escaping @Sendable () -> Date = Date.init, timeout: Duration = .seconds(2),
+    deadlineClock: any Clock<Duration> = ContinuousClock()
   ) {
     self.provider = provider
     self.settings = settings
@@ -66,6 +68,7 @@ public final class HotwordSelection {
     self.report = report
     self.now = now
     self.timeout = timeout
+    self.deadlineClock = deadlineClock
   }
 
   public func configure(isEnabled: Bool) {
@@ -161,7 +164,7 @@ public final class HotwordSelection {
     defer { monitor.cancel() }
     var outcome = "ready"
     do {
-      let scores = try await operations.run(timeout: timeout) { [self, provider] in
+      let scores = try await operations.run(timeout: timeout, clock: deadlineClock) { [self, provider] in
         guard
           await permitsRequest(
             authorization: authorization, policy: policy,
