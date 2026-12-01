@@ -11,7 +11,7 @@ public struct RecordStoreAction: OutputAction {
 
   public func execute(record: RecordDraft, context: ActionContext) async throws -> ActionResult {
     guard case .record(let collections, let buffer) = try context.configuration(for: id) else { return .failed("Record output configuration is invalid.") }
-    _ = try await ingestion.ingest(
+    let stored = try await ingestion.ingest(
       RecordCaptureEnvelope(
         draft: record,
         requestedCollectionIDs: collections,
@@ -21,7 +21,7 @@ public struct RecordStoreAction: OutputAction {
         draftInput: context.bufferDraftInput
       )
     )
-    return .storedRecord
+    return .storedRecord(stored.id)
   }
 }
 

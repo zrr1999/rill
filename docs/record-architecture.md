@@ -118,6 +118,10 @@ See [Architecture](architecture.md) for the dependency graph and state owners.
 
 ### Explicit recognition corrections
 
+Voice history retains the Record ID returned by the first successful store
+action. A correction for a repeated dictation derives from that Record and
+carries the correcting run's identity. Older history uses the original run provenance.
+
 `RecordStore.saveTextCorrection` resolves the original immutable text by exact Record ID or workflow run ID and creates a new user-derived Record. Collections expose the same correction editor as Activity, using the selected Record's current text and known application scope. Its original recognition collection and locale remain explicitly unknown; current membership does not establish recognition scope. This works even after the workflow history has expired or for text without a run ID. It preserves the source and its memberships. The correction has no collection membership, so saving it cannot trigger routing or repeat delivery. An operation ID makes retries idempotent; a deleted original is not resurrected. The workspace owns and drains the accepted write. Remembering vocabulary is a separate, scope-visible command.
 
 The quick panel tracks the latest catalog revision while a query is in flight. An initial stream snapshot does not restart that query. Before publishing, the page must cover the latest observed revision; restored comparison candidates must come from the same revision as the page. An older catalog snapshot cannot clear a collection selection made against a newer snapshot.
