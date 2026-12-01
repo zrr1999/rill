@@ -6,6 +6,52 @@ import Testing
 @testable import RillKnowledge
 
 struct MemoryMaintenanceRunnerTests {
+  @Test func retiredEligibilityCheckCannotCancelTheNextSession() async throws {
+    let repository = MaintenanceRepositoryProbe()
+    let first = MaintenanceProviderProbe(), second = MaintenanceProviderProbe()
+    let firstToken = ContextReferenceAuthorization(providerFingerprint: "first")
+    let secondToken = ContextReferenceAuthorization(providerFingerprint: "second")
+    let entered = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+    let runner = MemoryMaintenanceRunner(
+      repository: repository,
+      eligible: {
+        if DelayedMaintenancePoll.isPaused {
+          entered.continuation.finish()
+          for await _ in resume.stream {}
+        }
+        return true
+      }
+    ) {
+      await repository.preparations == 0
+        ? .init(authorization: firstToken, workflowIDs: [], consolidator: first)
+        : .init(authorization: secondToken, workflowIDs: [], consolidator: second)
+    }
+    let runA = Task { await runner.runIfEligible() }
+    await first.waitUntilEntered()
+    let id = try #require(await runner.operationID)
+    let oldCheck = Task {
+      await DelayedMaintenancePoll.$isPaused.withValue(true) {
+        await runner.checkEligibility(for: id, authorization: firstToken)
+      }
+    }
+    for await _ in entered.stream {}
+    await first.release()
+    await runA.value
+    #expect(await repository.commits == 1)
+    firstToken.revoke()
+
+    let runB = Task { await runner.runIfEligible() }
+    await second.waitUntilEntered()
+    resume.continuation.finish()
+    #expect(await oldCheck.value == false)
+    await second.release()
+    await runB.value
+    #expect(secondToken.isValid)
+    #expect(await repository.commits == 2)
+    await runner.shutdown()
+  }
+
   @Test func interruptedRequestDoesNotConsumeAnotherBudgetWhileItsSlotIsOccupied() async throws {
     let repository = MaintenanceRepositoryProbe()
     let provider = MaintenanceProviderProbe()
@@ -58,6 +104,10 @@ struct MemoryMaintenanceRunnerTests {
 private actor MaintenanceActivityProbe {
   var idle = false
   func setIdle(_ value: Bool) { idle = value }
+}
+
+private enum DelayedMaintenancePoll {
+  @TaskLocal static var isPaused = false
 }
 private actor MaintenanceProviderProbe: MemoryConsolidating {
   private(set) var entered = false

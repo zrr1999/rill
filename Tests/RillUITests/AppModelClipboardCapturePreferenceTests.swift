@@ -198,10 +198,9 @@ final class AppModelClipboardCapturePreferenceTests: XCTestCase {
 
     await store.setUnavailableKeys([])
     harness.model.retryUnavailableScalarSettings(in: .systemClipboard)
-    await waitUntil {
-      !harness.model.settings.isRetryingUnavailableScalarSettings(in: .systemClipboard)
-    }
+    await harness.model.settings.settingsReadTaskOwner.waitForActiveTask(in: .scalarSettingsRetry(.systemClipboard))
 
+    XCTAssertFalse(harness.model.settings.isRetryingUnavailableScalarSettings(in: .systemClipboard))
     XCTAssertTrue(harness.model.settings.systemClipboardCaptureEnabled)
     XCTAssertFalse(harness.model.settings.hasUnavailableScalarSettings(in: .systemClipboard))
     XCTAssertEqual(publishedEnabled, [false, false, true])
@@ -233,14 +232,7 @@ final class AppModelClipboardCapturePreferenceTests: XCTestCase {
   }
 
   private func waitUntilSettingsLoadFinishes(_ model: AppModel) async {
-    await waitUntil { !model.settings.isLoading }
-  }
-
-  private func waitUntil(_ predicate: @escaping @MainActor () -> Bool) async {
-    for _ in 0..<300 {
-      if predicate() { return }
-      await Task.yield()
-    }
-    XCTAssertTrue(predicate())
+    await model.settings.settingsReadTaskOwner.waitForActiveTask(in: .initialSettingsLoad)
+    XCTAssertFalse(model.settings.isLoading)
   }
 }

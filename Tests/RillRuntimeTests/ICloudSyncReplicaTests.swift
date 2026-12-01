@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RillCore
 import RillDomainTestSupport
@@ -101,5 +102,39 @@ struct ICloudSyncReplicaTests {
     let wrong = source.appendingPathComponent("sync/rill-" + firstID.uuidString.lowercased() + "/pinyin_simp.userdb.txt")
     try Data("#@/db_name\tother_dictionary\n".utf8).write(to: wrong)
     await #expect(throws: ICloudSyncError.self) { try await first.index() }
+  }
+
+  @Test(arguments: [false, true])
+  func dictionaryExchangeReleasesItsLockEvenWithAnInheritedDescriptor(actionThrows: Bool) throws {
+    enum ActionFailure: Error { case stopped }
+    let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: profile) }
+    try Data().write(to: profile.appendingPathComponent("installation.yaml"))
+    let exchange = RimeDictionaryExchange(profile: profile)
+    var inherited: Int32 = -1
+    defer { if inherited >= 0 { close(inherited) } }
+
+    func holdDescriptor() throws {
+      var lock = stat()
+      let status = lstat(exchange.directory.appendingPathComponent(".rill-exchange-lock").path, &lock)
+      guard status == 0 else { throw CocoaError(.fileReadUnknown) }
+      let existing = (0..<getdtablesize()).first { descriptor in
+        var file = stat()
+        return fstat(descriptor, &file) == 0 && file.st_dev == lock.st_dev && file.st_ino == lock.st_ino
+      }
+      guard let descriptor = existing else { throw CocoaError(.fileNoSuchFile) }
+      inherited = dup(descriptor)
+      guard inherited >= 0 else { throw CocoaError(.fileReadUnknown) }
+      #expect(throws: CocoaError(.fileLocking)) { try exchange.withLock {} }
+      if actionThrows { throw ActionFailure.stopped }
+    }
+
+    if actionThrows {
+      #expect(throws: ActionFailure.stopped) { try exchange.withLock(holdDescriptor) }
+    } else {
+      try exchange.withLock(holdDescriptor)
+    }
+    try exchange.withLock {}
   }
 }

@@ -5,11 +5,12 @@ import Testing
 @testable import RillProviders
 
 private actor RecordIngestionSpy: RecordIngestionSink {
+  let storedID = RecordID()
   private var envelopes: [RecordCaptureEnvelope] = []
 
   func ingest(_ envelope: RecordCaptureEnvelope) async throws -> RecordProjection {
     envelopes.append(envelope)
-    let record = Record(payload: envelope.draft.payload, provenance: envelope.draft.provenance)
+    let record = Record(id: storedID, payload: envelope.draft.payload, provenance: envelope.draft.provenance)
     return RecordProjection(
       record: record,
       metadata: RecordMetadata(recordID: record.id),
@@ -40,7 +41,7 @@ final class BuiltinActionReplacementTests: XCTestCase {
 
     let result = try await action.execute(record: draft, context: context)
 
-    XCTAssertEqual(result, .storedRecord)
+    XCTAssertEqual(result, .storedRecord(ingestion.storedID))
     let captured = await ingestion.captured()
     let envelope = try XCTUnwrap(captured.first)
     XCTAssertEqual(envelope.draft, draft)
@@ -67,6 +68,21 @@ final class BuiltinActionReplacementTests: XCTestCase {
         .unsupportedPayload(actionID: "text-only", payloadKind: .image)
       )
     }
+  }
+
+  func testOnlyPackagedVoiceOutputsTreatVoiceInputAsAPreference() async throws {
+    let ingestion = RecordIngestionSpy()
+    let action = RecordStoreAction(ingestion: ingestion)
+    var context = makeContext()
+    context.actionConfiguration = .record(collections: [RecordCollection.voiceInputID], buffer: false)
+    let draft = RecordDraft(payload: .text("voice"), provenance: .init(source: .init(kind: .workflow)))
+    for packaged in [false, true] {
+      context.workflow.properties.isBuiltin = packaged
+      _ = try await action.execute(record: draft, context: context)
+    }
+    let captures = await ingestion.captured()
+    XCTAssertEqual(captures.map(\.requestedCollectionIDs), [[RecordCollection.voiceInputID], [RecordCollection.voiceInputID]])
+    XCTAssertEqual(captures.map(\.optionalCollectionID), [nil, RecordCollection.voiceInputID])
   }
 }
 
