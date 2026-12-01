@@ -15,6 +15,7 @@ public struct RecordStoreAction: OutputAction {
       RecordCaptureEnvelope(
         draft: record,
         requestedCollectionIDs: collections,
+        optionalCollectionID: context.workflow.properties.isBuiltin && collections == [RecordCollection.voiceInputID] ? RecordCollection.voiceInputID : nil,
         bufferEntryID: buffer ? context.bufferEntryID : nil,
         recognitionText: context.bufferEntryID == nil && context.bufferDraftInput == nil ? nil : context.recognitionResult.rawText,
         draftInput: context.bufferDraftInput
