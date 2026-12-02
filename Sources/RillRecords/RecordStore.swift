@@ -1631,9 +1631,9 @@ extension RecordStore {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore,
         let catalog = try await catalogStore.loadRecordCatalog()
       {
-        try installCatalog(catalog)
+        let restoredCollections = try installCatalog(catalog)
         hasCatalogPersistence = true
-        try await installBuffers(from: catalog)
+        try await installBuffers(from: catalog, restoring: restoredCollections)
         return
       }
       switch try await persistence.loadRecordGraph() {
@@ -2067,7 +2067,7 @@ private extension RecordStore {
     }
   }
 
-  func installCatalog(_ catalog: RecordCatalogRead) throws {
+  func installCatalog(_ catalog: RecordCatalogRead) throws -> [RecordCatalogNode] {
     func values<T: Decodable>(_ kind: RecordCatalogNode.Kind, _ type: T.Type, id: (T) -> String) throws -> [T] {
       try catalog.nodes.filter { $0.kind == kind }.map { node in
         let value = try decoder.decode(type, from: node.value)
@@ -2090,12 +2090,24 @@ private extension RecordStore {
         header.preview.utf8.count <= 4_096
       else { throw RecordStoreError.invalidGraph }
     }
+    var collections = try values(.collection, RecordCollection.self, id: { $0.id.description })
+    var restoredCollections: [RecordCatalogNode] = []
+    // Older first buffer writes listed the two defaults without writing their nodes.
+    if catalog.manifest.schemaVersion == 4, catalog.manifest.nextMembershipOrdinal == 1,
+      catalog.manifest.collectionOrder == [RecordCollection.inboxID, RecordCollection.voiceInputID],
+      headers.isEmpty, catalog.nodes.allSatisfy({ [.buffer, .bufferEntry, .bufferClock].contains($0.kind) })
+    {
+      collections = [.inbox, .voiceInput]
+      restoredCollections = try collections.map {
+        .init(kind: .collection, id: $0.id.description, value: try encoder.encode($0))
+      }
+    }
     try install(
       InstalledGraph(
         records: headers,
         metadata: try values(.metadata, RecordMetadata.self, id: { $0.recordID.description }),
         activity: try values(.activity, RecordActivity.self, id: { $0.recordID.description }),
-        collections: try values(.collection, RecordCollection.self, id: { $0.id.description }),
+        collections: collections,
         memberships: try values(.membership, RecordMembership.self, id: { $0.id.description }),
         captureRules: try values(.captureRule, CaptureRouteRule.self, id: { $0.id.description }),
         deliveryRules: try values(.deliveryRule, DeliveryRouteRule.self, id: { $0.id.description }),
@@ -2108,6 +2120,7 @@ private extension RecordStore {
     graphState.collectionOrder = catalog.manifest.collectionOrder
     graphState.repositoryRevision = catalog.revision
     graphState.durableBlobReferencesByRecordID = references
+    return restoredCollections
   }
 
   private func markCatalogChange<K: RecordIdentifier>(_ kind: RecordCatalogNode.Kind, id: K) {
@@ -2750,17 +2763,21 @@ private extension RecordStore {
       let manifest = RecordCatalogManifest(
         nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder, collectionOrder: graphState.collectionOrder)
       var upserts = nodes
+      let initial = try hasCatalogPersistence ? nil : prepareCatalogMutation()
       if !buffersArePersisted {
         let changed = Set(nodes.map(\.key))
-        upserts += try bufferCatalogNodes().filter { !changed.contains($0.key) }
+        let initialNodes = try initial?.mutation.upserts ?? bufferCatalogNodes()
+        upserts += initialNodes.filter { !changed.contains($0.key) }
       }
       do {
         graphState.repositoryRevision = try await catalog.commitRecordCatalog(
           .init(
             expectedRevision: graphState.repositoryRevision, manifest: manifest, upserts: upserts,
-            removedKeys: removed.map { "bufferEntry/\($0)" }, newPayloadBlobs: [], removedPayloadBlobIDs: [],
+            removedKeys: removed.map { "bufferEntry/\($0)" }, newPayloadBlobs: initial?.mutation.newPayloadBlobs ?? [], removedPayloadBlobIDs: [],
             preservesManifest: buffersArePersisted && !bufferManifestNeedsUpgrade))
       } catch { throw RecordStoreError.persistenceUnavailable }
+      if let initial { graphState.durableBlobReferencesByRecordID = initial.references }
+      hasCatalogPersistence = true
       buffersArePersisted = true
       bufferManifestNeedsUpgrade = false
     }
@@ -2769,8 +2786,8 @@ private extension RecordStore {
     committedGraphState?.repositoryRevision = graphState.repositoryRevision
   }
 
-  func installBuffers(from catalog: RecordCatalogRead) async throws {
-    bufferManifestNeedsUpgrade = catalog.manifest.schemaVersion < 4
+  func installBuffers(from catalog: RecordCatalogRead, restoring collectionNodes: [RecordCatalogNode]) async throws {
+    bufferManifestNeedsUpgrade = catalog.manifest.schemaVersion < 4 || !collectionNodes.isEmpty
     if catalog.manifest.schemaVersion == 2 {
       migrateLegacyBuffers()
       try await commitBufferChanges()
@@ -2809,7 +2826,7 @@ private extension RecordStore {
       throw RecordStoreError.invalidGraph
     }
     var removed: [BufferEntryID] = []
-    var changed: [RecordCatalogNode] = []
+    var changed = collectionNodes
     let upgradeDate = currentDate()
     for var entry in entries {
       if entry.state == .preparing {
@@ -2879,9 +2896,6 @@ extension RecordStore {
   @discardableResult
   public func createBufferDraft(text: String = "", in bufferID: RecordBufferID = RecordBuffer.speechID) async throws -> BufferEntryID {
     try await awaitObservedBufferInputs()
-    // An empty user draft can precede the first Record. Its catalog must
-    // already contain the default collections before a restart can read it.
-    if persistence != nil, !hasCatalogPersistence { try await persistCurrentGraph() }
     guard buffersByID[bufferID] != nil else { throw BufferOutputError.unavailable }
     guard bufferEntries.count < RecordGraphLimits.maximumMemberships else { throw RecordStoreError.membershipLimitReached }
     let sequence = max(nextInputSequence, nextAllocatedInputSequence)
