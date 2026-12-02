@@ -5,7 +5,24 @@ public struct RecordHeader: Codable, Sendable, Equatable, Identifiable {
   public let id: RecordID
   public let kind: RecordPayloadKind
   public let byteCount: Int
-  public let preview: String
+  private static let previewByteLimit = 1_024
+  private let encodedPreview: String
+  private let previewEndsAtCharacterBoundary: Bool?
+  private enum CodingKeys: String, CodingKey {
+    case id, kind, byteCount, provenance, createdAt, contentDigest, previewEndsAtCharacterBoundary
+    case encodedPreview = "preview"
+  }
+
+  public var preview: String {
+    guard previewEndsAtCharacterBoundary != true, encodedPreview.utf8.count >= Self.previewByteLimit else {
+      return encodedPreview
+    }
+    // Older headers decoded a byte slice. Its last scalar can be synthetic and
+    // its last intact character can continue in the body beyond that slice.
+    let scalars = encodedPreview.unicodeScalars
+    let intact = scalars.last == "\u{FFFD}" ? String(scalars.dropLast()) : encodedPreview
+    return String(intact.dropLast())
+  }
   public let provenance: RecordProvenance
   public let createdAt: Date
   /// SHA-256 of the canonical payload bytes. Absent on catalogs stored before
@@ -16,19 +33,26 @@ public struct RecordHeader: Codable, Sendable, Equatable, Identifiable {
     id = record.id
     kind = record.payload.kind
     self.byteCount = byteCount
+    previewEndsAtCharacterBoundary = true
     switch record.payload {
     case .text(let text):
-      preview = String(
-        decoding: RecordTextFormatting.previewText(text).utf8.prefix(1_024), as: UTF8.self)
-    case .image: preview = ""
+      encodedPreview = Self.boundedPreview(RecordTextFormatting.previewText(text))
+    case .image: encodedPreview = ""
     case .files(let urls):
-      preview = String(
-        decoding: urls.map(\.lastPathComponent).joined(separator: ", ").utf8.prefix(1_024),
-        as: UTF8.self)
+      encodedPreview = Self.boundedPreview(urls.map(\.lastPathComponent).joined(separator: ", "))
     }
     provenance = record.provenance
     createdAt = record.createdAt
     self.contentDigest = contentDigest
+  }
+
+  private static func boundedPreview(_ text: String) -> String {
+    var remaining = Self.previewByteLimit
+    return String(
+      text.prefix { character in
+        remaining -= character.utf8.count
+        return remaining >= 0
+      })
   }
 
   public func withContentDigest(_ contentDigest: Data) -> RecordHeader {
@@ -55,7 +79,8 @@ public struct RecordHeader: Codable, Sendable, Equatable, Identifiable {
     self.id = id
     self.kind = kind
     self.byteCount = byteCount
-    self.preview = preview
+    self.encodedPreview = preview
+    self.previewEndsAtCharacterBoundary = true
     self.provenance = provenance
     self.createdAt = createdAt
     self.contentDigest = contentDigest
