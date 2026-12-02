@@ -848,22 +848,22 @@ public actor RecordStore {
     for envelope: RecordCaptureEnvelope
   ) async throws -> [RecordCollectionID] {
     try await ensureInitialized()
-    guard envelope.requestedCollectionIDs.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
+    var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
+    if let optional = envelope.optionalCollectionID, graphState.collectionsByID[optional] == nil {
+      result.removeAll { $0 == optional }
+    }
+    guard result.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
       throw RecordStoreError.collectionUnavailable
     }
-    var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
     for rule in graphState.captureRules
     where rule.isEnabled && rule.matcher.matches(envelope.draft.provenance) {
       for collectionID in rule.destinationCollectionIDs where !result.contains(collectionID) {
         result.append(collectionID)
       }
     }
-    if result.isEmpty {
-      result = [
-        envelope.draft.provenance.source.kind == .voiceInput
-          ? RecordCollection.voiceInputID
-          : RecordCollection.inboxID
-      ]
+    if result.isEmpty, envelope.requestedCollectionIDs.isEmpty {
+      let fallback = envelope.draft.provenance.source.kind == .voiceInput ? RecordCollection.voiceInputID : RecordCollection.inboxID
+      if graphState.collectionsByID[fallback] != nil { result.append(fallback) }
     }
     guard result.count <= RecordGraphLimits.maximumRouteCollections else {
       throw RecordStoreError.routeCollectionLimitReached
