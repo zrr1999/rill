@@ -162,6 +162,14 @@ final class LegacyClipboardMigrationTests: XCTestCase {
         imageBlobs: [wrongBlob]
       )
     )
+    var repeated = state
+    repeated.items += state.items
+    XCTAssertThrowsError(try LegacyClipboardMigration.decodeAndMigrate(metadata: JSONEncoder().encode(repeated), imageBlobs: [])) {
+      XCTAssertEqual($0 as? RecordStoreError, .invalidGraph)
+    }
+    XCTAssertThrowsError(try LegacyClipboardMigration.decodeAndMigrate(metadata: JSONEncoder().encode(state), imageBlobs: [wrongBlob, wrongBlob])) {
+      XCTAssertEqual($0 as? RecordStoreError, .invalidGraph)
+    }
   }
 }
 
