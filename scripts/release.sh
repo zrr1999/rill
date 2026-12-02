@@ -979,6 +979,27 @@ is_developer_id_application_identity() {
   [[ "$1" == "Developer ID Application: "* ]]
 }
 
+resolve_icloud_signing() {
+  ICLOUD_PROFILE="${RILL_ICLOUD_PROVISIONING_PROFILE-}"
+  ICLOUD_ENVIRONMENT=Development
+  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
+    ICLOUD_ENVIRONMENT=Production
+  elif [[ "$RESOLVED_SIGN_IDENTITY_NAME" == "Apple Development: "* && -z "${RILL_ICLOUD_PROVISIONING_PROFILE+x}" ]]; then
+    ICLOUD_PROFILE="$(git -C "$PROJECT_DIR" config --local --path --default '' --get rill.icloudProductionProfile)"
+    ICLOUD_ENVIRONMENT=Production
+  fi
+
+  if [[ -z "$ICLOUD_PROFILE" ]]; then
+    info "未配置 iCloud 描述文件，此构建仅提供本地功能"
+    return
+  fi
+  if [[ "$ICLOUD_PROFILE" != /* ]]; then
+    ICLOUD_PROFILE="$PROJECT_DIR/$ICLOUD_PROFILE"
+  fi
+  [[ -f "$ICLOUD_PROFILE" && -r "$ICLOUD_PROFILE" ]] || error "无法读取 iCloud 描述文件：$ICLOUD_PROFILE"
+  info "CloudKit 环境: $ICLOUD_ENVIRONMENT"
+}
+
 validate_release_configuration() {
   local requested_identity="$SIGN_IDENTITY"
 
@@ -1036,6 +1057,7 @@ validate_release_configuration() {
   if $DO_NOTARIZE && ! is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
     error "公证发布只能使用 Developer ID Application；当前身份为 '$RESOLVED_SIGN_IDENTITY_NAME'"
   fi
+  resolve_icloud_signing
 
   require_command codesign
   require_command ditto
@@ -1509,18 +1531,14 @@ codesign --force --options runtime --timestamp \
   --sign "$RESOLVED_SIGN_IDENTITY" \
   "$SPEECH_WORKER_EXECUTABLE"
 
-if [[ -n "${RILL_ICLOUD_PROVISIONING_PROFILE:-}" ]]; then
+if [[ -n "$ICLOUD_PROFILE" ]]; then
   cloud_profile="$APP_BUNDLE/Contents/embedded.provisionprofile"
-  /usr/bin/install -m 644 "$RILL_ICLOUD_PROVISIONING_PROFILE" "$cloud_profile"
+  /usr/bin/install -m 644 "$ICLOUD_PROFILE" "$cloud_profile"
   security cms -D -i "$cloud_profile" -o "$RELEASE_TEMP_DIR/icloud-profile.plist"
   codesign --display --extract-certificates="$RELEASE_TEMP_DIR/icloud-signer-" "$SPEECH_WORKER_EXECUTABLE"
-  cloud_environment=Development
-  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
-    cloud_environment=Production
-  fi
   uv run --no-build --script "$SCRIPT_DIR/configure_icloud_signing.py" \
     "$RELEASE_TEMP_DIR/icloud-profile.plist" "$ENTITLEMENTS" "$BUNDLE_ID" \
-    "$RELEASE_TEMP_DIR/icloud-signer-0" "$cloud_environment"
+    "$RELEASE_TEMP_DIR/icloud-signer-0" "$ICLOUD_ENVIRONMENT"
 fi
 
 info "签名外层应用..."
