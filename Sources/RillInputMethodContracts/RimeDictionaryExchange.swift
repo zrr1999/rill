@@ -35,6 +35,8 @@ public struct RimeDictionaryExchange: Sendable {
     guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
     defer { close(fd) }
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CocoaError(.fileLocking) }
+    // A descriptor inherited across fork can outlive this operation.
+    defer { _ = flock(fd, LOCK_UN) }
     return try action()
   }
 
