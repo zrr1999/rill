@@ -1,6 +1,6 @@
 # Record architecture
 
-Status: accepted, Record catalog v4 / SQLite schema 14.
+Status: accepted, Record catalog v4 / SQLite schema 15.
 
 ## Decision
 
@@ -11,6 +11,11 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 ## Invariants
 
 - A Record payload never changes. Edit and Replace create a derived Record.
+- A spoken utterance's audio and recognition text are an immutable fact,
+  committed in their own transaction before the catalog transaction. The same
+  run keeps the first audio and text. If the process dies before the catalog
+  commit, the next open appends that fact into the catalog once. A failed
+  insertion does not remove the fact or a payload that already committed.
 - An editable pending draft belongs to a buffer entry, not the Record. Sending
   commits a derived Record and replaces that exact entry without changing its
   sequence, memberships or capture routes. See [draft contracts](continuous-output.md#editable-drafts).
@@ -64,7 +69,7 @@ Visible file rows read metadata and request cancellable Quick Look thumbnails. F
 
 ## Persistence and migration
 
-SQLite schema 14 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext.
+SQLite schema 15 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext. Spoken audio and its recognition text live in `voice_utterance_facts`, sealed separately and committed before the catalog transaction that publishes the Record. A failed catalog commit leaves that fact in place. Each fact keeps at most 32 MiB of audio.
 
 Startup key checks inspect a stable private copy of the database and its SQLite sidecars. SQLite may recreate missing WAL sidecars in that disposable copy after a clean shutdown; inspection leaves the live files unchanged. Existing key bindings and authenticated schema floors must still validate before persistent storage becomes available.
 

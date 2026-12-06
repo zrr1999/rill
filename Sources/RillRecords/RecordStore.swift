@@ -99,6 +99,10 @@ public enum RecordCollectionReferenceResolution: Sendable, Equatable {
 /// Single owner of the local Record graph, membership leases, and persistence
 /// CAS coordinate. Records are immutable; every mutating command touches only
 /// metadata, activity, membership, collection, or route state.
+private enum VoiceFactRecoveryScope {
+  @TaskLocal static var isActive = false
+}
+
 public actor RecordStore {
   private struct GraphState {
     var recordsByID: [RecordID: RecordHeader] = [:]
@@ -241,7 +245,7 @@ public actor RecordStore {
   }
 
   private func ensureInitialized(waitForWrites: Bool = true) async throws {
-    if !isInitialized {
+    if !isInitialized, !VoiceFactRecoveryScope.isActive {
       if isInitializing {
         await withCheckedContinuation { continuation in
           initializationWaiters.append(continuation)
@@ -249,6 +253,15 @@ public actor RecordStore {
       } else {
         isInitializing = true
         await loadPersistedGraph()
+        if initializationError == nil {
+          do {
+            try await VoiceFactRecoveryScope.$isActive.withValue(true) {
+              try await recoverUncatalogedVoiceFacts()
+            }
+          } catch {
+            initializationError = .persistenceUnavailable
+          }
+        }
         isInitializing = false
         isInitialized = true
         let waiters = initializationWaiters
@@ -317,6 +330,17 @@ public actor RecordStore {
     return try await projection(for: id)
   }
 
+  /// The utterance written before the catalog transaction. Nil when this run was not spoken audio.
+  public func voiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
+    try await ensureInitialized()
+    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else { return nil }
+    do {
+      return try await catalogStore.loadVoiceUtteranceFact(runID: runID)
+    } catch {
+      throw RecordStoreError.persistenceUnavailable
+    }
+  }
+
   /// A local correction is a new immutable, history-only Record. It neither
   /// changes the original nor emits collection events that could deliver it.
   public func saveTextCorrection(
@@ -382,7 +406,8 @@ public actor RecordStore {
     _ draft: RecordDraft,
     into destinationCollectionIDs: [RecordCollectionID],
     fulfilling bufferEntryID: BufferEntryID? = nil,
-    recognitionText: String? = nil
+    recognitionText: String? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) async throws -> RecordProjection {
     try await ensureInitialized()
     if let bufferEntryID {
@@ -404,6 +429,8 @@ public actor RecordStore {
       }
     if let textDraft { try validateBufferDraft(textDraft) }
     let digest = contentDigest(of: encoded)
+    let voiceFact = try makeVoiceUtteranceFact(
+      draft: draft, destinations: destinations, capture: voiceCapture)
     if !isDerivedCapture(draft.provenance) {
       let lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
       try await ensureInitialized()
@@ -412,6 +439,7 @@ public actor RecordStore {
       }
       if let textDraft { try validateBufferDraft(textDraft) }
       if let match = lookup.match {
+        if let voiceFact { try await commitDurableVoiceFact(voiceFact) }
         return try await reuseRecord(
           match,
           destinations: destinations,
@@ -434,7 +462,7 @@ public actor RecordStore {
         id: $0, recordID: record.id, state: .ready,
         draft: textDraft, enqueuedAt: bufferEntries[$0]?.enqueuedAt ?? currentDate())
     }
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact)
     guard let projection = try await projection(for: record.id) else {
       throw RecordStoreError.invalidGraph
     }
@@ -1263,6 +1291,66 @@ public actor RecordStore {
     provenance.derivedFrom != nil || provenance.supersedes != nil
   }
 
+  private func makeVoiceUtteranceFact(
+    draft: RecordDraft,
+    destinations: [RecordCollectionID],
+    capture: VoiceUtteranceCapture?
+  ) throws -> VoiceUtteranceFact? {
+    guard let capture, !isDerivedCapture(draft.provenance) else { return nil }
+    guard case .text(let payloadText) = draft.payload, let runID = draft.provenance.workflowRunID else {
+      throw RecordStoreError.invalidGraph
+    }
+    let audio: Data
+    do {
+      audio = try VoiceUtteranceFact.audioBytes(from: capture.audio)
+    } catch {
+      throw RecordStoreError.persistenceUnavailable
+    }
+    guard audio.count <= VoiceUtteranceFact.maximumAudioByteCount,
+      payloadText.utf8.count <= storageLimits.maximumTextUTF8ByteCount,
+      capture.recognitionText.utf8.count <= storageLimits.maximumTextUTF8ByteCount
+    else { throw RecordStoreError.payloadLimitReached }
+    return VoiceUtteranceFact(
+      runID: runID,
+      recognitionText: capture.recognitionText,
+      payloadText: payloadText,
+      audio: audio,
+      format: capture.audio.format,
+      durationSeconds: capture.audio.durationSeconds,
+      createdAt: draft.createdAt,
+      provenance: draft.provenance,
+      collectionIDs: destinations
+    )
+  }
+
+  private func commitDurableVoiceFact(_ fact: VoiceUtteranceFact) async throws {
+    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else {
+      throw RecordStoreError.persistenceUnavailable
+    }
+    do {
+      try await catalogStore.commitVoiceUtteranceFact(fact)
+    } catch {
+      throw RecordStoreError.persistenceUnavailable
+    }
+  }
+
+  /// Facts committed before a catalog transaction that never landed become records, once.
+  private func recoverUncatalogedVoiceFacts() async throws {
+    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else { return }
+    let runIDs = try await catalogStore.voiceUtteranceFactRunIDs()
+    guard !runIDs.isEmpty else { return }
+    let known = Set(graphState.recordsByID.values.compactMap(\.provenance.workflowRunID))
+    for runID in runIDs where !known.contains(runID) {
+      guard let fact = try await catalogStore.loadVoiceUtteranceFact(runID: runID) else { continue }
+      guard fact.provenance.workflowRunID == fact.runID else { throw RecordStoreError.invalidGraph }
+      let destinations = fact.collectionIDs.filter { graphState.collectionsByID[$0] != nil }
+      _ = try await ingest(
+        RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt),
+        into: destinations
+      )
+    }
+  }
+
   private func insertRecordWithoutPersistence(
     _ draft: RecordDraft, encoded: Data, digest: Data, destinations: [RecordCollectionID], id: RecordID = RecordID()
   ) throws -> Record {
@@ -1817,7 +1905,8 @@ extension RecordStore {
 
   private func persistCurrentGraph(
     fulfilling bufferEntry: BufferEntry? = nil,
-    removingBufferEntries removedBufferEntries: [BufferEntryID] = []
+    removingBufferEntries removedBufferEntries: [BufferEntryID] = [],
+    voiceFact: VoiceUtteranceFact? = nil
   ) async throws {
     precondition(!isPersistingGraph, "Record graph writes must be serialized.")
     isPersistingGraph = true
@@ -1835,6 +1924,9 @@ extension RecordStore {
     }
     do {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore {
+        if let voiceFact {
+          try await catalogStore.commitVoiceUtteranceFact(voiceFact)
+        }
         let prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
         graphState.repositoryRevision = try await catalogStore.commitRecordCatalog(prepared.mutation)
         graphState.durableBlobReferencesByRecordID = prepared.references
@@ -1842,6 +1934,7 @@ extension RecordStore {
         buffersArePersisted = true
         bufferManifestNeedsUpgrade = false
       } else {
+        if voiceFact != nil { throw RecordStoreError.persistenceUnavailable }
         let prepared = try preparePersistenceWrite()
         graphState.repositoryRevision = try await persistence.replaceRecordGraph(with: prepared.snapshot)
         graphState.durableBlobReferencesByRecordID = prepared.referencesByRecordID
@@ -3067,7 +3160,10 @@ extension RecordStore {
 
   /// ASR history and its bound draft update commit together, without capture routing.
   public func ingestBufferDictation(
-    _ capture: RecordDraft, recognitionText: String, for intent: BufferDraftInputIntent
+    _ capture: RecordDraft,
+    recognitionText: String,
+    for intent: BufferDraftInputIntent,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) async throws -> RecordProjection {
     try await ensureInitialized()
     guard let runID = capture.provenance.workflowRunID, let text = capture.payload.textValue,
@@ -3081,13 +3177,14 @@ extension RecordStore {
     }
     let suggestion = BufferDraftSuggestion(id: runID, text: text, recognitionText: recognitionText)
     let entry = try bufferEntryReceiving(suggestion, for: intent)
+    let voiceFact = try makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
     try prepareNewRecordAdmission(capture, destinations: [])
     let encoded = try encodedPayload(capture.payload)
     let record = try insertRecordWithoutPersistence(
       capture, encoded: encoded,
       digest: contentDigest(of: encoded), destinations: [])
     noteMutation()
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact)
     guard let projection = try await projection(for: record.id) else { throw RecordStoreError.invalidGraph }
     return projection
   }

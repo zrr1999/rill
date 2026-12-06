@@ -5310,7 +5310,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     guard
       sqlite3_exec(
         database,
-        "DROP TABLE IF EXISTS record_catalog_nodes; DROP TABLE IF EXISTS context_memories; DROP TABLE IF EXISTS context_memory_sources; DROP TABLE IF EXISTS context_memory_exclusions; DROP TABLE IF EXISTS context_memory_control; DROP TABLE rill_authenticated_schema_floor;",
+        "DROP TABLE IF EXISTS record_catalog_nodes; DROP TABLE IF EXISTS context_memories; DROP TABLE IF EXISTS context_memory_sources; DROP TABLE IF EXISTS context_memory_exclusions; DROP TABLE IF EXISTS context_memory_control; DROP TABLE IF EXISTS voice_utterance_facts; DROP TABLE rill_authenticated_schema_floor;",
         nil,
         nil,
         nil

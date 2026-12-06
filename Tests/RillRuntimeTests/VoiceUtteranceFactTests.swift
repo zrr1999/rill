@@ -1,0 +1,326 @@
+import AppKit
+import XCTest
+
+@testable import RillCore
+@testable import RillPersistence
+@testable import RillPlatform
+@testable import RillProviders
+@testable import RillRecords
+@testable import RillWorkflows
+
+final class VoiceUtteranceFactTests: XCTestCase {
+  func testVoiceFactIsOnDiskBeforeCatalogCommitAndRecoversOnce() async throws {
+    let fixture = try makeFixture()
+    let runID = UUID()
+    let audio = Data([9, 8, 7, 6, 5, 4])
+    let audioURL = fixture.directory.appendingPathComponent("utterance.wav")
+    try audio.write(to: audioURL, options: .withoutOverwriting)
+    let capture = VoiceUtteranceCapture(
+      recognitionText: "识别结果",
+      audio: try CapturedAudio(
+        durationSeconds: 0.4,
+        format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
+        fileURL: audioURL
+      )
+    )
+    let spoken = voiceDraft(runID: runID, text: "落地这一次")
+    let cutoff = CatalogCommitCutoff(base: fixture.store)
+    let killed = RecordStore(persistence: cutoff)
+
+    do {
+      _ = try await killed.ingest(
+        spoken, into: [RecordCollection.voiceInputID], voiceCapture: capture)
+      XCTFail("The catalog transaction must not commit")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .persistenceUnavailable)
+    }
+
+    let visibleBeforeCatalogCommit = await cutoff.factVisibleBeforeCatalogCommit
+    XCTAssertEqual(visibleBeforeCatalogCommit?.audio, audio)
+    XCTAssertEqual(visibleBeforeCatalogCommit?.recognitionText, "识别结果")
+    XCTAssertEqual(visibleBeforeCatalogCommit?.payloadText, "落地这一次")
+    XCTAssertEqual(visibleBeforeCatalogCommit?.runID, runID)
+
+    let witness = try reopen(fixture)
+    let fact = try await witness.loadVoiceUtteranceFact(runID: runID)
+    XCTAssertEqual(fact?.audio, audio)
+    XCTAssertEqual(fact?.recognitionText, "识别结果")
+    XCTAssertEqual(fact?.payloadText, "落地这一次")
+    XCTAssertNil(try await witness.loadRecordCatalog())
+
+    let recovered = RecordStore(persistence: witness)
+    let first = try await spokenRecord(in: recovered, text: "落地这一次", runID: runID)
+    let restarted = RecordStore(persistence: try reopen(fixture))
+    let second = try await spokenRecord(in: restarted, text: "落地这一次", runID: runID)
+    XCTAssertEqual(first.record.id, second.record.id)
+    XCTAssertEqual(try await restarted.catalogSnapshot().records.count, 1)
+    let reopenedFact = try await restarted.voiceUtteranceFact(runID: runID)
+    XCTAssertEqual(reopenedFact?.audio, audio)
+    XCTAssertEqual(reopenedFact?.recognitionText, "识别结果")
+
+    _ = try await restarted.ingest(
+      spoken, into: [RecordCollection.voiceInputID], voiceCapture: capture)
+    XCTAssertEqual(try await restarted.catalogSnapshot().records.count, 1)
+    XCTAssertEqual(
+      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
+
+    var rewritten = spoken
+    rewritten.payload = .text("另一句")
+    do {
+      _ = try await restarted.ingest(
+        rewritten, into: [RecordCollection.voiceInputID], voiceCapture: capture)
+      XCTFail("A stored utterance cannot change its text")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .persistenceUnavailable)
+    }
+    XCTAssertEqual(
+      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
+    XCTAssertEqual(try await restarted.voiceUtteranceFact(runID: runID)?.audio, audio)
+    XCTAssertEqual(try await restarted.voiceUtteranceFact(runID: runID)?.payloadText, "落地这一次")
+
+    let membership = try XCTUnwrap(second.memberships.first)
+    let derived = try await restarted.replace(
+      membershipID: membership.id,
+      expectedRevision: membership.revision,
+      with: .text("改写")
+    )
+    XCTAssertNotEqual(derived.record.id, first.record.id)
+    XCTAssertEqual(derived.record.payload, .text("改写"))
+    XCTAssertEqual(
+      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
+  }
+
+  func testPermissionDeniedInsertionKeepsTheSpokenUtterance() async throws {
+    try await assertFailedInsertionKeepsUtterance(accessibilityGranted: false, activateFocus: true)
+  }
+
+  func testFocusLossInsertionKeepsTheSpokenUtterance() async throws {
+    try await assertFailedInsertionKeepsUtterance(accessibilityGranted: true, activateFocus: false)
+  }
+
+  private func assertFailedInsertionKeepsUtterance(
+    accessibilityGranted: Bool,
+    activateFocus: Bool
+  ) async throws {
+    let fixture = try makeFixture()
+    let runID = UUID()
+    let audio = Data("spoken-audio".utf8)
+    let capture = try CapturedAudio(
+      durationSeconds: 0.2,
+      format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
+      inlineData: audio
+    )
+    let store = RecordStore(persistence: fixture.store)
+    let workflow = voiceWorkflow()
+    let focus = FocusSnapshot(
+      applicationName: "Editor",
+      bundleIdentifier: "com.example.Editor",
+      processIdentifier: 42,
+      focusedRole: "AXTextArea",
+      selectedText: "",
+      secureInput: false
+    )
+    let context = ContextSnapshot(
+      focus: focus,
+      clipboard: SystemClipboardSnapshot(plainText: "", changeCount: 0)
+    )
+    let recognition = RecognitionResult(rawText: "已说的话", bestText: "已说的话")
+    let references = [
+      OutputActionReference(
+        id: RecordActionID.store,
+        configuration: WorkflowOutputParameters(collections: [RecordCollection.voiceInputID.rawValue])
+      ),
+      OutputActionReference(id: RecordActionID.focusedApplicationInsert),
+    ]
+    let plan = WorkflowPlan(
+      setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: "test.recognizer")),
+      process: WorkflowProcessPhase(steps: [WorkflowProcessStep(kind: .recognizeSpeech)]),
+      output: WorkflowOutputPhase(actions: references)
+    )
+    let resolved = ResolvedWorkflowPlan(
+      outputConfigurations: try references.map(WorkflowActionConfiguration.init),
+      steps: [],
+      declaration: plan,
+      recognizerID: "test.recognizer",
+      recognitionHints: .empty,
+      replacementRules: [],
+      activeVocabularyCollectionCount: 0,
+      validHotwordCount: 0,
+      omittedHotwordCount: 0,
+      rejectedHotwordCount: 0,
+      recognizerAcceptsHotwords: false
+    )
+    let session = WorkflowRunSession(
+      runID: runID,
+      workflow: workflow,
+      trigger: .hotkey,
+      contextSnapshot: context,
+      recognitionOptions: SpeechRecognitionRequestOptions(),
+      resolvedPlan: resolved,
+      startedAt: Date(timeIntervalSince1970: 20),
+      receiptIsActive: false
+    )
+    let pasteboard = await MainActor.run { SystemClipboardPort() }
+    let engine = TextInjectionEngine(
+      pasteboard: pasteboard,
+      accessibilityChecker: { accessibilityGranted },
+      focusController: TextInjectionEngine.FocusController(
+        currentIdentity: {
+          TextInjectionEngine.FocusIdentity(bundleIdentifier: "com.other.App", processIdentifier: 7)
+        },
+        activate: { _ in activateFocus }
+      )
+    )
+    let executor = WorkflowOutputExecutor(
+      actionRegistry: OutputActionRegistry(actions: [
+        RecordStoreAction(ingestion: RecordIngestionCoordinator(store: store)),
+        FocusedApplicationInsertAction(engine: engine),
+      ]),
+      runReceiptRecorder: nil,
+      eventBus: EventBus(),
+      diagnostics: nil,
+      lane: .primary
+    )
+
+    do {
+      _ = try await executor.deliver(
+        finalText: "插入失败仍在",
+        recognition: recognition,
+        in: session,
+        capturedAudio: capture
+      )
+      XCTFail("Insertion must fail")
+    } catch let failure as OutputActionExecutionFailure {
+      XCTAssertEqual(failure.successfulActionCount, 1)
+      let expected =
+        accessibilityGranted
+        ? TextInjectionEngine.InjectionError.targetFocusActivationFailed.localizedDescription
+        : TextInjectionEngine.InjectionError.accessibilityPermissionRequired.localizedDescription
+      XCTAssertEqual(failure.message, expected)
+    }
+
+    let kept = try await spokenRecord(in: store, text: "插入失败仍在", runID: runID)
+    XCTAssertEqual(kept.record.payload, .text("插入失败仍在"))
+    let fact = try await store.voiceUtteranceFact(runID: runID)
+    XCTAssertEqual(fact?.audio, audio)
+    XCTAssertEqual(fact?.recognitionText, "已说的话")
+    XCTAssertEqual(fact?.payloadText, "插入失败仍在")
+
+    let reopened = RecordStore(persistence: try reopen(fixture))
+    let again = try await spokenRecord(in: reopened, text: "插入失败仍在", runID: runID)
+    XCTAssertEqual(again.record.id, kept.record.id)
+    XCTAssertEqual(again.record.payload, .text("插入失败仍在"))
+    XCTAssertEqual(try await reopened.voiceUtteranceFact(runID: runID)?.audio, audio)
+    XCTAssertEqual(try await reopened.catalogSnapshot().records.count, 1)
+  }
+
+  private func spokenRecord(
+    in store: RecordStore, text: String, runID: UUID
+  ) async throws -> RecordProjection {
+    let snapshot = try await store.catalogSnapshot()
+    let match = try XCTUnwrap(
+      snapshot.records.first { $0.header.provenance.workflowRunID == runID })
+    let projection = try XCTUnwrap(try await store.record(id: match.id))
+    XCTAssertEqual(projection.record.payload, .text(text))
+    XCTAssertEqual(projection.record.provenance.workflowRunID, runID)
+    return projection
+  }
+
+  private func voiceDraft(runID: UUID, text: String) -> RecordDraft {
+    RecordDraft(
+      payload: .text(text),
+      provenance: RecordProvenance(
+        source: RecordSourceIdentity(kind: .workflow),
+        workflowID: UUID(uuidString: "B9E19A88-F9FB-4AB3-8444-CDBF7E215A88"),
+        workflowRunID: runID
+      ),
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+  }
+
+  private func voiceWorkflow() -> WorkflowDefinition {
+    WorkflowDefinition(
+      name: "Speech Recognition",
+      plan: WorkflowPlan(
+        setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: "test.recognizer")),
+        process: WorkflowProcessPhase(steps: [WorkflowProcessStep(kind: .recognizeSpeech)]),
+        output: WorkflowOutputPhase(actions: [
+          OutputActionReference(id: RecordActionID.store),
+          OutputActionReference(id: RecordActionID.focusedApplicationInsert),
+        ])
+      ),
+      ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
+    )
+  }
+
+  private struct Fixture {
+    let directory: URL
+    let databaseURL: URL
+    let protector: AESGCMDataProtector
+    let store: SQLitePersistenceStore
+  }
+
+  private func makeFixture() throws -> Fixture {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("rill-voice-fact-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("records.sqlite")
+    let protector = try AESGCMDataProtector(key: Data(repeating: 0x5A, count: AESGCMDataProtector.keyByteCount))
+    return Fixture(
+      directory: directory,
+      databaseURL: databaseURL,
+      protector: protector,
+      store: try SQLitePersistenceStore(databaseURL: databaseURL, localDataProtector: protector)
+    )
+  }
+
+  private func reopen(_ fixture: Fixture) throws -> SQLitePersistenceStore {
+    try SQLitePersistenceStore(databaseURL: fixture.databaseURL, localDataProtector: fixture.protector)
+  }
+}
+
+private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
+  private let base: SQLitePersistenceStore
+  private(set) var factVisibleBeforeCatalogCommit: VoiceUtteranceFact?
+
+  init(base: SQLitePersistenceStore) {
+    self.base = base
+  }
+
+  func loadRecordCatalog() async throws -> RecordCatalogRead? {
+    try await base.loadRecordCatalog()
+  }
+
+  func loadRecordPayload(_ reference: RecordGraphPersistenceBlobReference) async throws -> Data {
+    try await base.loadRecordPayload(reference)
+  }
+
+  func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 {
+    _ = mutation
+    if let runID = try await base.voiceUtteranceFactRunIDs().first {
+      factVisibleBeforeCatalogCommit = try await base.loadVoiceUtteranceFact(runID: runID)
+    }
+    throw RecordStoreError.persistenceUnavailable
+  }
+
+  func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) async throws {
+    try await base.commitVoiceUtteranceFact(fact)
+  }
+
+  func loadVoiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
+    try await base.loadVoiceUtteranceFact(runID: runID)
+  }
+
+  func voiceUtteranceFactRunIDs() async throws -> [UUID] {
+    try await base.voiceUtteranceFactRunIDs()
+  }
+
+  func loadRecordGraph() async throws -> RecordGraphPersistenceReadSnapshot {
+    try await base.loadRecordGraph()
+  }
+
+  func replaceRecordGraph(with snapshot: RecordGraphPersistenceWriteSnapshot) async throws -> Int64 {
+    try await base.replaceRecordGraph(with: snapshot)
+  }
+}

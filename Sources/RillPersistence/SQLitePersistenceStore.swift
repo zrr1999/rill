@@ -348,4 +348,16 @@ public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMain
   public func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 {
     try access { try $0.commitRecordCatalog(mutation) }
   }
+
+  public func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) async throws {
+    try access { try $0.commitVoiceUtteranceFact(fact) }
+  }
+
+  public func loadVoiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
+    try access { try $0.loadVoiceUtteranceFact(runID: runID) }
+  }
+
+  public func voiceUtteranceFactRunIDs() async throws -> [UUID] {
+    try access { try $0.voiceUtteranceFactRunIDs() }
+  }
 }

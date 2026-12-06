@@ -13,7 +13,8 @@ struct WorkflowOutputExecutor: Sendable {
     finalText: String,
     recognition: RecognitionResult,
     in session: WorkflowRunSession,
-    bufferEntryID: BufferEntryID? = nil
+    bufferEntryID: BufferEntryID? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) async throws -> DeliveryExecutionSummary {
     var actionContext = ActionContext(
       runID: session.runID,
@@ -25,7 +26,8 @@ struct WorkflowOutputExecutor: Sendable {
       bufferDraftInput: session.bufferDraftInput,
       startedAt: session.startedAt,
       finishedAt: Date(),
-      modelSnapshot: session.modelSnapshot
+      modelSnapshot: session.modelSnapshot,
+      capturedAudio: capturedAudio
     )
 
     var summary = DeliveryExecutionSummary()
