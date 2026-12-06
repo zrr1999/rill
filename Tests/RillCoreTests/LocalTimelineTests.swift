@@ -89,12 +89,15 @@ final class LocalTimelineTests: XCTestCase {
 
     let events = try LocalTimeline.read(from: url)
     XCTAssertEqual(events.map(\.timeMilliseconds), [10, 20, 20, 30])
-    XCTAssertEqual(events.map(\.kind), [
-      "dictation.started",
-      "page.opened",
-      "dictation.submitted",
-      "dictation.inserted",
-    ])
+    XCTAssertEqual(
+      events.map(\.kind),
+      [
+        "dictation.started",
+        "page.opened",
+        "dictation.submitted",
+        "dictation.inserted",
+      ]
+    )
     XCTAssertEqual(events.map(\.source), ["rill", "weft", "rill", "rill"])
     XCTAssertEqual(events[3].ok, true)
     XCTAssertEqual(events[1].id, "tab")

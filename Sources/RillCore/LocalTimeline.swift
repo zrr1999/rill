@@ -1,7 +1,7 @@
 import Foundation
 
 #if canImport(Darwin)
-import Darwin
+  import Darwin
 #endif
 
 /// Local timeline v1.
@@ -128,57 +128,57 @@ public enum LocalTimeline {
     let payload = Data(text.utf8)
     guard payload.count <= 512 else { throw LocalTimelineError.lineTooLong }
     #if canImport(Darwin)
-    let descriptor = Darwin.open(url.path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
-    guard descriptor >= 0 else { throw LocalTimelineError.unwritable }
-    defer { _ = Darwin.close(descriptor) }
-    _ = fchmod(descriptor, 0o600)
-    guard flock(descriptor, LOCK_EX) == 0 else { throw LocalTimelineError.unwritable }
-    defer { _ = flock(descriptor, LOCK_UN) }
-    let written = payload.withUnsafeBytes { buffer -> Int in
-      guard let base = buffer.baseAddress else { return -1 }
-      return Darwin.write(descriptor, base, buffer.count)
-    }
-    guard written == payload.count else { throw LocalTimelineError.unwritable }
-    var info = stat()
-    guard fstat(descriptor, &info) == 0 else { throw LocalTimelineError.unwritable }
-    if Int64(info.st_size) > Int64(limit) {
-      try trimOldest(descriptor, limit: limit)
-    }
+      let descriptor = Darwin.open(url.path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+      guard descriptor >= 0 else { throw LocalTimelineError.unwritable }
+      defer { _ = Darwin.close(descriptor) }
+      _ = fchmod(descriptor, 0o600)
+      guard flock(descriptor, LOCK_EX) == 0 else { throw LocalTimelineError.unwritable }
+      defer { _ = flock(descriptor, LOCK_UN) }
+      let written = payload.withUnsafeBytes { buffer -> Int in
+        guard let base = buffer.baseAddress else { return -1 }
+        return Darwin.write(descriptor, base, buffer.count)
+      }
+      guard written == payload.count else { throw LocalTimelineError.unwritable }
+      var info = stat()
+      guard fstat(descriptor, &info) == 0 else { throw LocalTimelineError.unwritable }
+      if Int64(info.st_size) > Int64(limit) {
+        try trimOldest(descriptor, limit: limit)
+      }
     #else
-    throw LocalTimelineError.unwritable
+      throw LocalTimelineError.unwritable
     #endif
   }
 
   public static let maximumFileBytes = 1 << 20
 
   #if canImport(Darwin)
-  private static func trimOldest(_ descriptor: Int32, limit: Int) throws {
-    let end = lseek(descriptor, 0, SEEK_END)
-    guard end >= 0 else { throw LocalTimelineError.unwritable }
-    let size = Int(end)
-    guard size > limit else { return }
-    guard lseek(descriptor, 0, SEEK_SET) == 0 else { throw LocalTimelineError.unwritable }
-    var data = Data(count: size)
-    let readCount = data.withUnsafeMutableBytes { buffer -> Int in
-      guard let base = buffer.baseAddress else { return -1 }
-      return Darwin.read(descriptor, base, size)
+    private static func trimOldest(_ descriptor: Int32, limit: Int) throws {
+      let end = lseek(descriptor, 0, SEEK_END)
+      guard end >= 0 else { throw LocalTimelineError.unwritable }
+      let size = Int(end)
+      guard size > limit else { return }
+      guard lseek(descriptor, 0, SEEK_SET) == 0 else { throw LocalTimelineError.unwritable }
+      var data = Data(count: size)
+      let readCount = data.withUnsafeMutableBytes { buffer -> Int in
+        guard let base = buffer.baseAddress else { return -1 }
+        return Darwin.read(descriptor, base, size)
+      }
+      guard readCount == size else { throw LocalTimelineError.unwritable }
+      var rest = data
+      while rest.count > limit, let newline = rest.firstIndex(of: 0x0A) {
+        rest = rest[(rest.index(after: newline))...]
+      }
+      if rest.count > limit { rest = Data() }
+      guard ftruncate(descriptor, 0) == 0, lseek(descriptor, 0, SEEK_SET) == 0 else {
+        throw LocalTimelineError.unwritable
+      }
+      guard !rest.isEmpty else { return }
+      let written = rest.withUnsafeBytes { buffer -> Int in
+        guard let base = buffer.baseAddress else { return -1 }
+        return Darwin.write(descriptor, base, buffer.count)
+      }
+      guard written == rest.count else { throw LocalTimelineError.unwritable }
     }
-    guard readCount == size else { throw LocalTimelineError.unwritable }
-    var rest = data
-    while rest.count > limit, let newline = rest.firstIndex(of: 0x0A) {
-      rest = rest[(rest.index(after: newline))...]
-    }
-    if rest.count > limit { rest = Data() }
-    guard ftruncate(descriptor, 0) == 0, lseek(descriptor, 0, SEEK_SET) == 0 else {
-      throw LocalTimelineError.unwritable
-    }
-    guard !rest.isEmpty else { return }
-    let written = rest.withUnsafeBytes { buffer -> Int in
-      guard let base = buffer.baseAddress else { return -1 }
-      return Darwin.write(descriptor, base, buffer.count)
-    }
-    guard written == rest.count else { throw LocalTimelineError.unwritable }
-  }
   #endif
 
   /// Events in time order. Equal timestamps keep file order. Unreadable lines are skipped.
@@ -218,7 +218,7 @@ public enum LocalTimeline {
   private static func milliseconds(_ value: Any?) -> Int64? {
     guard let number = value as? NSNumber else { return nil }
     #if canImport(Darwin)
-    if CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() { return nil }
+      if CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() { return nil }
     #endif
     return number.int64Value
   }
