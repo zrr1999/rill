@@ -32,6 +32,7 @@ private actor AudioLifecycleExecutionProbe {
   private var recognitionCount = 0
   private var actionCount = 0
   private var delivered: [String] = []
+  private var failAction = false
 
   func recordRecognition() {
     recognitionCount += 1
@@ -39,6 +40,16 @@ private actor AudioLifecycleExecutionProbe {
 
   func recordAction() {
     actionCount += 1
+  }
+
+  func failNextAction() {
+    failAction = true
+  }
+
+  func consumeActionFailure() -> Bool {
+    let shouldFail = failAction
+    failAction = false
+    return shouldFail
   }
 
   func recordDeliveredText(_ text: String) {
@@ -268,6 +279,9 @@ private struct AudioLifecycleAction: OutputAction {
     let text = try record.requireText(for: id)
     await probe.recordAction()
     await probe.recordDeliveredText(text)
+    if await probe.consumeActionFailure() {
+      throw RejectedCleanupTestError()
+    }
     if let recordStore {
       let stored = try await recordStore.ingest(
         .init(payload: .text(text), provenance: .init(source: .init(kind: .voiceInput))),
@@ -715,6 +729,77 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let finished = await probe.snapshot()
     XCTAssertEqual(finished.recognition, 0)
     XCTAssertEqual(finished.action, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+  }
+
+  func testCommittedTranscriptFailureRecordsCaptureTimingWithoutOfflineRecognition() async throws {
+    let probe = AudioLifecycleExecutionProbe()
+    await probe.failNextAction()
+    let diagnostics = DiagnosticsRecorder()
+    let recovery = AudioRecoveryStoreProbe()
+    let queue = await makeQueue(
+      recognitionShouldFail: false,
+      recoveryStore: recovery,
+      recoveryEnabled: true,
+      executionProbe: probe,
+      diagnostics: diagnostics
+    )
+    let fileURL = try makeAudioFile(bytes: Data([0x7A]))
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    var audio = try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
+    audio.metadata["captureStopMillis"] = "12"
+    let runID = UUID()
+    await queue.enqueue(
+      authorizationLease: makeAudioProcessingTestLease(runID: runID, workflow: makeWorkflow()),
+      triggerEvent: nil,
+      deferredCapture: DeferredCapturedAudio(
+        task: Task { audio },
+        committedLocalTranscript: "已经在光标前"
+      )
+    )
+    await waitUntilDrained(queue)
+    await queue.shutdown()
+    let execution = await probe.snapshot()
+    XCTAssertEqual(execution.recognition, 0)
+    XCTAssertEqual(execution.action, 1)
+    let delivered = await probe.deliveredTexts()
+    XCTAssertEqual(delivered, ["已经在光标前"])
+    let events = await diagnostics.snapshot()
+    XCTAssertTrue(
+      events.contains {
+        $0.runID == runID && $0.name == .audioProcessingCaptureTiming
+          && $0.metadata["captureStopMillis"] == "12"
+      }
+    )
+    let preserved = await recovery.preservedBytes
+    XCTAssertEqual(preserved, [])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+  }
+
+  func testCommittedTranscriptCleansAudioWhenFinalAuthorizationFails() async throws {
+    let probe = AudioLifecycleExecutionProbe()
+    let queue = await makeQueue(recognitionShouldFail: false, executionProbe: probe)
+    let fileURL = try makeAudioFile(bytes: Data([0x7B]))
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let audio = try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
+    await queue.enqueue(
+      authorizationLease: makeAudioProcessingTestLease(
+        runID: UUID(),
+        workflow: makeWorkflow(),
+        failFinalize: true
+      ),
+      triggerEvent: nil,
+      deferredCapture: DeferredCapturedAudio(
+        task: Task { audio },
+        committedLocalTranscript: "已经在光标前"
+      )
+    )
+    await waitUntilDrained(queue)
+    await waitUntilRejectedCleanupFinishes(queue)
+    await queue.shutdown()
+    let execution = await probe.snapshot()
+    XCTAssertEqual(execution.recognition, 0)
+    XCTAssertEqual(execution.action, 0)
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
   }
 
