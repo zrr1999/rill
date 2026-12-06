@@ -449,8 +449,8 @@ public actor CapturedAudioProcessingQueue {
       capturedAudio: capturedAudio,
       contextSnapshot: authorization.authorizedContext.contextSnapshot,
       recognitionOptions: authorization.authorizedContext.recognitionOptions,
-      waitsForAvailability: true,
       preRecognizedText: preRecognizedText,
+      waitsForAvailability: true,
       contextPreparation: authorization.authorizedContext.contextPreparation,
       preparedRecognition: authorization.authorizedContext.preparedRecognition,
       modelSnapshot: authorization.authorizedContext.modelSnapshot
