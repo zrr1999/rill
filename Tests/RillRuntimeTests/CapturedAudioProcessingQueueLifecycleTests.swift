@@ -7,9 +7,31 @@ import RillDomainTestSupport
 import Foundation
 import XCTest
 
+private actor DeferredArchiveGate {
+  private var released = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if released { return }
+    await withCheckedContinuation { continuation in
+      waiters.append(continuation)
+    }
+  }
+
+  func release() {
+    released = true
+    let pending = waiters
+    waiters.removeAll()
+    for waiter in pending {
+      waiter.resume()
+    }
+  }
+}
+
 private actor AudioLifecycleExecutionProbe {
   private var recognitionCount = 0
   private var actionCount = 0
+  private var delivered: [String] = []
 
   func recordRecognition() {
     recognitionCount += 1
@@ -19,8 +41,16 @@ private actor AudioLifecycleExecutionProbe {
     actionCount += 1
   }
 
+  func recordDeliveredText(_ text: String) {
+    delivered.append(text)
+  }
+
   func snapshot() -> (recognition: Int, action: Int) {
     (recognitionCount, actionCount)
+  }
+
+  func deliveredTexts() -> [String] {
+    delivered
   }
 }
 
@@ -237,6 +267,7 @@ private struct AudioLifecycleAction: OutputAction {
   func execute(record: RecordDraft, context: ActionContext) async throws -> ActionResult {
     let text = try record.requireText(for: id)
     await probe.recordAction()
+    await probe.recordDeliveredText(text)
     if let recordStore {
       let stored = try await recordStore.ingest(
         .init(payload: .text(text), provenance: .init(source: .init(kind: .voiceInput))),
@@ -636,6 +667,76 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     XCTAssertFalse(
       resolutionFailures.first?.message.lowercased().contains("canary") == true
     )
+  }
+
+  func testCommittedLocalTranscriptDeliversBeforeWAVArchiveResolves() async throws {
+    let probe = AudioLifecycleExecutionProbe()
+    let queue = await makeQueue(recognitionShouldFail: false, executionProbe: probe)
+    let gate = DeferredArchiveGate()
+    let fileURL = try makeAudioFile(bytes: Data([0x41]))
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let audio = try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
+    let deferred = DeferredCapturedAudio(
+      task: Task {
+        await gate.wait()
+        return audio
+      },
+      committedLocalTranscript: "已经在光标前"
+    )
+
+    await queue.enqueue(
+      authorizationLease: makeAudioProcessingTestLease(runID: UUID(), workflow: makeWorkflow()),
+      triggerEvent: nil,
+      deferredCapture: deferred
+    )
+
+    var deliveredBeforeArchive = false
+    for _ in 0..<400 {
+      let execution = await probe.snapshot()
+      if execution.action >= 1 {
+        deliveredBeforeArchive = true
+        break
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+
+    let midExecution = await probe.snapshot()
+    XCTAssertTrue(
+      deliveredBeforeArchive,
+      "Final text must exist before the WAV archive task resolves."
+    )
+    XCTAssertEqual(midExecution.recognition, 0)
+    XCTAssertEqual(await probe.deliveredTexts(), ["已经在光标前"])
+    XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+    await gate.release()
+    await waitUntilDrained(queue)
+    await queue.shutdown()
+    let finished = await probe.snapshot()
+    XCTAssertEqual(finished.recognition, 0)
+    XCTAssertEqual(finished.action, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+  }
+
+  func testBlankStreamingProjectionStillRecognizesTheSealedFile() async throws {
+    let probe = AudioLifecycleExecutionProbe()
+    let queue = await makeQueue(recognitionShouldFail: false, executionProbe: probe)
+    let fileURL = try makeAudioFile()
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+    let audio = try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
+    await queue.enqueue(
+      authorizationLease: makeAudioProcessingTestLease(runID: UUID(), workflow: makeWorkflow()),
+      triggerEvent: nil,
+      deferredCapture: DeferredCapturedAudio(
+        task: Task { audio },
+        committedLocalTranscript: "   "
+      )
+    )
+    await waitUntilDrained(queue)
+    await queue.shutdown()
+    let execution = await probe.snapshot()
+    XCTAssertEqual(execution.recognition, 1)
+    XCTAssertEqual(execution.action, 1)
+    XCTAssertEqual(await probe.deliveredTexts(), ["recorded"])
   }
 
   func testShortContentInputArchivesBeforeCleaningAudioWithoutRecovery() async throws {

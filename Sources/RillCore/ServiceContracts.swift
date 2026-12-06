@@ -152,12 +152,27 @@ public extension SpeechRecognizer {
 public struct DeferredCapturedAudio: Sendable {
   private let task: Task<CapturedAudio, Error>
 
-  public init(task: Task<CapturedAudio, Error>) {
+  /// Non-empty local streaming text. It is available before `value()` finishes sealing the WAV.
+  /// Nil means the sealed file still needs offline recognition.
+  public let committedLocalTranscript: String?
+
+  public init(
+    task: Task<CapturedAudio, Error>,
+    committedLocalTranscript: String? = nil
+  ) {
     self.task = task
+    self.committedLocalTranscript = Self.normalizedCommittedTranscript(committedLocalTranscript)
   }
 
   public static func resolved(_ capturedAudio: CapturedAudio) -> DeferredCapturedAudio {
     DeferredCapturedAudio(task: Task { capturedAudio })
+  }
+
+  /// Blank and whitespace-only projections are not a committed transcript.
+  public static func normalizedCommittedTranscript(_ text: String?) -> String? {
+    guard let text else { return nil }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
   }
 
   public func value() async throws -> CapturedAudio {
@@ -186,7 +201,9 @@ public protocol AudioCaptureService: Sendable {
 
   /// Stops input before returning a deferred result under the same ownership
   /// contract as `finishCapture()`. Once this method returns, no new audio
-  /// chunk may be captured or transmitted for that run.
+  /// chunk may be captured or transmitted for that run. WAV sealing may still
+  /// be in progress. A non-empty `committedLocalTranscript` is the local
+  /// recognition result and does not wait for that seal.
   func finishCaptureDeferred() async throws -> DeferredCapturedAudio
 
   /// Cancels capture and removes all artifacts that have not already been transferred.

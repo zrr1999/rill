@@ -418,6 +418,45 @@ public actor CapturedAudioProcessingQueue {
     rejectedCleanupTasks[cleanupID] = nil
   }
 
+  private func recordCaptureTiming(_ capturedAudio: CapturedAudio, runID: UUID) async {
+    let timingKeys = [
+      "captureStopMillis", "captureDrainMillis",
+      "capturePreviewRetireMillis", "captureFinalizeMillis",
+      "captureTailSampleCount", "previewDeliveredSampleCount",
+      "previewKeytermStatus", "previewRequestedKeytermCount",
+      "firstPreviewObservedMillis", "stablePreviewObservedMillis",
+    ]
+    let timing = capturedAudio.metadata.filter { timingKeys.contains($0.key) }
+    guard !timing.isEmpty else { return }
+    await recordDiagnostic(
+      event: .audioProcessingCaptureTiming,
+      message: "Capture finalization timings.",
+      runID: runID,
+      metadata: timing
+    )
+  }
+
+  private func runQueuedCapture(
+    _ job: Job,
+    authorization: (runID: UUID, authorizedContext: AuthorizedWorkflowRunContext),
+    capturedAudio: CapturedAudio?,
+    preRecognizedText: String?
+  ) async -> WorkflowRunExecutionResult {
+    await sessionCoordinator.runReportingOutcome(
+      workflow: authorization.authorizedContext.workflow,
+      runID: authorization.runID,
+      triggerEvent: job.triggerEvent,
+      capturedAudio: capturedAudio,
+      contextSnapshot: authorization.authorizedContext.contextSnapshot,
+      recognitionOptions: authorization.authorizedContext.recognitionOptions,
+      waitsForAvailability: true,
+      preRecognizedText: preRecognizedText,
+      contextPreparation: authorization.authorizedContext.contextPreparation,
+      preparedRecognition: authorization.authorizedContext.preparedRecognition,
+      modelSnapshot: authorization.authorizedContext.modelSnapshot
+    )
+  }
+
   private func drainQueue() async {
     while !Task.isCancelled {
       guard !pendingJobs.isEmpty else {
@@ -450,52 +489,73 @@ public actor CapturedAudioProcessingQueue {
         )
         try Task.checkCancellation()
         captureResolutionStarted = true
-        let capturedAudio = try await job.deferredCapture.value()
-        capturedAudioForCleanup = capturedAudio
-        let timingKeys = [
-          "captureStopMillis", "captureDrainMillis",
-          "capturePreviewRetireMillis", "captureFinalizeMillis",
-          "captureTailSampleCount", "previewDeliveredSampleCount",
-          "previewKeytermStatus", "previewRequestedKeytermCount",
-          "firstPreviewObservedMillis", "stablePreviewObservedMillis",
-        ]
-        let timing = capturedAudio.metadata.filter { timingKeys.contains($0.key) }
-        if !timing.isEmpty {
-          await recordDiagnostic(
-            event: .audioProcessingCaptureTiming,
-            message: "Capture finalization timings.", runID: job.runID,
-            metadata: timing
-          )
-        }
+        if let transcript = job.deferredCapture.committedLocalTranscript {
+          let deferredCapture = job.deferredCapture
+          let audioTask = Task.detached {
+            try await deferredCapture.value()
+          }
+          do {
+            try Task.checkCancellation()
+            let authorization = try await authorizationClaim.finalize()
+            try Task.checkCancellation()
+            let outcome = await runQueuedCapture(
+              job,
+              authorization: authorization,
+              capturedAudio: nil,
+              preRecognizedText: transcript
+            )
+            if let capturedAudio = try? await audioTask.value {
+              capturedAudioForCleanup = capturedAudio
+              await recordCaptureTiming(capturedAudio, runID: job.runID)
+              await preserveCorpusRecordingIfEnabled(
+                capturedAudio,
+                outcome: outcome,
+                for: job
+              )
+              if case .failed(let failure) = outcome {
+                await preserveFailedAudioIfEligible(
+                  capturedAudio,
+                  failure: failure,
+                  for: job
+                )
+              }
+            }
+            try Task.checkCancellation()
+          } catch {
+            audioTask.cancel()
+            if capturedAudioForCleanup == nil, let capturedAudio = try? await audioTask.value {
+              capturedAudioForCleanup = capturedAudio
+            }
+            throw error
+          }
+        } else {
+          let capturedAudio = try await job.deferredCapture.value()
+          capturedAudioForCleanup = capturedAudio
+          await recordCaptureTiming(capturedAudio, runID: job.runID)
 
-        try Task.checkCancellation()
-        let authorization = try await authorizationClaim.finalize()
-        try Task.checkCancellation()
-        let outcome = await sessionCoordinator.runReportingOutcome(
-          workflow: authorization.authorizedContext.workflow,
-          runID: authorization.runID,
-          triggerEvent: job.triggerEvent,
-          capturedAudio: capturedAudio,
-          contextSnapshot: authorization.authorizedContext.contextSnapshot,
-          recognitionOptions: authorization.authorizedContext.recognitionOptions,
-          waitsForAvailability: true,
-          contextPreparation: authorization.authorizedContext.contextPreparation,
-          preparedRecognition: authorization.authorizedContext.preparedRecognition,
-          modelSnapshot: authorization.authorizedContext.modelSnapshot
-        )
-        await preserveCorpusRecordingIfEnabled(
-          capturedAudio,
-          outcome: outcome,
-          for: job
-        )
-        if case .failed(let failure) = outcome {
-          await preserveFailedAudioIfEligible(
+          try Task.checkCancellation()
+          let authorization = try await authorizationClaim.finalize()
+          try Task.checkCancellation()
+          let outcome = await runQueuedCapture(
+            job,
+            authorization: authorization,
+            capturedAudio: capturedAudio,
+            preRecognizedText: nil
+          )
+          await preserveCorpusRecordingIfEnabled(
             capturedAudio,
-            failure: failure,
+            outcome: outcome,
             for: job
           )
+          if case .failed(let failure) = outcome {
+            await preserveFailedAudioIfEligible(
+              capturedAudio,
+              failure: failure,
+              for: job
+            )
+          }
+          try Task.checkCancellation()
         }
-        try Task.checkCancellation()
       } catch {
         job.authorizationLease.cancel()
         if let resolvedCapturedAudio = capturedAudioForCleanup {

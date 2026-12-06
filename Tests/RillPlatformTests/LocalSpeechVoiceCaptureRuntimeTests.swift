@@ -256,7 +256,9 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     source.emit(samples: trailingSamples, cumulativeRMS: [0.005])
     try await preview.waitUntilAcceptedSampleCount(2)
 
-    let capturedAudio = try await runtime.finishCaptureDeferred(for: request).value()
+    let deferred = try await runtime.finishCaptureDeferred(for: request)
+    XCTAssertEqual(deferred.committedLocalTranscript, "你好 world final")
+    let capturedAudio = try await deferred.value()
     defer { _ = try? capturedAudio.removeManagedTemporaryFile() }
     let recordingSnapshots = await snapshots.values.filter { $0.phase == .recording }
 
@@ -275,6 +277,57 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     ] {
       XCTAssertNotNil(capturedAudio.metadata[key].flatMap(Int.init))
     }
+  }
+
+  func testCommittedLocalTranscriptExistsBeforeWAVFinalize() async throws {
+    let source = TestLocalSpeechAudioCaptureSource()
+    let gate = PreviewRetirementGate()
+    let runID = UUID()
+    let preview = TestLocalSpeechStreamingPreviewSession(
+      results: [.success("预览")],
+      finishResult: .success("  最终文字  ")
+    )
+    let writer = try TestLocalSpeechRecordingWriter(
+      fileURL: makeLocalSpeechOutputURL(runID: runID),
+      failure: .none
+    )
+    let runtime = LocalSpeechVoiceCaptureRuntime(
+      permissionRequester: { true },
+      sourceFactory: { source },
+      recordingWriterFactory: { _, _ in writer },
+      streamingPreviewSessionFactory: { _ in preview },
+      beforeRecordingFinalize: { await gate.enter() }
+    )
+    let request = makeLocalSpeechRequest(runID: runID, livePreviewPlacement: .cursor)
+    let start = Task { try await runtime.startCapture(request: request) }
+    try await source.waitUntilStarted()
+    source.emit(samples: Array(repeating: Float(0.2), count: 4_800), cumulativeRMS: [0.005])
+    try await start.value
+    try await preview.waitUntilAcceptedSampleCount(1)
+
+    let finishTask = Task { try await runtime.finishCaptureDeferred(for: request) }
+    await gate.waitUntilEntered()
+    let deferred = try await withThrowingTaskGroup(of: DeferredCapturedAudio?.self) { group in
+      group.addTask { try await finishTask.value }
+      group.addTask {
+        try await Task.sleep(for: .milliseconds(500))
+        return nil
+      }
+      let first = try await group.next() ?? nil
+      group.cancelAll()
+      while (try? await group.next()) != nil {}
+      return first
+    }
+    let resolved = try XCTUnwrap(
+      deferred,
+      "Committed text must be visible before WAV finalize returns."
+    )
+    XCTAssertEqual(resolved.committedLocalTranscript, "最终文字")
+    XCTAssertEqual(writer.finalizeCount, 0)
+    await gate.release()
+    let audio = try await resolved.value()
+    defer { _ = try? audio.removeManagedTemporaryFile() }
+    XCTAssertEqual(writer.finalizeCount, 1)
   }
 
   func testCaptureFinalizationWaitsForPreviewRetirementBeforeFinalizingWAV() async throws {
@@ -1044,8 +1097,10 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     try await startTask.value
 
+    let deferred = try await runtime.finishCaptureDeferred(for: request)
+    XCTAssertNil(deferred.committedLocalTranscript)
     do {
-      _ = try await runtime.finishCaptureDeferred(for: request)
+      _ = try await deferred.value()
       XCTFail("A finalize failure must not return a managed audio artifact.")
     } catch {
       XCTAssertEqual(error as? TestLocalSpeechFailure, .writerFinalize)

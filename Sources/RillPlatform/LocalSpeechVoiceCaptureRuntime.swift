@@ -285,6 +285,7 @@ actor LocalSpeechVoiceCaptureRuntime {
   private let wakeWordSpeechStartedHandler: @Sendable () -> Void
   private let readinessCommitHook: (@Sendable () async -> Void)?
   private let startupTerminationRecordedHook: (@Sendable () async -> Void)?
+  private let beforeRecordingFinalize: (@Sendable () async -> Void)?
 
   private var preparingCapture: PreparingCapture?
   private var cancelledPreparingGenerations: Set<UInt64> = []
@@ -348,7 +349,8 @@ actor LocalSpeechVoiceCaptureRuntime {
     unexpectedTerminationHandler: @escaping @Sendable () async -> Void = {},
     wakeWordSpeechStartedHandler: @escaping @Sendable () -> Void = {},
     readinessCommitHook: (@Sendable () async -> Void)? = nil,
-    startupTerminationRecordedHook: (@Sendable () async -> Void)? = nil
+    startupTerminationRecordedHook: (@Sendable () async -> Void)? = nil,
+    beforeRecordingFinalize: (@Sendable () async -> Void)? = nil
   ) {
     self.permissionRequester = permissionRequester
     self.sourceFactory = sourceFactory
@@ -366,6 +368,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     self.wakeWordSpeechStartedHandler = wakeWordSpeechStartedHandler
     self.readinessCommitHook = readinessCommitHook
     self.startupTerminationRecordedHook = startupTerminationRecordedHook
+    self.beforeRecordingFinalize = beforeRecordingFinalize
   }
 
   func startCapture(request: AudioCaptureRequest) async throws {
@@ -579,13 +582,24 @@ actor LocalSpeechVoiceCaptureRuntime {
     await streamTask.value
     timing["captureDrainMillis"] = DiagnosticTiming.milliseconds(since: drainStart)
 
-    // Offline recognition owns final text. Finish still owns worker retirement
-    // (including its decode-drain guard); discard only the unused preview text.
+    // A non-empty local streaming finish is the recognition result. Worker
+    // retirement still happens here, including its decode-drain guard. WAV
+    // closure continues in the returned task so the text exists before the
+    // archive is sealed. An empty projection leaves offline recognition of
+    // that file to the processing queue.
     let previewStart = ContinuousClock.now
     streamingPreviewStartupTask?.cancel()
     streamingPreviewStartupTask = nil
     pendingStreamingPreviewSamples.removeAll(keepingCapacity: false)
-    _ = try? await streamingPreviewSession?.finish()
+    let previewFinishText: String?
+    if let streamingPreviewSession {
+      previewFinishText = try? await streamingPreviewSession.finish()
+    } else {
+      previewFinishText = nil
+    }
+    let committedLocalTranscript = DeferredCapturedAudio.normalizedCommittedTranscript(
+      previewFinishText
+    )
     timing["capturePreviewRetireMillis"] = DiagnosticTiming.milliseconds(since: previewStart)
     timing["firstPreviewObservedMillis"] = firstPreviewObservedMillis
     timing["stablePreviewObservedMillis"] = stablePreviewObservedMillis
@@ -601,22 +615,51 @@ actor LocalSpeechVoiceCaptureRuntime {
       throw RealtimeAudioCaptureService.CaptureError.notCapturing
     }
     await resources.readinessGate.cancel()
+    await publish(phase: .hidden, request: request)
 
+    let recordingWriter = resources.recordingWriter
+    let captureRequest = resources.request
+    let sealTiming = timing
+    let task = Task {
+      try await self.sealRecording(
+        recordingWriter: recordingWriter,
+        request: captureRequest,
+        timing: sealTiming
+      )
+    }
+    return DeferredCapturedAudio(
+      task: task,
+      committedLocalTranscript: committedLocalTranscript
+    )
+  }
+
+  private func sealRecording(
+    recordingWriter: any LocalSpeechRecordingWriting,
+    request: AudioCaptureRequest,
+    timing: [String: String]
+  ) async throws -> CapturedAudio {
+    if let beforeRecordingFinalize {
+      await beforeRecordingFinalize()
+    }
+    if Task.isCancelled {
+      await discardRecording(recordingWriter, for: request)
+      throw CancellationError()
+    }
     let finalizeStart = ContinuousClock.now
     let artifact: LocalSpeechRecordingArtifact
     do {
-      artifact = try resources.recordingWriter.finalize()
+      artifact = try recordingWriter.finalize()
     } catch {
-      await discardRecording(resources.recordingWriter, for: resources.request)
+      await discardRecording(recordingWriter, for: request)
       throw error
     }
-    timing["captureFinalizeMillis"] = DiagnosticTiming.milliseconds(since: finalizeStart)
-    var metadata = request.metadata.merging(timing) { _, measured in measured }
+    var sealedTiming = timing
+    sealedTiming["captureFinalizeMillis"] = DiagnosticTiming.milliseconds(since: finalizeStart)
+    var metadata = request.metadata.merging(sealedTiming) { _, measured in measured }
     metadata["runID"] = request.runID.uuidString
     metadata["live.provider"] = "local-speech.streaming-preview"
-    let capturedAudio: CapturedAudio
     do {
-      capturedAudio = try CapturedAudio(
+      return try CapturedAudio(
         durationSeconds: Double(artifact.frameCount) / 16_000,
         format: AudioFormat(
           sampleRateHz: 16_000,
@@ -631,8 +674,6 @@ actor LocalSpeechVoiceCaptureRuntime {
       await removeServiceOwnedFile(artifact.fileURL, runID: request.runID)
       throw error
     }
-    await publish(phase: .hidden, request: request)
-    return DeferredCapturedAudio(task: Task { capturedAudio })
   }
 
   func cancelCapture(for request: AudioCaptureRequest) async {

@@ -33,6 +33,30 @@ final class TextInjectionEngineTests: XCTestCase {
     XCTAssertEqual(DiagnosticEventSanitizer.sanitize(posted).event, posted.event)
   }
 
+  func testPostPasteSettleDoesNotWaitForUnobservedTargetDisplay() async throws {
+    let pasteboard = await makePasteboard()
+    _ = await pasteboard.writeSnapshot(SystemClipboardSnapshot(plainText: "original", changeCount: 0))
+    let probe = TextInjectionDiagnosticProbe()
+    let engine = TextInjectionEngine(
+      pasteboard: pasteboard,
+      accessibilityChecker: { true },
+      diagnosticReporter: { await probe.record($0) },
+      pasteCommandSender: { true },
+      temporaryClipboardRestorer: { transaction, expected in
+        await pasteboard.restore(transaction, ifChangeCountIs: expected)
+      }
+    )
+    try await engine.inject("replacement")
+    let events = await probe.snapshot()
+    let settled = try XCTUnwrap(events.first { $0.event == "clipboard.inject.paste.end" })
+    let settleMillis = try XCTUnwrap(settled.metadata["pasteSettleMillis"].flatMap(Int.init))
+    XCTAssertLessThan(
+      settleMillis,
+      400,
+      "Paste completion must not keep the old 800 ms wait that never checks whether the target displayed the text."
+    )
+  }
+
   func testInjectFailsWhenAccessibilityPermissionIsMissing() async {
     let pasteboard = await MainActor.run { SystemClipboardPort() }
     let engine = TextInjectionEngine(
