@@ -41,7 +41,7 @@ final class SQLiteAuthenticatedSchemaFloorTests: XCTestCase {
         on: database,
         localDataProtector: protector
       ),
-      14
+      15
     )
     XCTAssertEqual(
       try integerQuery(
@@ -136,7 +136,7 @@ final class SQLiteAuthenticatedSchemaFloorTests: XCTestCase {
         on: database,
         localDataProtector: makeProtector(byte: 0x55)
       ),
-      14
+      15
     )
   }
 
