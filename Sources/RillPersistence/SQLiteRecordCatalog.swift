@@ -315,13 +315,13 @@ extension SQLitePersistenceSession {
         throw VoiceUtteranceFactError.immutable
       }
       if wroteThisAttempt {
-        guard try localDataProtector.openBinary(
-          try sealedVoiceFactColumn(runID: fact.runID, column: "body"), context: bodyContext
-        ) == encodedBody,
-          try localDataProtector.openBinary(
-            try sealedVoiceFactColumn(runID: fact.runID, column: "audio"), context: audioContext
-          ) == fact.audio
-        else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+        let persistedBody = try localDataProtector.openBinary(
+          try sealedVoiceFactColumn(runID: fact.runID, column: "body"), context: bodyContext)
+        let persistedAudio = try localDataProtector.openBinary(
+          try sealedVoiceFactColumn(runID: fact.runID, column: "audio"), context: audioContext)
+        guard persistedBody == encodedBody, persistedAudio == fact.audio else {
+          throw SQLitePersistenceError.clipboardPersistenceUnavailable
+        }
       }
     }
   }

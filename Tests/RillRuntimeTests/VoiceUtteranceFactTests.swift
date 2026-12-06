@@ -46,23 +46,26 @@ final class VoiceUtteranceFactTests: XCTestCase {
     XCTAssertEqual(fact?.audio, audio)
     XCTAssertEqual(fact?.recognitionText, "识别结果")
     XCTAssertEqual(fact?.payloadText, "落地这一次")
-    XCTAssertNil(try await witness.loadRecordCatalog())
+    let catalogBeforeRecovery = try await witness.loadRecordCatalog()
+    XCTAssertNil(catalogBeforeRecovery)
 
     let recovered = RecordStore(persistence: witness)
     let first = try await spokenRecord(in: recovered, text: "落地这一次", runID: runID)
     let restarted = RecordStore(persistence: try reopen(fixture))
     let second = try await spokenRecord(in: restarted, text: "落地这一次", runID: runID)
     XCTAssertEqual(first.record.id, second.record.id)
-    XCTAssertEqual(try await restarted.catalogSnapshot().records.count, 1)
+    let recoveredCount = try await restarted.catalogSnapshot().records.count
+    XCTAssertEqual(recoveredCount, 1)
     let reopenedFact = try await restarted.voiceUtteranceFact(runID: runID)
     XCTAssertEqual(reopenedFact?.audio, audio)
     XCTAssertEqual(reopenedFact?.recognitionText, "识别结果")
 
     _ = try await restarted.ingest(
       spoken, into: [RecordCollection.voiceInputID], voiceCapture: capture)
-    XCTAssertEqual(try await restarted.catalogSnapshot().records.count, 1)
-    XCTAssertEqual(
-      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
+    let replayedCount = try await restarted.catalogSnapshot().records.count
+    XCTAssertEqual(replayedCount, 1)
+    let replayed = try await restarted.record(id: first.record.id)
+    XCTAssertEqual(replayed?.record.payload, .text("落地这一次"))
 
     var rewritten = spoken
     rewritten.payload = .text("另一句")
@@ -73,10 +76,11 @@ final class VoiceUtteranceFactTests: XCTestCase {
     } catch let error as RecordStoreError {
       XCTAssertEqual(error, .persistenceUnavailable)
     }
-    XCTAssertEqual(
-      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
-    XCTAssertEqual(try await restarted.voiceUtteranceFact(runID: runID)?.audio, audio)
-    XCTAssertEqual(try await restarted.voiceUtteranceFact(runID: runID)?.payloadText, "落地这一次")
+    let unchanged = try await restarted.record(id: first.record.id)
+    XCTAssertEqual(unchanged?.record.payload, .text("落地这一次"))
+    let unchangedFact = try await restarted.voiceUtteranceFact(runID: runID)
+    XCTAssertEqual(unchangedFact?.audio, audio)
+    XCTAssertEqual(unchangedFact?.payloadText, "落地这一次")
 
     let membership = try XCTUnwrap(second.memberships.first)
     let derived = try await restarted.replace(
@@ -86,8 +90,8 @@ final class VoiceUtteranceFactTests: XCTestCase {
     )
     XCTAssertNotEqual(derived.record.id, first.record.id)
     XCTAssertEqual(derived.record.payload, .text("改写"))
-    XCTAssertEqual(
-      try await restarted.record(id: first.record.id)?.record.payload, .text("落地这一次"))
+    let original = try await restarted.record(id: first.record.id)
+    XCTAssertEqual(original?.record.payload, .text("落地这一次"))
   }
 
   func testPermissionDeniedInsertionKeepsTheSpokenUtterance() async throws {
@@ -210,8 +214,10 @@ final class VoiceUtteranceFactTests: XCTestCase {
     let again = try await spokenRecord(in: reopened, text: "插入失败仍在", runID: runID)
     XCTAssertEqual(again.record.id, kept.record.id)
     XCTAssertEqual(again.record.payload, .text("插入失败仍在"))
-    XCTAssertEqual(try await reopened.voiceUtteranceFact(runID: runID)?.audio, audio)
-    XCTAssertEqual(try await reopened.catalogSnapshot().records.count, 1)
+    let reopenedFact = try await reopened.voiceUtteranceFact(runID: runID)
+    XCTAssertEqual(reopenedFact?.audio, audio)
+    let reopenedCount = try await reopened.catalogSnapshot().records.count
+    XCTAssertEqual(reopenedCount, 1)
   }
 
   private func spokenRecord(
@@ -220,7 +226,8 @@ final class VoiceUtteranceFactTests: XCTestCase {
     let snapshot = try await store.catalogSnapshot()
     let match = try XCTUnwrap(
       snapshot.records.first { $0.header.provenance.workflowRunID == runID })
-    let projection = try XCTUnwrap(try await store.record(id: match.id))
+    let loaded = try await store.record(id: match.id)
+    let projection = try XCTUnwrap(loaded)
     XCTAssertEqual(projection.record.payload, .text(text))
     XCTAssertEqual(projection.record.provenance.workflowRunID, runID)
     return projection
