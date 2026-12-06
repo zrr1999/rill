@@ -90,6 +90,15 @@ the target app.
 6. AppBootstrap-supplied platform output inserts into an authorized target; on
    failure the saved record remains.
 
+Dictation start, submit, and focused insertion also append a content-free line to
+`~/Library/Application Support/LocalTimeline/events.jsonl`.
+[LocalTimeline](../Sources/RillCore/LocalTimeline.swift) queues that append after
+capture has started, after the stop task is scheduled, and after insertion has
+returned, so the write is not on the capture or paste path. The file stays on
+this Mac: no network connection, no transcript, and no audio. It keeps at most
+1 MiB by dropping the oldest lines. Another process reads the same file and
+orders lines by `t`. Record commit is unchanged.
+
 ### Clipboard reuse
 
 Native check: enable capture, copy non-sensitive text, find it under All Records,
