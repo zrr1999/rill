@@ -706,7 +706,8 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       "Final text must exist before the WAV archive task resolves."
     )
     XCTAssertEqual(midExecution.recognition, 0)
-    XCTAssertEqual(await probe.deliveredTexts(), ["已经在光标前"])
+    let deliveredBeforeSeal = await probe.deliveredTexts()
+    XCTAssertEqual(deliveredBeforeSeal, ["已经在光标前"])
     XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
     await gate.release()
     await waitUntilDrained(queue)
@@ -736,7 +737,8 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let execution = await probe.snapshot()
     XCTAssertEqual(execution.recognition, 1)
     XCTAssertEqual(execution.action, 1)
-    XCTAssertEqual(await probe.deliveredTexts(), ["recorded"])
+    let delivered = await probe.deliveredTexts()
+    XCTAssertEqual(delivered, ["recorded"])
   }
 
   func testShortContentInputArchivesBeforeCleaningAudioWithoutRecovery() async throws {
