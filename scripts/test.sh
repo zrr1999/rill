@@ -60,6 +60,7 @@ run_script_tests() {
   uv run --script "$test_dir/icloud_signing_test.py"
   echo 'Testing packaging failure reporting...'
   bash "$test_dir/package_smoke_report_test.sh"
+  uv run --no-build --script "$test_dir/smoke_launch_test.py"
   echo 'Testing GitHub Release drafts...'
   bash "$test_dir/github_release_test.sh"
   echo 'Testing input method cache integrity...'

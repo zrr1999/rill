@@ -215,6 +215,18 @@ jobs:
             *) echo "::error::Unknown macOS job: $LANE"; exit 2 ;;
           esac
 
+      - name: Smoke test isolated app launches
+        id: launch
+        if: ${{ matrix.lane == 'release' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          APP_ARCHIVE: ${{ steps.lane.outputs.app_archive }}
+        run: |
+          uv run --no-build --script scripts/smoke_launch.py ".artifacts/preflight-app/$APP_ARCHIVE" 2>&1 |
+            tee "$RUNNER_TEMP/rill-preflight-release/launch.log"
+
       - name: Save verified Swift build arena
         if: ${{ success() && github.event_name == 'pull_request' && steps.build-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -248,6 +260,7 @@ jobs:
         if: ${{ always() }}
         env:
           LANE: ${{ matrix.lane }}
+          LAUNCH_OUTCOME: ${{ steps.launch.outcome }}
         run: |
           shopt -s nullglob
           reports=("$RUNNER_TEMP/rill-preflight-$LANE"/run.*/summary.md)
@@ -255,6 +268,10 @@ jobs:
             cat "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'No test or packaging report was produced. Check setup steps.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [[ "$LANE" == release ]]; then
+            printf '\nIsolated launch smoke test (advisory) — **%s**\n' "$LAUNCH_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload test and packaging reports

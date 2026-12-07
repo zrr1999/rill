@@ -154,6 +154,8 @@ payload = {
     "RillSourceRevision": source_revision,
     "RillVersionLabel": version_label,
 }
+if build_kind == "preflight":
+    payload["RillLaunchSmokeVersion"] = 1
 try:
     with Path(path).open("wb") as output:
         plistlib.dump(payload, output, fmt=plistlib.FMT_XML, sort_keys=True)
