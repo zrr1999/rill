@@ -92,44 +92,39 @@ finish_package_smoke() {
   finish_report "$status"
 }
 
-run_package_smoke() (
-  cd "$PROJECT_DIR"
-  start_report
-  PACKAGE_SMOKE_ROOT=""
-  trap 'finish_package_smoke "$?"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  run_stage toolchain check_toolchain
-  require_command codesign
-  if $CLEAN_BUILD; then
-    run_stage clean locked_swift clean --configuration release
-  fi
-  PACKAGE_SMOKE_ROOT="$(mktemp -d)"
-  BUILD_RESULT="$PACKAGE_SMOKE_ROOT/build-result.json"
-  APP_BUNDLE="$PACKAGE_SMOKE_ROOT/Rill.app"
-  run_stage build locked_swift release --worker-cache "$WORKER_CACHE" --result-file "$BUILD_RESULT"
-  run_stage assemble assemble_package
-  run_stage verify sign_and_verify_package
-  run_stage working-diff check_working_diff
-  if [[ -n "${RILL_PREFLIGHT_APP_DIR:-}" ]]; then
-    run_stage archive archive_package
-  fi
-  report_source_evidence
-)
+case "${1-}" in
+'') ;;
+--clean)
+  [[ "$#" -eq 1 ]] || error "Usage: $0 [--clean]"
+  CLEAN_BUILD=true
+  WORKER_CACHE=off
+  ;;
+--help | -h)
+  echo "Usage: $0 [--clean]"
+  exit
+  ;;
+*) error "Usage: $0 [--clean]" ;;
+esac
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  case "${1-}" in
-  '') ;;
-  --clean)
-    [[ "$#" -eq 1 ]] || error "Usage: $0 [--clean]"
-    CLEAN_BUILD=true
-    WORKER_CACHE=off
-    ;;
-  --help | -h)
-    echo "Usage: $0 [--clean]"
-    exit
-    ;;
-  *) error "Usage: $0 [--clean]" ;;
-  esac
-  run_package_smoke
+cd "$PROJECT_DIR"
+start_report
+PACKAGE_SMOKE_ROOT=""
+trap 'finish_package_smoke "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+run_stage toolchain check_toolchain
+require_command codesign
+if $CLEAN_BUILD; then
+  run_stage clean locked_swift clean --configuration release
 fi
+PACKAGE_SMOKE_ROOT="$(mktemp -d)"
+BUILD_RESULT="$PACKAGE_SMOKE_ROOT/build-result.json"
+APP_BUNDLE="$PACKAGE_SMOKE_ROOT/Rill.app"
+run_stage build locked_swift release --worker-cache "$WORKER_CACHE" --result-file "$BUILD_RESULT"
+run_stage assemble assemble_package
+run_stage verify sign_and_verify_package
+run_stage working-diff check_working_diff
+if [[ -n "${RILL_PREFLIGHT_APP_DIR:-}" ]]; then
+  run_stage archive archive_package
+fi
+report_source_evidence
