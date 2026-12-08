@@ -75,7 +75,7 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 mise-action 缓存工具安装；独立的 Actions cache 保留 uv 下载和 prek hook 环境，按工具与依赖锁文件失效。它们与 Swift 构建缓存分别管理。
 
-开发工具测试由独立 job 执行。macOS tests job 执行仓库脚本检查及领域、原生、压力与桌面测试；macOS package smoke test job 验证发布构建和装配。依赖审计和秘密扫描由静态检查工作流负责。本地可分别运行 `mise run check`、`mise run test --desktop --evidence` 和 `mise run package:smoke`；脚本和开发工具的定向命令见[测试](#测试)。
+开发工具测试由独立 job 执行。macOS tests job 执行仓库脚本检查及领域、原生、压力与桌面测试；`Build Rill.app` job 构建一次 Release，装配、签名并验证同一份 App，再归档供验收使用。依赖审计和秘密扫描由静态检查工作流负责。本地可分别运行 `mise run check`、`mise run test --desktop --evidence` 和 `mise run package:smoke`；脚本和开发工具的定向命令见[测试](#测试)。
 
 Workflow 文件名和 job ID 使用小写 kebab-case。文件按职责使用 `ci-`、`ce-`、`cd-`、 `policy-` 前缀，显示名称对应 `CI - <Purpose>`、`CE - <Purpose>`、 `CD - <Purpose>`、`Policy - <Purpose>`。`policy` 同时覆盖仓库治理规则的检查与执行；自动化是执行方式，不单列类别。
 
@@ -95,7 +95,7 @@ CodeQL job 成功表示分析完成；PR 的漏洞阻断由仓库规则中的 Co
 
 源码基线记录提交、Git 状态和文件指纹，验证期间不要修改源码；发生漂移后从稳定输入重新运行。PR CI 可能检出合并快照，核对报告中的 source revision 与 PR head/base。
 
-先读 `toolchain.log` 确认环境，再查对应阶段日志。构建驱动只针对识别出的缓存损坏清理重试，不自动重跑测试断言失败。
+先读 `toolchain.log` 确认环境，再查对应阶段日志。打包时，`build.log` 记录 Release 编译，`assemble.log` 记录资源和工作流检查，`verify.log` 记录签名、语音 Worker 和输入法验证。设置 `RILL_PREFLIGHT_APP_DIR` 后，`archive.log` 记录归档过程。构建驱动只针对识别出的缓存损坏清理重试，不自动重跑测试断言失败。
 
 ## 生成物与脚本维护
 
