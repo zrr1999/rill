@@ -58,6 +58,8 @@ run_script_tests() {
   echo 'Testing release configuration...'
   bash "$test_dir/release_config_test.sh"
   uv run --script "$test_dir/icloud_signing_test.py"
+  echo 'Testing isolated app launches...'
+  uv run --no-build --script "$test_dir/smoke_launch_test.py"
   echo 'Testing GitHub Release drafts...'
   bash "$test_dir/github_release_test.sh"
   echo 'Testing input method cache integrity...'

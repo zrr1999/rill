@@ -97,6 +97,20 @@ CodeQL job 成功表示分析完成；PR 的漏洞阻断由仓库规则中的 Co
 
 先读 `toolchain.log` 确认环境，再查对应阶段日志。打包时，`build.log` 记录 Release 编译，`assemble.log` 记录资源和工作流检查，`verify.log` 记录签名、语音 Worker 和输入法验证。设置 `RILL_PREFLIGHT_APP_DIR` 后，`archive.log` 记录归档过程。构建驱动只针对识别出的缓存损坏清理重试，不自动重跑测试断言失败。
 
+### 隔离启动验证
+
+在 macOS 上用本次归档的临时签名包复现 `Build Rill.app` 的启动检查。只对自己构建的包运行此命令。
+
+```bash
+archive_dir="$(mktemp -d)"
+RILL_PREFLIGHT_APP_DIR="$archive_dir" mise run package:smoke
+mise exec -- uv run --no-build --script scripts/smoke_launch.py "$archive_dir"/Rill-preflight-*.zip
+```
+
+脚本核对 SHA-256、签名和预检包的启动测试版本，再用同一份 App 和临时数据库启动三次。首次检查内置工作流和默认设置，第二次切换界面语言后立即请求正常退出，第三次检查设置恢复。每次都要等到 AppKit 启动完成、模型就绪、退出清理完成，且进程正常结束。脚本退出时清理临时副本和数据，保留原始归档。
+
+CI 把启动结果单独写入摘要和报告中的 `launch.log`。该步骤暂不阻断合并。它不显示 SwiftUI 窗口，不使用个人凭据、工作流目录或生产数据库，也不启用全局热键、剪贴板监听或云同步。桌面交互和发布签名仍按[验收清单](release-qa-checklist.md)单独验证。
+
 ## 生成物与脚本维护
 
 脚本按职责使用，不按 CI 步骤各建一个入口：

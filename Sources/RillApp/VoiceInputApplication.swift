@@ -17,6 +17,18 @@ private enum RillEntryPoint {
         exit(1)
       }
     }
+    if arguments.contains("--smoke-launch") {
+      guard Bundle.main.object(forInfoDictionaryKey: "RillBuildKind") as? String == "preflight",
+        arguments.count == 3, arguments[1] == "--smoke-launch",
+        let phase = LaunchSmoke(rawValue: arguments[2])
+      else { exit(2) }
+      do {
+        try phase.run()
+      } catch {
+        FileHandle.standardError.write(Data("Cannot initialize isolated launch storage.\n".utf8))
+        exit(1)
+      }
+    }
     RillApplication.main()
   }
 }

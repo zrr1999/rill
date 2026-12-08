@@ -113,8 +113,8 @@ enum AppBootstrap {
     return models
   }
 
-  static func makeContainer() -> AppContainer {
-    AppContainerFactory.makeContainer()
+  static func makeContainer(launchSmoke: PersistenceBackends? = nil) -> AppContainer {
+    AppContainerFactory.makeContainer(launchSmoke: launchSmoke)
   }
 
   nonisolated static let speechWorkerExecutableName = "RillSpeechWorker"
@@ -443,13 +443,16 @@ private enum AppContainerFactory {
   private static let keychainServiceIdentifier = "dev.zrr.Rill.credentials"
   private static let localDataKeychainServiceIdentifier = "dev.zrr.Rill.local-data-protection"
 
-  static func makeContainer() -> AppContainer {
+  static func makeContainer(launchSmoke: PersistenceBackends?) -> AppContainer {
     let workflowSelectionBridge = WorkflowSelectionBridge()
     let speechPlaybackPresentationBridge = SpeechPlaybackPresentationBridge()
     let speechModelPoolPresentationBridge = SpeechModelPoolPresentationBridge()
     let cloudProcessingAuthorizationBridge = CloudProcessingAuthorizationBridge()
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
+      persistence: launchSmoke
+        ?? AppPersistence.makeBackends(
+          localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier),
       workflowSelectionBridge: workflowSelectionBridge
     )
     let platform = makePlatformServices(core: core)
@@ -465,7 +468,7 @@ private enum AppContainerFactory {
       providers: providers
     )
     let contextMemoryController: ContextMemoryController?
-    if let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
+    if launchSmoke == nil, let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
       let settingsStore = core.persistence.settingsStore
     {
       contextMemoryController = ContextMemoryController(
@@ -488,12 +491,19 @@ private enum AppContainerFactory {
       liveAudioCancellationPresentationBridge: liveAudioCancellationPresentationBridge
     )
     let model = AppModelFactory.makeModel(
+      isolated: launchSmoke != nil,
       core: core,
       platform: platform,
       providers: providers,
       registries: registries,
       runtime: runtime
     )
+    // Keep the normal model and shutdown path, but never start system integrations or cleanup tasks.
+    if launchSmoke != nil {
+      return makeContainer(
+        model: model, core: core, platform: platform, providers: providers, runtime: runtime,
+        startupTaskCoordinator: ApplicationStartupTaskCoordinator(operations: []))
+    }
     contextMemoryController?.installRuntimeIdleCheck {
       [
         weak coordinator = runtime.coordinator, weak recording = runtime.recordingSessionManager,
@@ -554,12 +564,9 @@ private enum AppContainerFactory {
   }
 
   private static func makeCoreServices(
-    workflowSelectionBridge: WorkflowSelectionBridge
+    persistence: PersistenceBackends, workflowSelectionBridge: WorkflowSelectionBridge
   ) -> CoreServices {
     let eventBus = EventBus()
-    let persistence = AppPersistence.makeBackends(
-      localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier
-    )
     let diagnostics = DiagnosticsRecorder(
       eventBus: eventBus,
       repository: persistence.diagnosticRepository
@@ -1709,13 +1716,14 @@ private enum AppContainerFactory {
 @MainActor
 private enum AppModelFactory {
   private static func makeRecordInteractionServices(
-    platform: PlatformServices, runtime: RuntimeServices
+    platform: PlatformServices, runtime: RuntimeServices, isolated: Bool
   ) -> RecordInteractionServices {
     RecordInteractionServices(
       copy: { subject in
         await runtime.systemClipboardCaptureController.recordDelivery.reuseRecord(subject, copyOnly: true)
       },
       setCaptureEnabled: { isEnabled, preferenceRevision in
+        guard !isolated else { return }
         Task {
           await runtime.systemClipboardCaptureController.setSystemClipboardCaptureEnabled(
             isEnabled,
@@ -1793,6 +1801,7 @@ private enum AppModelFactory {
   }
 
   static func makeModel(
+    isolated: Bool,
     core: CoreServices,
     platform: PlatformServices,
     providers: ProviderServices,
@@ -1823,8 +1832,8 @@ private enum AppModelFactory {
       localHistoryMaintenance: core.localHistoryMaintenance,
       diagnosticRepository: core.persistence.diagnosticRepository,
       settingsStore: core.persistence.settingsStore,
-      workflowFileStore: XDGWorkflowFileStore(),
-      credentialStore: platform.credentialStore,
+      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(),
+      credentialStore: isolated ? nil : platform.credentialStore,
       localPersistenceStatus: core.persistence.localPersistenceStatus,
       vocabularyRuleSource: core.vocabularyRuleSource,
       privacySettingsSource: core.privacySettingsSource,
@@ -1868,6 +1877,7 @@ private enum AppModelFactory {
         }
       },
       synchronizeResidentSpeechModelsAction: { addedModelIDs, removedModelIDs in
+        guard !isolated else { return }
         var hadFailure = false
         for modelID in removedModelIDs.sorted() {
           if MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID) {
@@ -2066,7 +2076,7 @@ private enum AppModelFactory {
         model?.recordWorkspace.buffers.outputAction(nil)
       },
       permissionSnapshot: platform.permissionGate.snapshot,
-      language: .preferred,
+      language: isolated ? .english : .preferred,
       refreshPermissionsAction: {
         platform.permissionGate.refresh()
         model?.updatePermissionSnapshot(platform.permissionGate.snapshot)
@@ -2097,10 +2107,11 @@ private enum AppModelFactory {
         Task { await runtime.globalInputOwner.retryInstallation() }
       },
       workflowLibraryChangedAction: {
+        guard !isolated else { return }
         Task { await runtime.wakeWordCoordinator?.reconcile() }
       },
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
-      recordInteractionServices: makeRecordInteractionServices(platform: platform, runtime: runtime)
+      recordInteractionServices: makeRecordInteractionServices(platform: platform, runtime: runtime, isolated: isolated)
     )
     model = resolvedModel
     if let wakeWordTriggerSource = providers.wakeWordTriggerSource {
