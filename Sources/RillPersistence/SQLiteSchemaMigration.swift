@@ -46,7 +46,7 @@ extension SQLitePersistenceSession {
     }
   }
 
-  static let currentSchemaVersion = 16
+  static let currentSchemaVersion = 17
   static let voiceUtteranceFactsTable = "voice_utterance_facts"
   static let writerBarrierTableNames = [
     "app_settings",
@@ -163,14 +163,18 @@ extension SQLitePersistenceSession {
         try migrateToV15(on: handle, localDataProtector: localDataProtector)
         return cleanupIsPending
       }
-      if authenticatedSchemaFloor == 15 {
-        guard storedVersion <= 15 else {
+      if authenticatedSchemaFloor == 15 || authenticatedSchemaFloor == 16 {
+        guard storedVersion <= authenticatedSchemaFloor else {
           throw SQLitePersistenceError.migrationFailed("Schema version conflicts with its authenticated floor.")
         }
         let cleanupIsPending = try validateDataProtectionKey(on: handle, localDataProtector: localDataProtector)
         try SQLiteWriterBarrier.validateTriggers(on: handle, tableNames: writerBarrierTableNames + memoryTableNames + [voiceUtteranceFactsTable])
-        try setSchemaVersion(15, on: handle)
-        try migrateToV16(on: handle, localDataProtector: localDataProtector)
+        try setSchemaVersion(authenticatedSchemaFloor, on: handle)
+        if authenticatedSchemaFloor == 15 {
+          try migrateToV16(on: handle, localDataProtector: localDataProtector)
+        } else {
+          try migrateToV17(on: handle, localDataProtector: localDataProtector)
+        }
         return cleanupIsPending
       }
       if storedVersion < authenticatedSchemaFloor {
@@ -1494,6 +1498,23 @@ extension SQLitePersistenceSession {
       on: handle, validatedDatabaseID: databaseID,
       localDataProtector: localDataProtector, schemaFloor: 16)
     try setSchemaVersion(16, on: handle)
+    try migrateToV17(on: handle, localDataProtector: localDataProtector)
+  }
+
+  static func migrateToV17(on handle: OpaquePointer?, localDataProtector: any LocalDataProtector) throws {
+    guard try schemaVersion(on: handle) == 16,
+      try authenticatedSchemaFloor(on: handle, localDataProtector: localDataProtector) == 16
+    else { throw SQLitePersistenceError.migrationFailed("Voice recovery migration requires schema 16.") }
+    let databaseID = try SQLiteAuthenticatedSchemaFloor.validatedDatabaseID(on: handle, localDataProtector: localDataProtector)
+    try execute(
+      """
+      ALTER TABLE \(voiceUtteranceFactsTable) ADD COLUMN cataloged INTEGER NOT NULL DEFAULT 0 CHECK (cataloged IN (0, 1));
+      UPDATE \(voiceUtteranceFactsTable) SET cataloged = 1 WHERE record_key IS NOT NULL;
+      CREATE INDEX voice_utterance_pending ON \(voiceUtteranceFactsTable)(cataloged) WHERE cataloged = 0;
+      """, on: handle)
+    try SQLiteAuthenticatedSchemaFloor.upgrade(
+      on: handle, validatedDatabaseID: databaseID, localDataProtector: localDataProtector, schemaFloor: 17)
+    try setSchemaVersion(17, on: handle)
     try validateAuthenticatedStorageBoundary(on: handle, localDataProtector: localDataProtector)
   }
 

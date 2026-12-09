@@ -1,6 +1,6 @@
 # Record architecture
 
-Status: accepted, Record catalog v4 / SQLite schema 16.
+Status: accepted, Record catalog v4 / SQLite schema 17.
 
 ## Decision
 
@@ -69,7 +69,7 @@ Visible file rows read metadata and request cancellable Quick Look thumbnails. F
 
 ## Persistence and migration
 
-SQLite schema 16 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext. Spoken audio and its recognition text live in `voice_utterance_facts`, sealed separately and committed before the catalog transaction that publishes the Record. A failed catalog commit leaves that fact in place. The catalog transaction binds each run to its canonical Record, including text deduplicated across runs. Deleting that Record cascades to all associated facts. Startup replays only unbound facts and does not emit capture events. The local fact table admits at most 10,000 runs and 512 MiB of plaintext body and audio in total, with at most 32 MiB of audio per run.
+SQLite schema 17 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext. Spoken audio and its recognition text live in `voice_utterance_facts`, sealed separately and committed before the catalog transaction that publishes the Record. A failed catalog commit leaves that fact in place. A repeated utterance references its existing Record in the first transaction, so deleting the Record also deletes pending audio. The catalog transaction marks the run as cataloged. Startup restores pending runs without emitting capture events. Dictate Here restores its suggestion to the original draft, with its selection and raw recognition. A deleted draft leaves only the history. The local fact table admits at most 10,000 runs and 512 MiB of plaintext body and audio in total, with at most 32 MiB of audio per run. When full, dictation reports the voice budget and asks the user to delete saved voice Records.
 
 Startup key checks inspect a stable private copy of the database and its SQLite sidecars. SQLite may recreate missing WAL sidecars in that disposable copy after a clean shutdown; inspection leaves the live files unchanged. Existing key bindings and authenticated schema floors must still validate before persistent storage becomes available.
 
