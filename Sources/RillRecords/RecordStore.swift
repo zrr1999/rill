@@ -439,8 +439,11 @@ public actor RecordStore {
     if !isDerivedCapture(draft.provenance) {
       let lookup: ContentLookup
       if let existingID = recoveredFact?.existingRecordID {
-        guard try await materializedRecord(existingID)?.payload == draft.payload else { throw RecordStoreError.invalidGraph }
-        lookup = ContentLookup(match: existingID, digests: [:])
+        if try await materializedRecord(existingID)?.payload == draft.payload {
+          lookup = ContentLookup(match: existingID, digests: [:])
+        } else {
+          lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+        }
       } else {
         lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
       }
