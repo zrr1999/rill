@@ -308,10 +308,10 @@ public actor MLXAudioSwiftSpeechWorkerService:
     if let handle = stream.handle {
       // The upstream Qwen session performs a final encoder pass from a detached
       // task. MLX Swift does not permit its lazy arrays to cross threads, and
-      // that pass can corrupt the compiler cache in release builds. Cancel the
-      // incremental session and keep the latest display projection. When that
-      // text is non-empty, the host commits it without a second offline decode
-      // of the sealed WAV. An empty projection still falls back to that decode.
+      // that pass can corrupt the compiler cache in release builds. Streaming
+      // is preview-only in Rill, so preserve the latest display projection and
+      // cancel the incremental session; the sealed WAV still receives the
+      // authoritative offline decode immediately afterwards.
       handle.cancel()
       // `StreamingInferenceSession.cancel()` cancels its detached decode task
       // without joining it. Give the task one bounded token boundary to drain

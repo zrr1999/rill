@@ -10,10 +10,7 @@ public actor TextInjectionEngine {
   static let maximumKeyboardEventLength = 20
   private static let clipboardSettleDelay: Duration = .milliseconds(100)
   private static let focusRestoreSettleDelay: Duration = .milliseconds(180)
-  /// Blind window after Command-V is posted. It does not observe whether the
-  /// target has displayed the text; it only keeps clipboard restoration from
-  /// winning the race on a quiet machine. Same-frame delivery is not claimed.
-  private static let postPasteSettleDelay: Duration = .milliseconds(50)
+  private static let postPasteSettleDelay: Duration = .milliseconds(800)
 
   public enum InjectionMethod: Sendable {
     case clipboardPaste
@@ -444,8 +441,8 @@ public actor TextInjectionEngine {
       message: "Paste command posted; target consumption is not observed.",
       metadata: ["pasteDispatchMillis": DiagnosticTiming.milliseconds(since: dispatchStart)]
     )
-    // Diagnostic persistence uses the same short window. The sleep does not
-    // observe target display; it only delays clipboard restoration.
+    // Diagnostic persistence uses the same protection window rather than
+    // adding another delay before the full post-paste wait.
     try? await Task.sleep(until: settleStart.advanced(by: Self.postPasteSettleDelay), clock: .continuous)
     await recordDiagnostic(
       event: .clipboardInjectPasteEnd,

@@ -74,7 +74,9 @@ public struct VoiceUtteranceFact: Sendable, Equatable {
     self.collectionIDs = collectionIDs
   }
 
-  public static func audioBytes(from audio: CapturedAudio) throws -> Data {
+  @concurrent
+  public static func audioBytes(from audio: CapturedAudio) async throws -> Data {
+    try Task.checkCancellation()
     if let inline = audio.inlineData, !inline.isEmpty {
       guard inline.count <= maximumAudioByteCount else { throw VoiceUtteranceFactError.tooLarge }
       return inline

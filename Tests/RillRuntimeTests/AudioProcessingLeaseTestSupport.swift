@@ -9,8 +9,7 @@ func makeAudioProcessingTestLease(
   context: ContextSnapshot = .empty,
   recognitionOptions: SpeechRecognitionRequestOptions = .empty,
   contextPreparation: RunContextPreparation? = nil,
-  beforeClaimReturns: @Sendable @escaping () async -> Void = {},
-  failFinalize: Bool = false
+  beforeClaimReturns: @Sendable @escaping () async -> Void = {}
 ) -> AuthorizedAudioProcessingLease {
   let payload = AuthorizedAudioProcessingLease.Payload(
     runID: runID,
@@ -41,9 +40,6 @@ func makeAudioProcessingTestLease(
       )
     },
     finalValidator: { payload, _ in
-      if failFinalize {
-        throw PrivacyRunGate.GateError.audioProcessingAuthorizationInvalid
-      }
       return AuthorizedWorkflowRunContext(
         workflow: payload.workflow,
         contextSnapshot: payload.authorizedContext,

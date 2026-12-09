@@ -256,9 +256,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     source.emit(samples: trailingSamples, cumulativeRMS: [0.005])
     try await preview.waitUntilAcceptedSampleCount(2)
 
-    let deferred = try await runtime.finishCaptureDeferred(for: request)
-    XCTAssertEqual(deferred.committedLocalTranscript, "你好 world final")
-    let capturedAudio = try await deferred.value()
+    let capturedAudio = try await runtime.finishCaptureDeferred(for: request).value()
     defer { _ = try? capturedAudio.removeManagedTemporaryFile() }
     let recordingSnapshots = await snapshots.values.filter { $0.phase == .recording }
 
@@ -279,66 +277,23 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     }
   }
 
-  func testCommittedLocalTranscriptExistsBeforeWAVFinalize() async throws {
-    let source = TestLocalSpeechAudioCaptureSource()
-    let gate = PreviewRetirementGate()
-    let runID = UUID()
-    let preview = TestLocalSpeechStreamingPreviewSession(
-      results: [.success("预览")],
-      finishResult: .success("  最终文字  ")
-    )
-    let writer = try TestLocalSpeechRecordingWriter(
-      fileURL: makeLocalSpeechOutputURL(runID: runID),
-      failure: .none
-    )
-    let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
-      sourceFactory: { source },
-      recordingWriterFactory: { _, _ in writer },
-      streamingPreviewSessionFactory: { _ in preview },
-      beforeRecordingFinalize: { await gate.enter() }
-    )
-    let request = makeLocalSpeechRequest(runID: runID, livePreviewPlacement: .cursor)
-    let start = Task { try await runtime.startCapture(request: request) }
-    try await source.waitUntilStarted()
-    source.emit(samples: Array(repeating: Float(0.2), count: 4_800), cumulativeRMS: [0.005])
-    try await start.value
-    try await preview.waitUntilAcceptedSampleCount(1)
-
-    let finishTask = Task { try await runtime.finishCaptureDeferred(for: request) }
-    await gate.waitUntilEntered()
-    let deferred = try await withThrowingTaskGroup(of: DeferredCapturedAudio?.self) { group in
-      group.addTask { try await finishTask.value }
-      group.addTask {
-        try await Task.sleep(for: .milliseconds(500))
-        return nil
-      }
-      let first = try await group.next() ?? nil
-      group.cancelAll()
-      while (try? await group.next()) != nil {}
-      return first
-    }
-    let resolved = try XCTUnwrap(
-      deferred,
-      "Committed text must be visible before WAV finalize returns."
-    )
-    XCTAssertEqual(resolved.committedLocalTranscript, "最终文字")
-    XCTAssertEqual(writer.finalizeCount, 0)
-    await gate.release()
-    let audio = try await resolved.value()
-    defer { _ = try? audio.removeManagedTemporaryFile() }
-    XCTAssertEqual(writer.finalizeCount, 1)
+  func testCompleteWAVIsSealedWhilePartialPreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: false)
   }
 
-  func testCaptureFinalizationWaitsForPreviewRetirementBeforeFinalizingWAV() async throws {
+  func testCancellationReclaimsSealedWAVWhilePreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: true)
+  }
+
+  private func assertSealedCaptureDuringRetirement(cancel: Bool) async throws {
     let source = TestLocalSpeechAudioCaptureSource()
     let gate = PreviewRetirementGate()
     let runID = UUID()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.success("preview")], retirementGate: gate)
+    let sealed = expectation(description: "All accepted samples sealed")
     let writer = try TestLocalSpeechRecordingWriter(
       fileURL: makeLocalSpeechOutputURL(runID: runID),
-      failure: .none
-    )
+      failure: .none, onFinalize: { sealed.fulfill() })
     let runtime = LocalSpeechVoiceCaptureRuntime(
       permissionRequester: { true }, sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
@@ -352,9 +307,21 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     try await preview.waitUntilAcceptedSampleCount(1)
     let finish = Task { try await runtime.finishCaptureDeferred(for: request).value() }
     await gate.waitUntilEntered()
-    XCTAssertEqual(writer.finalizeCount, 0, "Capture must retain the writer while the preview retires.")
+    await fulfillment(of: [sealed], timeout: 2)
+    XCTAssertEqual(writer.finalizeCount, 1)
     XCTAssertEqual(preview.finishCount, 1)
+    if cancel { await runtime.cancelCapture(for: request) }
     await gate.release()
+    if cancel {
+      do {
+        _ = try await finish.value
+        XCTFail("A revoked capture must not transfer its sealed file")
+      } catch let error as RealtimeAudioCaptureService.CaptureError {
+        XCTAssertEqual(error, .notCapturing)
+      }
+      XCTAssertFalse(FileManager.default.fileExists(atPath: writer.fileURL.path))
+      return
+    }
     let audio = try await finish.value
     defer { _ = try? audio.removeManagedTemporaryFile() }
     XCTAssertEqual(writer.finalizeCount, 1)
@@ -1097,10 +1064,8 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     try await startTask.value
 
-    let deferred = try await runtime.finishCaptureDeferred(for: request)
-    XCTAssertNil(deferred.committedLocalTranscript)
     do {
-      _ = try await deferred.value()
+      _ = try await runtime.finishCaptureDeferred(for: request)
       XCTFail("A finalize failure must not return a managed audio artifact.")
     } catch {
       XCTAssertEqual(error as? TestLocalSpeechFailure, .writerFinalize)
@@ -1478,6 +1443,7 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   let fileURL: URL
 
   private let failure: Failure
+  private let onFinalize: @Sendable () -> Void
   private let lock = NSLock()
   private var storedFrameCount = 0
   private var isClosed = false
@@ -1486,7 +1452,8 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   var finalizeCount: Int { lock.withLock { storedFinalizeCount } }
   private var storedRemoveFrameLimitCount = 0
 
-  init(fileURL: URL, failure: Failure) throws {
+  init(fileURL: URL, failure: Failure, onFinalize: @escaping @Sendable () -> Void = {}) throws {
+    self.onFinalize = onFinalize
     self.fileURL = fileURL
     self.failure = failure
     try Data().write(to: fileURL)
@@ -1541,6 +1508,7 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
       }
       isClosed = true
       storedFinalizeCount += 1
+      onFinalize()
       return LocalSpeechRecordingArtifact(fileURL: fileURL, frameCount: storedFrameCount)
     }
   }
