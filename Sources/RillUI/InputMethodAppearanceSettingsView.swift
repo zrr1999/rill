@@ -55,8 +55,11 @@ struct InputMethodAppearanceSettingsView: View {
           ForEach(Array(["你好", "输入法", "候选词"].enumerated()), id: \.offset) { index, text in
             Text(model.draft.candidateTitle(at: index, text: text, comment: ""))
               .font(Font(font)).lineLimit(1).truncationMode(.tail)
-              .foregroundStyle(index == 0 ? Color.accentColor : Color.primary)
+              .foregroundStyle(index == 0 ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
               .frame(maxWidth: .infinity, alignment: .leading)
+              .background(
+                index == 0 ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 4))
           }
         }
         .padding(.vertical, 7).padding(.horizontal, 9)
