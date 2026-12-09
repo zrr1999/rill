@@ -953,7 +953,7 @@ private actor MissingDigestCatalog: RecordCatalogPersistenceStore {
 
 }
 
-private actor RecordCollectionEventProbe: RecordCollectionEventSink {
+actor RecordCollectionEventProbe: RecordCollectionEventSink {
   private var submitted: [RecordCollectionEventDescriptor] = []
 
   func submit(

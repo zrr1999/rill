@@ -900,7 +900,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     let receipts = try await migrated.receipts(matching: .all)
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertTrue(try runReceiptTableExists(at: databaseURL))
     XCTAssertTrue(try runHistoryGenerationTableExists(at: databaseURL))
     XCTAssertTrue(receipts.isEmpty)
@@ -924,7 +924,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertTrue(try runHistoryGenerationTableExists(at: databaseURL))
     XCTAssertEqual(try runHistoryGeneration(at: databaseURL), 0)
   }
@@ -963,7 +963,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     let records = try await migrated.records(matching: .all)
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertTrue(try historyColumnNames(at: databaseURL).contains("trigger_kind"))
     XCTAssertEqual(records, [legacyRecord])
     XCTAssertNil(records.first?.trigger)
@@ -1007,7 +1007,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(try runHistoryGeneration(at: databaseURL), 0)
     for tableName in ["history_records", "workflow_run_receipts", "diagnostic_events"] {
       XCTAssertTrue(try columnNames(in: tableName, at: databaseURL).contains("write_generation"))
@@ -1158,7 +1158,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(records.first?.id, legacyID)
     XCTAssertEqual(records.first?.finalText, "legacy v2 history")
     XCTAssertNil(records.first?.correctionSource)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertTrue(try historyColumnNames(at: databaseURL).contains("correction_source_json"))
   }
 
@@ -1181,7 +1181,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(migratedRecords.count, 1)
     XCTAssertEqual(migratedRecords.first?.id, legacyID)
     XCTAssertNil(migratedRecords.first?.correctionSource)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
 
     let correctedRecord = WorkflowResultRecord(
       workflow: WorkflowPresentation(fallbackName: "Recovered migration"),
@@ -1253,7 +1253,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
         )
       }
     }
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertTrue(
       try SQLitePersistenceStore.requiresExistingDataProtectionKey(
         databaseURL: databaseURL
@@ -1322,7 +1322,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(migratedDiagnostics.first?.message, DiagnosticEventSanitizer.sanitizedMessage)
     XCTAssertEqual(migratedDiagnostics.first?.metadata, [:])
     XCTAssertEqual(migratedExports, [legacyExport])
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     for sentinel in [
       finalText,
       provenanceText,
@@ -1417,7 +1417,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: testProtector(byte: 0x3E)
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 0)
     for file in try persistedDatabaseBytes(at: databaseURL) {
       XCTAssertNil(
@@ -1548,7 +1548,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     XCTAssertEqual(recovered, records.sorted { $0.timestamp > $1.timestamp })
     XCTAssertEqual(recoveredClipboardState, "legacy-clipboard-state")
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
   }
 
   func testPendingV4ResidueCleanupSurvivesBusyCheckpointAndRetriesOnNextOpen() async throws {
@@ -1598,7 +1598,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       XCTAssertTrue(message.contains("busy"))
     }
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 1)
     XCTAssertEqual(sqlite3_exec(reader, "ROLLBACK;", nil, nil, nil), SQLITE_OK)
     sqlite3_close(reader)
@@ -1782,7 +1782,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: originalProtector
     )
     let recoveredRecords = try await recovered.records(matching: .all)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(recoveredRecords, [record])
     XCTAssertEqual(try rawKeyVerificationEnvelope(at: databaseURL), markerBefore)
     XCTAssertEqual(
@@ -1996,7 +1996,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     let recoveredDiagnostics = try await recovered.events(matching: .init())
     let recoveredSetting = try await recovered.string(forKey: .interfaceLanguage)
     let recoveredExports = try await recovered.exports(limit: nil)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(recoveredHistory, [history])
     XCTAssertEqual(
       recoveredDiagnostics,
@@ -2030,7 +2030,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 14)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 0)
     XCTAssertEqual(try rawKeyVerificationEnvelope(at: databaseURL), fixture.markerEnvelope)
     XCTAssertEqual(
@@ -5310,7 +5310,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     guard
       sqlite3_exec(
         database,
-        "DROP TABLE IF EXISTS record_catalog_nodes; DROP TABLE IF EXISTS context_memories; DROP TABLE IF EXISTS context_memory_sources; DROP TABLE IF EXISTS context_memory_exclusions; DROP TABLE IF EXISTS context_memory_control; DROP TABLE rill_authenticated_schema_floor;",
+        "DROP TABLE IF EXISTS record_catalog_nodes; DROP TABLE IF EXISTS context_memories; DROP TABLE IF EXISTS context_memory_sources; DROP TABLE IF EXISTS context_memory_exclusions; DROP TABLE IF EXISTS context_memory_control; DROP TABLE IF EXISTS voice_utterance_facts; DROP TABLE rill_authenticated_schema_floor;",
         nil,
         nil,
         nil

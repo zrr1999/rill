@@ -302,6 +302,7 @@ public struct RecordCatalogRead: Sendable {
 }
 
 public struct RecordCatalogMutation: Sendable {
+  public var catalogedUtterance: (runID: UUID, recordID: RecordID)?
   public let expectedRevision: Int64?
   public let preservesManifest: Bool
   public let manifest: RecordCatalogManifest
@@ -329,6 +330,23 @@ public protocol RecordCatalogPersistenceStore: RecordGraphPersistenceStore {
   func loadRecordCatalog() async throws -> RecordCatalogRead?
   func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64
   func loadRecordPayload(_ reference: RecordGraphPersistenceBlobReference) async throws -> Data
+  func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) async throws
+  func loadVoiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact?
+  func pendingVoiceUtteranceRunIDs() async throws -> [UUID]
+}
+
+extension RecordCatalogPersistenceStore {
+  public func commitVoiceUtteranceFact(_: VoiceUtteranceFact) async throws {
+    throw VoiceUtteranceFactError.unavailable
+  }
+
+  public func loadVoiceUtteranceFact(runID _: UUID) async throws -> VoiceUtteranceFact? {
+    nil
+  }
+
+  public func pendingVoiceUtteranceRunIDs() async throws -> [UUID] {
+    []
+  }
 }
 
 public enum RecordReuseOutcome: Sendable, Equatable {
