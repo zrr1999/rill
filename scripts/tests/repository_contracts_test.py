@@ -91,6 +91,77 @@ locked_swift() { echo "$*"; }
                             parallel = not interactive and module in ("RillCoreTests", "RillRuntimeTests")
                             self.assertEqual("--parallel" in matching[0], parallel)
 
+    def test_package_smoke_only_archives_a_verified_build_and_always_cleans_up(self):
+        scripts = PROJECT / "scripts"
+        entry = self.root / "package_smoke.sh"
+        entry.symlink_to(scripts / entry.name)
+        # Keep the real CLI, report writer and source checks. Stand in for the macOS build tools.
+        (self.root / "stage_report.sh").write_text(
+            """source "$SCRIPTS/stage_report.sh"
+SCRIPT_DIR="$FIXTURE"
+check_toolchain() { :; }
+locked_swift() {
+  case "$1" in
+    release)
+      echo "$5" >>"$REPORT_DIR/builds"
+      if [[ "$FAIL_AT" == build ]]; then echo "build failed" >&2; return 47; fi
+      touch "$5" ;;
+    receipt) test -f "$2"; echo "$FIXTURE/Products/Release" ;;
+  esac
+}
+codesign() {
+  if [[ "$1" == --verify ]]; then
+    if [[ "$FAIL_AT" == verify ]]; then return 48; fi
+    echo verified >"${!#}/signature"
+  fi
+}
+ditto() { cp "$5/signature" "$6"; }
+"""
+        )
+        (self.root / "build_driver.py").symlink_to(scripts / "build_driver.py")
+        for helper in ("assemble_input_method.py", "validate_input_method.py"):
+            (self.root / helper).touch()
+        assembly = self.root / "assemble_app_bundle.sh"
+        assembly.write_text(
+            '#!/bin/bash -e\nmkdir -p "$4/Contents/Helpers"\n'
+            'ln -s /usr/bin/true "$4/Contents/Helpers/RillSpeechWorker"\n'
+        )
+        assembly.chmod(0o755)
+        accessor = self.root / "Intermediates.noindex/resource_bundle_accessor.swift"
+        accessor.parent.mkdir()
+        accessor.write_text('let bundleName = "RillMacOS_RillApp"\nlet bundleName = "RillMacOS_RillUI"\nBundle.main.resourceURL\n')
+
+        for stage, code in (("build", 47), ("verify", 48), ("success", 0)):
+            with self.subTest(stage=stage):
+                root = self.root / stage
+                app, outputs = root / "app", root / "outputs"
+                result = subprocess.run(["bash", str(entry)], capture_output=True, text=True, env={
+                    **os.environ, "SCRIPTS": str(scripts), "FIXTURE": str(self.root), "FAIL_AT": stage,
+                    "RILL_PREFLIGHT_REPORT_DIR": str(root), "RILL_PREFLIGHT_APP_DIR": str(app), "GITHUB_OUTPUT": str(outputs),
+                })
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                report, = root.glob("run.*")
+                receipt, = (report / "builds").read_text().splitlines()
+                self.assertFalse(Path(receipt).parent.exists())
+                summary = (report / "summary.md").read_text()
+                if code:
+                    self.assertIn(f"| {stage} | failed |", summary)
+                    self.assertIn(f"Result: **failed** (exit {code})", summary)
+                    self.assertFalse(app.exists() or outputs.exists())
+                    if stage == "build":
+                        self.assertIn("build failed", (report / "build.log").read_text())
+                    continue
+                self.assertEqual(
+                    re.findall(r"^\| (\S+) \| passed \|", summary, re.M),
+                    ["toolchain", "build", "assemble", "verify", "working-diff", "archive"],
+                )
+                revision = json.loads((report / "source.json").read_text())["revision"]
+                archive = f"Rill-preflight-{revision}.zip"
+                self.assertEqual(outputs.read_text(), f"app_archive={archive}\n")
+                self.assertEqual((app / archive).read_text(), "verified\n")
+                self.assertIn("build_kind=preflight", (app / f"{archive}.source.txt").read_text())
+                subprocess.run(["shasum", "-a", "256", "-c", f"{archive}.sha256"], cwd=app, check=True)
+
     def test_llms_index_lists_only_navigable_pages_and_excludes_notices(self):
         with (PROJECT / "zensical.toml").open("rb") as source:
             project = tomllib.load(source)["project"]
