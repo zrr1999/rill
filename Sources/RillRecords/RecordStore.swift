@@ -415,10 +415,17 @@ public actor RecordStore {
     fulfilling bufferEntryID: BufferEntryID? = nil, recognitionText: String? = nil,
     voiceCapture: VoiceUtteranceCapture? = nil, recoveredFact: VoiceUtteranceFact? = nil
   ) async throws -> RecordProjection {
+    let destinations = RecordGraphRules.stableUnique(destinationCollectionIDs)
+    let voiceFact: VoiceUtteranceFact?
+    if let voiceCapture {
+      voiceFact = try await makeVoiceUtteranceFact(draft: draft, destinations: destinations, capture: voiceCapture)
+      await waitForGraphPersistence()
+    } else {
+      voiceFact = recoveredFact
+    }
     if let bufferEntryID {
       guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
     }
-    let destinations = RecordGraphRules.stableUnique(destinationCollectionIDs)
     guard destinations.count <= RecordGraphLimits.maximumRouteCollections else {
       throw RecordStoreError.routeCollectionLimitReached
     }
@@ -434,10 +441,6 @@ public actor RecordStore {
       }
     if let textDraft { try validateBufferDraft(textDraft) }
     let digest = contentDigest(of: encoded)
-    let voiceFact =
-      try recoveredFact
-      ?? makeVoiceUtteranceFact(
-        draft: draft, destinations: destinations, capture: voiceCapture)
     if !isDerivedCapture(draft.provenance) {
       let lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
       await waitForGraphPersistence()
@@ -1301,15 +1304,18 @@ public actor RecordStore {
   private func makeVoiceUtteranceFact(
     draft: RecordDraft,
     destinations: [RecordCollectionID],
-    capture: VoiceUtteranceCapture?
-  ) throws -> VoiceUtteranceFact? {
-    guard persistence != nil, let capture, !isDerivedCapture(draft.provenance) else { return nil }
+    capture: VoiceUtteranceCapture
+  ) async throws -> VoiceUtteranceFact? {
+    guard persistence != nil, !isDerivedCapture(draft.provenance) else { return nil }
     guard case .text(let payloadText) = draft.payload, let runID = draft.provenance.workflowRunID else {
       throw RecordStoreError.invalidGraph
     }
     let audio: Data
     do {
-      audio = try VoiceUtteranceFact.audioBytes(from: capture.audio)
+      audio = try await VoiceUtteranceFact.audioBytes(from: capture.audio)
+      try Task.checkCancellation()
+    } catch is CancellationError {
+      throw CancellationError()
     } catch VoiceUtteranceFactError.tooLarge {
       throw RecordStoreError.payloadLimitReached
     } catch {
@@ -3183,6 +3189,11 @@ extension RecordStore {
     guard let runID = capture.provenance.workflowRunID, let text = capture.payload.textValue,
       !text.isEmpty
     else { throw BufferDraftError.empty }
+    var voiceFact: VoiceUtteranceFact?
+    if let voiceCapture, bufferEntries[intent.entryID]?.draft?.receivedInputIDs.contains(runID) != true {
+      voiceFact = try await makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
+      await waitForGraphPersistence()
+    }
     if bufferEntries[intent.entryID]?.draft?.receivedInputIDs.contains(runID) == true {
       guard let header = graphState.recordsByID.values.first(where: { $0.provenance.workflowRunID == runID }),
         let projection = try await projection(for: header.id)
@@ -3191,7 +3202,6 @@ extension RecordStore {
     }
     let suggestion = BufferDraftSuggestion(id: runID, text: text, recognitionText: recognitionText)
     let entry = try bufferEntryReceiving(suggestion, for: intent)
-    let voiceFact = try makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
     try prepareNewRecordAdmission(capture, destinations: [])
     let encoded = try encodedPayload(capture.payload)
     let record = try insertRecordWithoutPersistence(

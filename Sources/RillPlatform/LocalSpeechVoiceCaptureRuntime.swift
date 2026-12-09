@@ -549,7 +549,8 @@ actor LocalSpeechVoiceCaptureRuntime {
       let terminalState = activeStreamTerminalState,
       let source = activeSource,
       let continuation = activeContinuation,
-      let streamTask = activeStreamTask
+      let streamTask = activeStreamTask,
+      let recordingWriter = activeRecordingWriter
     else {
       throw RealtimeAudioCaptureService.CaptureError.notCapturing
     }
@@ -569,7 +570,8 @@ actor LocalSpeechVoiceCaptureRuntime {
     // A successful terminal claim seals the producer. Keep the active
     // generation and writer installed until every chunk already accepted by
     // the bounded stream has been consumed and written.
-    finishingGeneration = captureGeneration
+    let generation = captureGeneration
+    finishingGeneration = generation
     var timing: [String: String] = [:]
     let stopStart = ContinuousClock.now
     source.stop()
@@ -579,14 +581,17 @@ actor LocalSpeechVoiceCaptureRuntime {
     await streamTask.value
     timing["captureDrainMillis"] = DiagnosticTiming.milliseconds(since: drainStart)
 
-    // Offline recognition owns final text. Finish still owns worker retirement
-    // (including its decode-drain guard); discard only the unused preview text.
-    let previewStart = ContinuousClock.now
+    guard finishingGeneration == generation else { throw RealtimeAudioCaptureService.CaptureError.notCapturing }
     streamingPreviewStartupTask?.cancel()
     streamingPreviewStartupTask = nil
     pendingStreamingPreviewSamples.removeAll(keepingCapacity: false)
-    _ = try? await streamingPreviewSession?.finish()
-    timing["capturePreviewRetireMillis"] = DiagnosticTiming.milliseconds(since: previewStart)
+    let preview = streamingPreviewSession
+    // All accepted PCM is now in the writer. Sealing no longer depends on the
+    // preview worker; final recognition still waits for both owners to finish.
+    async let retirementMillis = Self.retirePreview(preview)
+    let finalizeStart = ContinuousClock.now
+    let sealed = Result { try recordingWriter.finalize() }
+    timing["captureFinalizeMillis"] = DiagnosticTiming.milliseconds(since: finalizeStart)
     timing["firstPreviewObservedMillis"] = firstPreviewObservedMillis
     timing["stablePreviewObservedMillis"] = stablePreviewObservedMillis
     timing["captureTailSampleCount"] = String(drainedTailSampleCount)
@@ -597,20 +602,19 @@ actor LocalSpeechVoiceCaptureRuntime {
       : streamingPreviewSession?.keytermStatus ?? .unavailable).rawValue
     timing["previewRequestedKeytermCount"] = String(request.options.hints.keyterms.count)
 
-    guard let resources = detach(request: request) else {
+    timing["capturePreviewRetireMillis"] = await retirementMillis
+    guard finishingGeneration == generation, let resources = detach(request: request) else {
       throw RealtimeAudioCaptureService.CaptureError.notCapturing
     }
     await resources.readinessGate.cancel()
 
-    let finalizeStart = ContinuousClock.now
     let artifact: LocalSpeechRecordingArtifact
     do {
-      artifact = try resources.recordingWriter.finalize()
+      artifact = try sealed.get()
     } catch {
       await discardRecording(resources.recordingWriter, for: resources.request)
       throw error
     }
-    timing["captureFinalizeMillis"] = DiagnosticTiming.milliseconds(since: finalizeStart)
     var metadata = request.metadata.merging(timing) { _, measured in measured }
     metadata["runID"] = request.runID.uuidString
     metadata["live.provider"] = "local-speech.streaming-preview"
@@ -633,6 +637,12 @@ actor LocalSpeechVoiceCaptureRuntime {
     }
     await publish(phase: .hidden, request: request)
     return DeferredCapturedAudio(task: Task { capturedAudio })
+  }
+
+  private static func retirePreview(_ preview: (any LocalSpeechStreamingPreviewSession)?) async -> String {
+    let started = ContinuousClock.now
+    _ = try? await preview?.finish()
+    return DiagnosticTiming.milliseconds(since: started)
   }
 
   func cancelCapture(for request: AudioCaptureRequest) async {

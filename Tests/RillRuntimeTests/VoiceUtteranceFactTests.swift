@@ -167,14 +167,17 @@ final class VoiceUtteranceFactTests: XCTestCase {
   ) async throws {
     let fixture = try makeFixture()
     let runID = UUID()
-    let audio = Data("spoken-audio".utf8)
-    let capture = try CapturedAudio(
-      durationSeconds: 0.2,
-      format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
-      inlineData: audio
-    )
-    let store = RecordStore(persistence: fixture.store)
     let workflow = voiceWorkflow()
+    let source = UtterancePCMSource()
+    let runtime = LocalSpeechVoiceCaptureRuntime(permissionRequester: { true }, sourceFactory: { source })
+    let request = AudioCaptureRequest(runID: runID, workflow: workflow)
+    try await runtime.startCapture(request: request)
+    source.frames.continuation.yield(Array(repeating: -0.25, count: 800))
+    let capture = try await runtime.finishCaptureDeferred(for: request).value()
+    defer { _ = try? capture.removeManagedTemporaryFile() }
+    XCTAssertEqual(capture.durationSeconds, 2_400.0 / 16_000, accuracy: 0.0001)
+    let audio = try Data(contentsOf: XCTUnwrap(capture.fileURL))
+    let store = RecordStore(persistence: fixture.store)
     let focus = FocusSnapshot(
       applicationName: "Editor",
       bundleIdentifier: "com.example.Editor",
@@ -269,6 +272,7 @@ final class VoiceUtteranceFactTests: XCTestCase {
     XCTAssertEqual(fact?.recognitionText, "已说的话")
     XCTAssertEqual(fact?.payloadText, "插入失败仍在")
 
+    XCTAssertTrue(try capture.removeManagedTemporaryFile())
     let reopened = RecordStore(persistence: try reopen(fixture))
     let again = try await spokenRecord(in: reopened, text: "插入失败仍在", runID: runID)
     XCTAssertEqual(again.record.id, kept.record.id)
@@ -344,6 +348,20 @@ final class VoiceUtteranceFactTests: XCTestCase {
   private func reopen(_ fixture: Fixture) throws -> SQLitePersistenceStore {
     try SQLitePersistenceStore(databaseURL: fixture.databaseURL, localDataProtector: fixture.protector)
   }
+}
+
+private final class UtterancePCMSource: LocalSpeechAudioCaptureSource {
+  let frames = AsyncThrowingStream<[Float], Error>.makeStream()
+  let meterRMS: [Float] = [0.2]
+
+  func startStreaming() -> LocalSpeechAudioStream {
+    frames.continuation.yield(Array(repeating: 0.2, count: 1_600))
+    return LocalSpeechAudioStream(
+      stream: frames.stream, continuation: frames.continuation,
+      terminalState: AppleVoiceProcessingPCMStreamTerminalState())
+  }
+
+  func stop() { frames.continuation.finish() }
 }
 
 private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
