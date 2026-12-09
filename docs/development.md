@@ -67,7 +67,7 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 `Coverage` 作业负责采集覆盖率并上传到 Codecov。SonarQube Cloud 统一使用自动分析，通过 GitHub 集成读取源码并发布独立检查；源码与测试范围由根目录的 `.sonarcloud.properties` 配置。CI 和 CE 不再运行 SonarScanner，也不需要 `SONAR_TOKEN`。自动分析不接收覆盖率报告，覆盖率由 Codecov 和本地报告负责。
 
-[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现用的命令在各自的工作流步骤中。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
+[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 对目标为 `main` 的 PR 运行 Swift CodeQL，为主分支的代码扫描规则提供同一配置的结果。每周和手动运行还检查结构指标、外部链接、覆盖率、性能与变异。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现用的命令在各自的工作流步骤中。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
 
 ## GitHub Actions
 
