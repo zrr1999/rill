@@ -18,7 +18,10 @@ public struct RecordStoreAction: OutputAction {
         optionalCollectionID: context.workflow.properties.isBuiltin && collections == [RecordCollection.voiceInputID] ? RecordCollection.voiceInputID : nil,
         bufferEntryID: buffer ? context.bufferEntryID : nil,
         recognitionText: context.bufferEntryID == nil && context.bufferDraftInput == nil ? nil : context.recognitionResult.rawText,
-        draftInput: context.bufferDraftInput
+        draftInput: context.bufferDraftInput,
+        voiceCapture: context.capturedAudio.map {
+          VoiceUtteranceCapture(recognitionText: context.recognitionResult.bestText, audio: $0)
+        }
       )
     )
     return .storedRecord(stored.id)

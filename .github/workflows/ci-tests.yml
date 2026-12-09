@@ -77,9 +77,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install locked development tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: "2026.11.15"
+          version: "2026.12.4"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -108,7 +108,7 @@ jobs:
             name: macOS tests
             cache-path: .build
           - lane: release
-            name: macOS package smoke test
+            name: Build Rill.app
             cache-path: .artifacts/build/release
     steps:
       - name: Check out repository
@@ -118,9 +118,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install locked development tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: "2026.11.15"
+          version: "2026.12.4"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -197,7 +197,7 @@ jobs:
           scripts/test.sh --scripts
           scripts/build_benchmarks.sh --preview-only
 
-      - name: Run test or package smoke check
+      - name: ${{ matrix.name }}
         id: lane
         env:
           LANE: ${{ matrix.lane }}
@@ -214,6 +214,18 @@ jobs:
             release) scripts/package_smoke.sh "${flags[@]}" ;;
             *) echo "::error::Unknown macOS job: $LANE"; exit 2 ;;
           esac
+
+      - name: Smoke test isolated app launches
+        id: launch
+        if: ${{ matrix.lane == 'release' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          APP_ARCHIVE: ${{ steps.lane.outputs.app_archive }}
+        run: |
+          uv run --no-build --script scripts/smoke_launch.py ".artifacts/preflight-app/$APP_ARCHIVE" 2>&1 |
+            tee "$RUNNER_TEMP/rill-preflight-release/launch.log"
 
       - name: Save verified Swift build arena
         if: ${{ success() && github.event_name == 'pull_request' && steps.build-cache.outputs.cache-hit != 'true' }}
@@ -237,7 +249,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-preflight-app-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .artifacts/preflight-app/
+          path: |
+            .artifacts/preflight-app/${{ steps.lane.outputs.app_archive }}
+            .artifacts/preflight-app/${{ steps.lane.outputs.app_archive }}.sha256
+            .artifacts/preflight-app/${{ steps.lane.outputs.app_archive }}.source.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -245,6 +260,7 @@ jobs:
         if: ${{ always() }}
         env:
           LANE: ${{ matrix.lane }}
+          LAUNCH_OUTCOME: ${{ steps.launch.outcome }}
         run: |
           shopt -s nullglob
           reports=("$RUNNER_TEMP/rill-preflight-$LANE"/run.*/summary.md)
@@ -252,6 +268,10 @@ jobs:
             cat "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'No test or packaging report was produced. Check setup steps.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [[ "$LANE" == release ]]; then
+            printf '\nIsolated launch smoke test (advisory) — **%s**\n' "$LAUNCH_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload test and packaging reports
@@ -276,9 +296,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: "2026.11.15"
+          version: "2026.12.4"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -336,9 +356,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install locked development tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: "2026.11.15"
+          version: "2026.12.4"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -382,7 +402,7 @@ jobs:
       - name: Build and validate preview workloads
         run: bash scripts/build_benchmarks.sh --codspeed --preview-only
       - name: Measure CPU simulation with CodSpeed
-        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: simulation
           runner-version: "5.6.0"
