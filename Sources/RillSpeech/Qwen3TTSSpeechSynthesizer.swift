@@ -95,21 +95,18 @@ public struct Qwen3TTSSpeechSynthesizer: SpeechSynthesizer {
     else {
       throw SpeechSynthesisActionError.invalidRequest
     }
-    let residentModelIDs = try residentModelIDsProvider()
-      .intersection(SpeechSynthesisModelCatalog.supportedModelIdentifiers)
-    let resident = residentModelIDs.contains(modelIdentifier)
-    let workerShouldRemainRunning = !residentModelIDs.isEmpty
+    let resident = try residentModelIDsProvider().contains(modelIdentifier)
     await idleReleaseCoordinator.markActive(modelID: modelIdentifier)
     defer {
       Task {
         await idleReleaseCoordinator.scheduleRelease(
           modelID: modelIdentifier,
           resident: resident
-        ) { [supervisor] in
-          if workerShouldRemainRunning {
-            try? await supervisor.releaseTTSModel(modelID: modelIdentifier)
-          } else {
-            try? await supervisor.releaseLoadedModel()
+        ) { [supervisor, residentModelIDsProvider] in
+          guard let pinned = try? residentModelIDsProvider(), !pinned.contains(modelIdentifier) else { return }
+          try? await supervisor.releaseTTSModel(modelID: modelIdentifier)
+          try? await supervisor.retireWhenIdle {
+            (try? residentModelIDsProvider().isDisjoint(with: SpeechSynthesisModelCatalog.supportedModelIdentifiers)) == true
           }
         }
       }

@@ -112,6 +112,9 @@ public actor SpeechWorkerSupervisor {
   private var requestLaneIsHeld = false
   private var requestLaneWaiters: [RequestLaneWaiter] = []
   private var nextWaiterOrder: UInt64 = 0
+  private var inFlightExchanges = 0
+  private var pendingIdleRetirement: (@Sendable () -> Bool)?
+  private var isRetiringIdleWorker = false
   private var isShutdown = false
 
   public init(configuration: Configuration) {
@@ -132,13 +135,8 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     priority: SpeechWorkerTaskPriority = .foregroundFinal
   ) async throws -> SpeechWorkerRecognitionResult {
-    _ = try ensureSession()
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        payload: payload
-      ),
+      .recognizeOffline(payload),
       timeout: timeout,
       priority: priority
     )
@@ -160,13 +158,8 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> String {
-    _ = try ensureSession()
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        modelPreparationPayload: payload
-      ),
+      .prepareModel(payload),
       timeout: timeout,
       priority: .background,
       progress: progress
@@ -189,13 +182,8 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> String {
-    _ = try ensureSession()
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        ttsModelPreparationPayload: payload
-      ),
+      .prepareTTSModel(payload),
       timeout: timeout,
       priority: .background,
       progress: progress
@@ -217,13 +205,8 @@ public actor SpeechWorkerSupervisor {
     _ payload: SpeechWorkerSynthesisPayload,
     timeout: Duration
   ) async throws -> SpeechWorkerSynthesisResult {
-    _ = try ensureSession()
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        synthesisPayload: payload
-      ),
+      .synthesizeSpeech(payload),
       timeout: timeout,
       priority: .interactive
     )
@@ -246,11 +229,7 @@ public actor SpeechWorkerSupervisor {
   ) async throws {
     guard session != nil else { return }
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        releaseTTSModelID: modelID
-      ),
+      .releaseTTSModel(.init(modelID: modelID, downloadIfNeeded: false)),
       timeout: timeout,
       priority: .background
     )
@@ -272,11 +251,7 @@ public actor SpeechWorkerSupervisor {
   ) async throws {
     guard session != nil else { return }
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(),
-        generation: generation,
-        releaseModelID: modelID
-      ),
+      .releaseModel(.init(modelID: modelID, downloadIfNeeded: false)),
       timeout: timeout,
       priority: .background
     )
@@ -294,12 +269,9 @@ public actor SpeechWorkerSupervisor {
     downloadIfNeeded: Bool,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws {
-    _ = try ensureSession()
     let modelID = RecordEmbeddingModelCatalog.modelID
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(), generation: generation,
-        payload: .prepareEmbeddingModel(.init(modelID: modelID, downloadIfNeeded: downloadIfNeeded))),
+      .prepareEmbeddingModel(.init(modelID: modelID, downloadIfNeeded: downloadIfNeeded)),
       timeout: .seconds(downloadIfNeeded ? 1_800 : 60), priority: .interactive, progress: progress)
     guard response.preparedModelID == modelID else {
       if let session { try await invalidate(session) }
@@ -308,11 +280,8 @@ public actor SpeechWorkerSupervisor {
   }
 
   public func embedRecordText(_ text: String, purpose: RecordEmbeddingPurpose) async throws -> RecordTextEmbedding {
-    _ = try ensureSession()
     let response = try await exchange(
-      SpeechWorkerRequest(
-        requestID: requestIDGenerator(), generation: generation,
-        payload: .embedText(.init(modelID: RecordEmbeddingModelCatalog.modelID, text: text, purpose: purpose))),
+      .embedText(.init(modelID: RecordEmbeddingModelCatalog.modelID, text: text, purpose: purpose)),
       timeout: .seconds(30), priority: .interactive)
     guard let result = response.embeddingResult else {
       if let session { try await invalidate(session) }
@@ -324,6 +293,7 @@ public actor SpeechWorkerSupervisor {
   public func startStreaming(
     _ payload: SpeechWorkerStreamStart
   ) async throws -> SpeechWorkerStreamingSession {
+    try await waitForIdleRetirement()
     try Task.checkCancellation()
     if payload.mode == .vadAndTranscription {
       try requestActiveRequestPreemptionIfNeeded(incomingPriority: payload.priority)
@@ -362,16 +332,28 @@ public actor SpeechWorkerSupervisor {
       if session === processSession {
         try? await invalidate(processSession)
       }
+    } else {
+      try? await retireIfIdle()
     }
   }
 
   private func exchange(
-    _ request: SpeechWorkerRequest,
+    _ payload: SpeechWorkerRequestPayload,
     timeout: Duration,
     priority: SpeechWorkerTaskPriority,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> SpeechWorkerResponse {
-    var currentRequest = request
+    inFlightExchanges += 1
+    defer {
+      inFlightExchanges -= 1
+      if inFlightExchanges == 0, pendingIdleRetirement != nil {
+        Task { try? await retireIfIdle() }
+      }
+    }
+    try await waitForIdleRetirement()
+    _ = try ensureSession()
+    var currentRequest = SpeechWorkerRequest(
+      requestID: requestIDGenerator(), generation: generation, payload: payload)
     while true {
       do {
         return try await exchangeOnce(
@@ -523,6 +505,29 @@ public actor SpeechWorkerSupervisor {
     preemptionRequestedForRequestID = activeRequestID
   }
 
+  /// Recheck residency when accepted work drains, in case a model was pinned again.
+  public func retireWhenIdle(if eligible: @escaping @Sendable () -> Bool) async throws {
+    guard session != nil else { return }
+    pendingIdleRetirement = eligible
+    try await retireIfIdle()
+  }
+
+  private func retireIfIdle() async throws {
+    guard let eligible = pendingIdleRetirement, let session,
+      inFlightExchanges == 0, !session.hasActiveStreams
+    else { return }
+    pendingIdleRetirement = nil
+    guard eligible() else { return }
+    isRetiringIdleWorker = true
+    try await invalidate(session)
+  }
+
+  private func waitForIdleRetirement() async throws {
+    if isRetiringIdleWorker, let retiringSession {
+      try await finishRetirement(retiringSession)
+    }
+  }
+
   /// Drops the worker's native model cache by retiring the entire process.
   public func releaseLoadedModel() async throws {
     if let session {
@@ -562,6 +567,7 @@ public actor SpeechWorkerSupervisor {
     if let session, session.isRunning {
       return session
     }
+    pendingIdleRetirement = nil
     advanceGeneration()
     do {
       let session = try SpeechWorkerProcessSession(
@@ -580,6 +586,7 @@ public actor SpeechWorkerSupervisor {
 
   private func invalidate(_ expectedSession: SpeechWorkerProcessSession) async throws {
     if session === expectedSession {
+      pendingIdleRetirement = nil
       session = nil
       advanceGeneration()
     }
@@ -595,6 +602,7 @@ public actor SpeechWorkerSupervisor {
       throw SpeechWorkerClientError.workerTerminationFailed
     }
     if retiringSession === expectedSession {
+      isRetiringIdleWorker = false
       retiringSession = nil
     }
   }
@@ -665,6 +673,7 @@ private final class SpeechWorkerProcessSession: @unchecked Sendable {
 
   var processIdentifier: pid_t { process.processIdentifier }
   var isRunning: Bool { process.isRunning }
+  var hasActiveStreams: Bool { lock.withLock { !streamingSinks.isEmpty } }
 
   var retainedStderrByteCount: Int {
     lock.withLock { retainedStderr.count }

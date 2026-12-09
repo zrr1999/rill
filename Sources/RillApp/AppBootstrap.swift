@@ -1887,6 +1887,8 @@ private enum AppModelFactory {
           }
         }
 
+        await providers.retireUnpinnedSpeechWorkers(affectedBy: removedModelIDs)
+
         for modelID in addedModelIDs.sorted() {
           do {
             if MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID) {
@@ -1943,12 +1945,7 @@ private enum AppModelFactory {
             let remainsResident = residentModelIDs.contains(modelID)
             if !remainsResident {
               try? await providers.ttsSpeechWorkerSupervisor.releaseTTSModel(modelID: modelID)
-              let residentTTSModelIDs = residentModelIDs.intersection(
-                SpeechSynthesisModelCatalog.supportedModelIdentifiers
-              )
-              if residentTTSModelIDs.isEmpty {
-                try? await providers.ttsSpeechWorkerSupervisor.releaseLoadedModel()
-              }
+              await providers.retireUnpinnedSpeechWorkers(affectedBy: [modelID])
             }
           }
         } catch is CancellationError {
