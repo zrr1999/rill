@@ -46,7 +46,7 @@ extension SQLitePersistenceSession {
     }
   }
 
-  static let currentSchemaVersion = 15
+  static let currentSchemaVersion = 16
   static let voiceUtteranceFactsTable = "voice_utterance_facts"
   static let writerBarrierTableNames = [
     "app_settings",
@@ -161,6 +161,16 @@ extension SQLitePersistenceSession {
           on: handle, tableNames: writerBarrierTableNames + memoryTableNames)
         try setSchemaVersion(14, on: handle)
         try migrateToV15(on: handle, localDataProtector: localDataProtector)
+        return cleanupIsPending
+      }
+      if authenticatedSchemaFloor == 15 {
+        guard storedVersion <= 15 else {
+          throw SQLitePersistenceError.migrationFailed("Schema version conflicts with its authenticated floor.")
+        }
+        let cleanupIsPending = try validateDataProtectionKey(on: handle, localDataProtector: localDataProtector)
+        try SQLiteWriterBarrier.validateTriggers(on: handle, tableNames: writerBarrierTableNames + memoryTableNames + [voiceUtteranceFactsTable])
+        try setSchemaVersion(15, on: handle)
+        try migrateToV16(on: handle, localDataProtector: localDataProtector)
         return cleanupIsPending
       }
       if storedVersion < authenticatedSchemaFloor {
@@ -1463,6 +1473,27 @@ extension SQLitePersistenceSession {
       on: handle, validatedDatabaseID: databaseID,
       localDataProtector: localDataProtector, schemaFloor: 15)
     try setSchemaVersion(15, on: handle)
+    try migrateToV16(on: handle, localDataProtector: localDataProtector)
+  }
+
+  static func migrateToV16(on handle: OpaquePointer?, localDataProtector: any LocalDataProtector) throws {
+    guard try schemaVersion(on: handle) == 15,
+      try authenticatedSchemaFloor(on: handle, localDataProtector: localDataProtector) == 15
+    else { throw SQLitePersistenceError.migrationFailed("Voice record ownership migration requires schema 15.") }
+    let databaseID = try SQLiteAuthenticatedSchemaFloor.validatedDatabaseID(
+      on: handle, localDataProtector: localDataProtector)
+    try execute(
+      """
+      ALTER TABLE \(voiceUtteranceFactsTable) ADD COLUMN record_key TEXT
+        REFERENCES record_catalog_nodes(key) ON DELETE CASCADE;
+      CREATE INDEX voice_utterance_by_record ON \(voiceUtteranceFactsTable)
+        (record_key, plaintext_audio_size, plaintext_body_size);
+      """,
+      on: handle)
+    try SQLiteAuthenticatedSchemaFloor.upgrade(
+      on: handle, validatedDatabaseID: databaseID,
+      localDataProtector: localDataProtector, schemaFloor: 16)
+    try setSchemaVersion(16, on: handle)
     try validateAuthenticatedStorageBoundary(on: handle, localDataProtector: localDataProtector)
   }
 

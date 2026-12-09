@@ -49,6 +49,8 @@ Voice activity history also retains the recognized text and each executed text-p
 
 Clipboard history and run/diagnostic history default to 30 days. The user can independently select 1 day, 1 week, 30 days, 1 year, or no automatic pruning. Automatic clipboard pruning preserves pinned items. Explicitly clearing clipboard history removes pinned history but preserves items that are still active in a Stack, Queue, or List so pending delivery is not silently destroyed.
 
+When persistent storage is available, a spoken run saved by the Record store keeps its encrypted audio, recognition text and output text locally. The audio is limited to 32 MiB per run; the fact table admits up to 10,000 runs and 512 MiB total. If saving the catalog is interrupted, the pending utterance can be recovered on the next launch. Deleting the Record also deletes the attached utterances, including repeated dictations with the same text. Removing one collection membership keeps the Record and its audio. These recordings stay on this Mac.
+
 Failed-audio recovery is off by default. If explicitly enabled, eligible pre-delivery failures can be stored encrypted for at most 24 hours, with a maximum of 3 entries, 16 MiB per entry, and 32 MiB total. Recovery controls allow individual deletion or clearing all retained failed recordings.
 
 Search weights are stored under `~/Library/Application Support/Rill/Models/record-search` (about 1.2 GB, plus download staging). Abandoned download staging is reclaimed on the next explicit download. Removing the App does not delete these weights.
@@ -139,6 +141,8 @@ Rill 在用户的 Application Support 区域保存设置、剪贴板状态、运
 语音活动历史还会保留识别文本及各个实际执行步骤的结果，包括词替换和大模型润色；后续步骤失败时，已完成步骤的文本仍可查看。这些快照沿用加密历史存储和留存控制，不进入诊断导出。大模型步骤同时保留接口实际返回的输入、输出和总 token 用量，不估算缺失的计数。选中的识别及文本处理步骤还会在加密历史和不含正文的运行收据中保存毫秒级耗时，包括失败、取消和转写回退。步骤选项 `record_duration` 对识别和大模型调用默认开启，其他步骤默认关闭；运行收据另行记录音频长度和输出动作耗时，不保存音频样本或录音开始时间。计时覆盖识别执行器或文本处理器调用中的请求准备、处理和响应解析，不包含录音、排队、候选选择和投递；候选选择可单独开启等待耗时记录。旧记录未保存的中间结果、token 用量或精确耗时无法补回；直接处理文本时不生成识别耗时。
 
 剪贴板历史和运行/诊断历史默认保留 30 天。用户可以分别选择 1 天、1 周、30 天、1 年或不自动清理。自动清理会保留已置顶条目；用户显式清除剪贴板历史时会删除已置顶历史，但仍保留 Stack、Queue 或 List 中等待投递的条目，避免静默破坏待投递内容。
+
+持久存储可用且语音工作流写入 Record 时，Rill 在本机加密保存该次录音、识别正文与输出正文。每条音频上限 32 MiB，总计上限为 10,000 条、512 MiB。目录提交中断时，下次启动可恢复待入库的语音。删除 Record 会一并删除关联录音，包括正文相同的多次听写；仅移除集合成员会保留 Record 和录音。这些录音只保存在本机。
 
 失败录音恢复默认关闭。明确开启后，符合条件的投递前失败录音可加密保留最多 24 小时，最多 3 条、单条 16 MiB、总计 32 MiB；用户可逐条删除或清空全部恢复录音。
 

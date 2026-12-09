@@ -26,8 +26,7 @@ struct WorkflowOutputExecutor: Sendable {
       bufferDraftInput: session.bufferDraftInput,
       startedAt: session.startedAt,
       finishedAt: Date(),
-      modelSnapshot: session.modelSnapshot,
-      capturedAudio: capturedAudio
+      modelSnapshot: session.modelSnapshot
     )
 
     var summary = DeliveryExecutionSummary()
@@ -36,6 +35,7 @@ struct WorkflowOutputExecutor: Sendable {
         throw SessionCoordinator.SessionError.missingAction(reference.id)
       }
       actionContext.actionConfiguration = session.resolvedPlan.outputConfigurations[actionIndex]
+      actionContext.capturedAudio = reference.id == RecordActionID.store ? capturedAudio : nil
       actionContext.bufferEntryID = reference.configuration.buffer == "speech" ? bufferEntryID : nil
       let result: ActionResult
       do {

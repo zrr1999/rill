@@ -99,10 +99,6 @@ public enum RecordCollectionReferenceResolution: Sendable, Equatable {
 /// Single owner of the local Record graph, membership leases, and persistence
 /// CAS coordinate. Records are immutable; every mutating command touches only
 /// metadata, activity, membership, collection, or route state.
-private enum VoiceFactRecoveryScope {
-  @TaskLocal static var isActive = false
-}
-
 public actor RecordStore {
   private struct GraphState {
     var recordsByID: [RecordID: RecordHeader] = [:]
@@ -245,7 +241,7 @@ public actor RecordStore {
   }
 
   private func ensureInitialized(waitForWrites: Bool = true) async throws {
-    if !isInitialized, !VoiceFactRecoveryScope.isActive {
+    if !isInitialized {
       if isInitializing {
         await withCheckedContinuation { continuation in
           initializationWaiters.append(continuation)
@@ -255,9 +251,8 @@ public actor RecordStore {
         await loadPersistedGraph()
         if initializationError == nil {
           do {
-            try await VoiceFactRecoveryScope.$isActive.withValue(true) {
-              try await recoverUncatalogedVoiceFacts()
-            }
+            if committedGraphState == nil { committedGraphState = graphState }
+            try await recoverUncatalogedVoiceFacts()
           } catch {
             initializationError = .persistenceUnavailable
           }
@@ -410,6 +405,16 @@ public actor RecordStore {
     voiceCapture: VoiceUtteranceCapture? = nil
   ) async throws -> RecordProjection {
     try await ensureInitialized()
+    return try await ingestInitialized(
+      draft, into: destinationCollectionIDs, fulfilling: bufferEntryID, recognitionText: recognitionText,
+      voiceCapture: voiceCapture)
+  }
+
+  private func ingestInitialized(
+    _ draft: RecordDraft, into destinationCollectionIDs: [RecordCollectionID],
+    fulfilling bufferEntryID: BufferEntryID? = nil, recognitionText: String? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil, recoveredFact: VoiceUtteranceFact? = nil
+  ) async throws -> RecordProjection {
     if let bufferEntryID {
       guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
     }
@@ -429,24 +434,26 @@ public actor RecordStore {
       }
     if let textDraft { try validateBufferDraft(textDraft) }
     let digest = contentDigest(of: encoded)
-    let voiceFact = try makeVoiceUtteranceFact(
-      draft: draft, destinations: destinations, capture: voiceCapture)
+    let voiceFact =
+      try recoveredFact
+      ?? makeVoiceUtteranceFact(
+        draft: draft, destinations: destinations, capture: voiceCapture)
     if !isDerivedCapture(draft.provenance) {
       let lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
-      try await ensureInitialized()
+      await waitForGraphPersistence()
       if let bufferEntryID {
         guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
       }
       if let textDraft { try validateBufferDraft(textDraft) }
       if let match = lookup.match {
-        if let voiceFact { try await commitDurableVoiceFact(voiceFact) }
         return try await reuseRecord(
           match,
           destinations: destinations,
           backfilledDigests: lookup.digests,
           countsAsCopy: draft.provenance.source.kind == .systemClipboard,
           fulfilling: bufferEntryID,
-          textDraft: textDraft
+          textDraft: textDraft,
+          voiceFact: voiceFact
         )
       }
       try prepareNewRecordAdmission(draft, destinations: destinations)
@@ -462,7 +469,7 @@ public actor RecordStore {
         id: $0, recordID: record.id, state: .ready,
         draft: textDraft, enqueuedAt: bufferEntries[$0]?.enqueuedAt ?? currentDate())
     }
-    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, record.id) })
     guard let projection = try await projection(for: record.id) else {
       throw RecordStoreError.invalidGraph
     }
@@ -1296,18 +1303,19 @@ public actor RecordStore {
     destinations: [RecordCollectionID],
     capture: VoiceUtteranceCapture?
   ) throws -> VoiceUtteranceFact? {
-    guard let capture, !isDerivedCapture(draft.provenance) else { return nil }
+    guard persistence != nil, let capture, !isDerivedCapture(draft.provenance) else { return nil }
     guard case .text(let payloadText) = draft.payload, let runID = draft.provenance.workflowRunID else {
       throw RecordStoreError.invalidGraph
     }
     let audio: Data
     do {
       audio = try VoiceUtteranceFact.audioBytes(from: capture.audio)
+    } catch VoiceUtteranceFactError.tooLarge {
+      throw RecordStoreError.payloadLimitReached
     } catch {
       throw RecordStoreError.persistenceUnavailable
     }
-    guard audio.count <= VoiceUtteranceFact.maximumAudioByteCount,
-      payloadText.utf8.count <= storageLimits.maximumTextUTF8ByteCount,
+    guard payloadText.utf8.count <= storageLimits.maximumTextUTF8ByteCount,
       capture.recognitionText.utf8.count <= storageLimits.maximumTextUTF8ByteCount
     else { throw RecordStoreError.payloadLimitReached }
     return VoiceUtteranceFact(
@@ -1323,31 +1331,31 @@ public actor RecordStore {
     )
   }
 
-  private func commitDurableVoiceFact(_ fact: VoiceUtteranceFact) async throws {
-    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else {
-      throw RecordStoreError.persistenceUnavailable
-    }
-    do {
-      try await catalogStore.commitVoiceUtteranceFact(fact)
-    } catch {
-      throw RecordStoreError.persistenceUnavailable
-    }
-  }
-
   /// Facts committed before a catalog transaction that never landed become records, once.
   private func recoverUncatalogedVoiceFacts() async throws {
     guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else { return }
-    let runIDs = try await catalogStore.voiceUtteranceFactRunIDs()
+    let runIDs = try await catalogStore.pendingVoiceUtteranceRunIDs()
     guard !runIDs.isEmpty else { return }
-    let known = Set(graphState.recordsByID.values.compactMap(\.provenance.workflowRunID))
-    for runID in runIDs where !known.contains(runID) {
+    // Prior schema-15 builds had no catalog link. Preserve exact run ownership when available.
+    let catalogedRuns = graphState.recordOrder.reduce(into: [UUID: RecordID]()) { runs, id in
+      if let runID = graphState.recordsByID[id]?.provenance.workflowRunID { runs[runID] = id }
+    }
+    for runID in runIDs {
       guard let fact = try await catalogStore.loadVoiceUtteranceFact(runID: runID) else { continue }
       guard fact.provenance.workflowRunID == fact.runID else { throw RecordStoreError.invalidGraph }
+      if let id = catalogedRuns[runID], try await materializedRecord(id)?.payload == .text(fact.payloadText) {
+        try await persistCurrentGraph(voiceFact: (fact, id))
+        continue
+      }
       let destinations = fact.collectionIDs.filter { graphState.collectionsByID[$0] != nil }
-      _ = try await ingest(
-        RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt),
-        into: destinations
-      )
+      do {
+        _ = try await ingestInitialized(
+          RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt),
+          into: destinations, recoveredFact: fact)
+      } catch RecordStoreError.recordLimitReached, RecordStoreError.totalPayloadLimitReached, RecordStoreError.membershipLimitReached {
+        // Keep the pending fact; the catalog must remain accessible so space can be freed.
+        continue
+      }
     }
   }
 
@@ -1484,12 +1492,13 @@ public actor RecordStore {
     backfilledDigests: [RecordID: Data],
     countsAsCopy: Bool,
     fulfilling bufferEntryID: BufferEntryID?,
-    textDraft: BufferTextDraft?
+    textDraft: BufferTextDraft?,
+    voiceFact: VoiceUtteranceFact?
   ) async throws -> RecordProjection {
     let plan = try reusePlan(recordID: recordID, destinations: destinations)
     guard
       !plan.creates.isEmpty || !plan.reactivations.isEmpty || !backfilledDigests.isEmpty
-        || countsAsCopy || bufferEntryID != nil
+        || countsAsCopy || bufferEntryID != nil || voiceFact != nil
     else {
       guard let projection = try await projection(for: recordID) else {
         throw RecordStoreError.invalidGraph
@@ -1511,7 +1520,7 @@ public actor RecordStore {
         id: $0, recordID: recordID, state: .ready, draft: textDraft,
         enqueuedAt: bufferEntries[$0]?.enqueuedAt ?? currentDate())
     }
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, recordID) })
     guard let projection = try await projection(for: recordID),
       let record = graphState.recordsByID[recordID]
     else { throw RecordStoreError.invalidGraph }
@@ -1906,7 +1915,7 @@ extension RecordStore {
   private func persistCurrentGraph(
     fulfilling bufferEntry: BufferEntry? = nil,
     removingBufferEntries removedBufferEntries: [BufferEntryID] = [],
-    voiceFact: VoiceUtteranceFact? = nil
+    voiceFact: (fact: VoiceUtteranceFact, recordID: RecordID)? = nil
   ) async throws {
     precondition(!isPersistingGraph, "Record graph writes must be serialized.")
     isPersistingGraph = true
@@ -1925,9 +1934,10 @@ extension RecordStore {
     do {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore {
         if let voiceFact {
-          try await catalogStore.commitVoiceUtteranceFact(voiceFact)
+          try await catalogStore.commitVoiceUtteranceFact(voiceFact.fact)
         }
-        let prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
+        var prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
+        prepared.mutation.catalogedUtterance = voiceFact.map { ($0.fact.runID, $0.recordID) }
         graphState.repositoryRevision = try await catalogStore.commitRecordCatalog(prepared.mutation)
         graphState.durableBlobReferencesByRecordID = prepared.references
         hasCatalogPersistence = true
@@ -1950,6 +1960,8 @@ extension RecordStore {
       if let rollbackState {
         restoreCommittedGraphState(rollbackState)
       }
+      if error as? VoiceUtteranceFactError == .tooLarge { throw RecordStoreError.payloadLimitReached }
+      if error as? VoiceUtteranceFactError == .storageFull { throw RecordStoreError.totalPayloadLimitReached }
       throw RecordStoreError.persistenceUnavailable
     }
   }
@@ -2104,6 +2116,8 @@ private extension RecordStore {
   }
 
   func publishCollectionEvents(_ descriptors: [RecordCollectionEventDescriptor]) async {
+    // Recovery restores the catalog without replaying collection-triggered outputs.
+    guard !isInitializing else { return }
     guard let collectionEventSink else { return }
     for descriptor in descriptors {
       _ = await collectionEventSink.submit(descriptor)
@@ -3184,7 +3198,7 @@ extension RecordStore {
       capture, encoded: encoded,
       digest: contentDigest(of: encoded), destinations: [])
     noteMutation()
-    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, record.id) })
     guard let projection = try await projection(for: record.id) else { throw RecordStoreError.invalidGraph }
     return projection
   }

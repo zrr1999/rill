@@ -4,6 +4,7 @@ public enum VoiceUtteranceFactError: Error, LocalizedError, Sendable, Equatable 
   case unavailable
   case immutable
   case tooLarge
+  case storageFull
 
   public var errorDescription: String? {
     switch self {
@@ -13,6 +14,8 @@ public enum VoiceUtteranceFactError: Error, LocalizedError, Sendable, Equatable 
       "This spoken utterance was already stored and its text cannot be changed."
     case .tooLarge:
       "The spoken utterance exceeds the local storage limit."
+    case .storageFull:
+      "The local utterance store is full. Delete saved voice Records to free space."
     }
   }
 }
@@ -73,16 +76,17 @@ public struct VoiceUtteranceFact: Sendable, Equatable {
 
   public static func audioBytes(from audio: CapturedAudio) throws -> Data {
     if let inline = audio.inlineData, !inline.isEmpty {
+      guard inline.count <= maximumAudioByteCount else { throw VoiceUtteranceFactError.tooLarge }
       return inline
     }
     guard let fileURL = audio.fileURL else { throw VoiceUtteranceFactError.unavailable }
-    let bytes: Data
-    do {
-      bytes = try Data(contentsOf: fileURL)
-    } catch {
-      throw VoiceUtteranceFactError.unavailable
-    }
-    guard !bytes.isEmpty else { throw VoiceUtteranceFactError.unavailable }
+    let handle = try FileHandle(forReadingFrom: fileURL)
+    defer { try? handle.close() }
+    let size = try handle.seekToEnd()
+    guard size <= maximumAudioByteCount else { throw VoiceUtteranceFactError.tooLarge }
+    try handle.seek(toOffset: 0)
+    guard size > 0, let bytes = try handle.read(upToCount: Int(size)), bytes.count == size
+    else { throw VoiceUtteranceFactError.unavailable }
     return bytes
   }
 

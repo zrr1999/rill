@@ -357,7 +357,7 @@ public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMain
     try access { try $0.loadVoiceUtteranceFact(runID: runID) }
   }
 
-  public func voiceUtteranceFactRunIDs() async throws -> [UUID] {
-    try access { try $0.voiceUtteranceFactRunIDs() }
+  public func pendingVoiceUtteranceRunIDs() async throws -> [UUID] {
+    try access { try $0.pendingVoiceUtteranceRunIDs() }
   }
 }

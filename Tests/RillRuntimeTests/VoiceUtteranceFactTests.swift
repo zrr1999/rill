@@ -49,8 +49,11 @@ final class VoiceUtteranceFactTests: XCTestCase {
     let catalogBeforeRecovery = try await witness.loadRecordCatalog()
     XCTAssertNil(catalogBeforeRecovery)
 
-    let recovered = RecordStore(persistence: witness)
+    let recoveryEvents = RecordCollectionEventProbe()
+    let recovered = RecordStore(persistence: witness, collectionEventSink: recoveryEvents)
     let first = try await spokenRecord(in: recovered, text: "落地这一次", runID: runID)
+    let events = await recoveryEvents.events()
+    XCTAssertTrue(events.isEmpty)
     let restarted = RecordStore(persistence: try reopen(fixture))
     let second = try await spokenRecord(in: restarted, text: "落地这一次", runID: runID)
     XCTAssertEqual(first.record.id, second.record.id)
@@ -92,6 +95,62 @@ final class VoiceUtteranceFactTests: XCTestCase {
     XCTAssertEqual(derived.record.payload, .text("改写"))
     let original = try await restarted.record(id: first.record.id)
     XCTAssertEqual(original?.record.payload, .text("落地这一次"))
+  }
+
+  func testDeletingDeduplicatedRecordAlsoDeletesEveryUtteranceAfterRestart() async throws {
+    let fixture = try makeFixture()
+    let store = RecordStore(persistence: fixture.store)
+    let original = try await store.ingest(
+      RecordDraft(payload: .text("same"), provenance: RecordProvenance(source: .init(kind: .systemClipboard))),
+      into: [RecordCollection.inboxID])
+    let runs = [UUID(), UUID()]
+    for (index, runID) in runs.enumerated() {
+      let bytes = Data([UInt8(index)])
+      let capture = VoiceUtteranceCapture(
+        recognitionText: "same",
+        audio: try CapturedAudio(
+          durationSeconds: 0.1, format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
+          inlineData: bytes))
+      let projection = try await store.ingest(
+        voiceDraft(runID: runID, text: "same"), into: [RecordCollection.inboxID], voiceCapture: capture)
+      XCTAssertEqual(projection.id, original.id)
+      let stored = try await store.voiceUtteranceFact(runID: runID)
+      XCTAssertEqual(stored?.audio, bytes)
+    }
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(pending.isEmpty)
+    try await store.deleteRecord(original.id)
+
+    let restarted = RecordStore(persistence: try reopen(fixture))
+    let catalog = try await restarted.catalogSnapshot()
+    XCTAssertTrue(catalog.records.isEmpty)
+    for runID in runs {
+      let stored = try await restarted.voiceUtteranceFact(runID: runID)
+      XCTAssertNil(stored)
+    }
+  }
+
+  func testOversizedFileIsRejectedBeforeStagingTheUtterance() async throws {
+    let fixture = try makeFixture()
+    let url = fixture.directory.appendingPathComponent("too-large.wav")
+    try Data().write(to: url)
+    let file = try FileHandle(forWritingTo: url)
+    try file.truncate(atOffset: UInt64(VoiceUtteranceFact.maximumAudioByteCount) + 1)
+    try file.close()
+    let audio = try CapturedAudio(
+      durationSeconds: 1, format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
+      fileURL: url)
+    let store = RecordStore(persistence: fixture.store)
+    do {
+      _ = try await store.ingest(
+        voiceDraft(runID: UUID(), text: "oversized"), into: [],
+        voiceCapture: VoiceUtteranceCapture(recognitionText: "oversized", audio: audio))
+      XCTFail("An oversized recording was admitted")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .payloadLimitReached)
+    }
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(pending.isEmpty)
   }
 
   func testPermissionDeniedInsertionKeepsTheSpokenUtterance() async throws {
@@ -305,7 +364,7 @@ private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
 
   func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 {
     _ = mutation
-    if let runID = try await base.voiceUtteranceFactRunIDs().first {
+    if let runID = try await base.pendingVoiceUtteranceRunIDs().first {
       factVisibleBeforeCatalogCommit = try await base.loadVoiceUtteranceFact(runID: runID)
     }
     throw RecordStoreError.persistenceUnavailable
@@ -319,8 +378,8 @@ private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
     try await base.loadVoiceUtteranceFact(runID: runID)
   }
 
-  func voiceUtteranceFactRunIDs() async throws -> [UUID] {
-    try await base.voiceUtteranceFactRunIDs()
+  func pendingVoiceUtteranceRunIDs() async throws -> [UUID] {
+    try await base.pendingVoiceUtteranceRunIDs()
   }
 
   func loadRecordGraph() async throws -> RecordGraphPersistenceReadSnapshot {
