@@ -828,7 +828,7 @@ private enum AppContainerFactory {
     )
     let ttsMemoryPressureSource = DispatchSource.makeMemoryPressureSource(
       eventMask: [.warning, .critical],
-      queue: .global(qos: .utility)
+      queue: .main
     )
     ttsMemoryPressureSource.setEventHandler {
       let pressure = ttsMemoryPressureSource.data
