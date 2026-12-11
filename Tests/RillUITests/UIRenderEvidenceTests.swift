@@ -25,7 +25,8 @@ final class UIRenderEvidenceTests: XCTestCase {
     let ready = makeHarness(permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
     await setup.waitForInitialVoiceConfiguration()
     await ready.waitForInitialVoiceConfiguration()
-    ready.voice.localSpeechPreparationState = .ready
+    ready.prepareLocalSpeechModel(enablingSelection: true)
+    await ready.voice.waitForLocalSpeechPreparation()
     XCTAssertTrue(ready.voiceSetupReadiness.isComplete)
     for language in AppLanguage.allCases {
       setup.setInterfaceLanguage(language)

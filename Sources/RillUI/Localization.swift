@@ -67,6 +67,7 @@ extension L10n {
     case voiceSetupTitle
     case voiceSetupPracticeTitle
     case voiceSetupPracticeSample
+    case voiceSetupPrepareModel
     case voiceSetupPracticePrompt
     case voiceSetupPracticeRecording
     case voiceSetupPracticeProcessing

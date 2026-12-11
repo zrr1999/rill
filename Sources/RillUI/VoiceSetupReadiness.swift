@@ -132,9 +132,7 @@ extension AppModel {
     switch self.voice.localSpeechPreparationState {
     case .preparing:
       return .localPreparing(progress: self.voice.localSpeechPreparationProgress)
-    case .ready:
-      return .localReady
-    case .idle:
+    case .ready, .idle:
       if self.voice.localSpeechPreparationError != nil {
         return .localPreparationFailed
       }
@@ -143,7 +141,7 @@ extension AppModel {
         return .localNeedsPreparation(downloadIfNeeded: true)
       }
       if self.settings.enabledSpeechModelIDs.contains(selected),
-        self.voice.downloadedLocalSpeechModels.contains(selected)
+        self.voice.localSpeechPreparedModelIdentifier == selected || self.voice.downloadedLocalSpeechModels.contains(selected)
       {
         return .localReady
       }

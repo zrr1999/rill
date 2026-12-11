@@ -249,8 +249,8 @@ public struct VoiceSetupView: View {
         detail: .voiceSetupLocalPreviouslyPrepared,
         symbol: RillSystemSymbol.questionmarkCircleFill.rawValue,
         color: .orange,
-        actionTitle: L10n.text(.localSpeechPrepare, language: model.settings.language),
-        action: model.prepareLocalSpeechModel
+        actionTitle: L10n.text(.voiceSetupPrepareModel, language: model.settings.language),
+        action: { model.prepareLocalSpeechModel(enablingSelection: true) }
       )
     case .localNeedsPreparation(let downloadIfNeeded):
       setupRow(
@@ -258,8 +258,8 @@ public struct VoiceSetupView: View {
         detail: downloadIfNeeded ? .voiceSetupLocalWillDownload : .voiceSetupLocalNeedsPreparation,
         symbol: RillSystemSymbol.arrowDownCircleFill.rawValue,
         color: .orange,
-        actionTitle: L10n.text(.localSpeechPrepare, language: model.settings.language),
-        action: model.prepareLocalSpeechModel
+        actionTitle: L10n.text(.voiceSetupPrepareModel, language: model.settings.language),
+        action: { model.prepareLocalSpeechModel(enablingSelection: true) }
       )
     case .localPreparationFailed:
       setupRow(

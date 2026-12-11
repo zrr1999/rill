@@ -13,7 +13,8 @@ final class VoiceSetupReadinessTests: XCTestCase {
     model.considerInitialVoiceSetup()
     let runID = UUID()
     XCTAssertNil(model.beginVoiceSetupPractice(runID: runID))
-    model.voice.localSpeechPreparationState = .ready
+    model.prepareLocalSpeechModel(enablingSelection: true)
+    await model.voice.waitForLocalSpeechPreparation()
     model.considerInitialVoiceSetup()
     XCTAssertEqual(model.voiceSetupPresentation, .presented)
     let trial = try XCTUnwrap(model.beginVoiceSetupPractice(runID: runID))
@@ -39,7 +40,6 @@ final class VoiceSetupReadinessTests: XCTestCase {
     await model.flushPendingPersistenceWrites()
     let relaunched = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
     await relaunched.waitForInitialVoiceConfiguration()
-    relaunched.voice.localSpeechPreparationState = .ready
     relaunched.considerInitialVoiceSetup()
     XCTAssertEqual(relaunched.voiceSetupPresentation, .complete)
   }
@@ -288,6 +288,26 @@ final class VoiceSetupReadinessTests: XCTestCase {
     XCTAssertFalse(exposedText.contains("background-secret"))
     XCTAssertFalse(exposedText.contains("abcdef0123456789"))
   }
+  func testSetupEnablesSelectedModelBeforeOfferingPractice() async {
+    let descriptor = LocalSpeechModelDescriptor(
+      id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR")
+    let model = makeHarness(
+      trustedLocalSpeechModels: [descriptor], defaultLocalSpeechModelIdentifier: descriptor.id,
+      permissionSnapshot: .init(accessibility: .granted, microphone: .granted)
+    ).model
+    await model.waitForInitialVoiceConfiguration()
+    model.applyEnabledSpeechModelIDs([])
+    model.voice.localSpeechPreparationState = .ready
+    model.voice.localSpeechPreparedModelIdentifier = descriptor.id
+    model.voiceSetupPresentation = .presented
+    XCTAssertNil(model.beginVoiceSetupPractice(runID: UUID()))
+
+    model.prepareLocalSpeechModel(enablingSelection: true)
+    await model.voice.waitForLocalSpeechPreparation()
+    XCTAssertTrue(model.settings.enabledSpeechModelIDs.contains(descriptor.id))
+    XCTAssertNotNil(model.beginVoiceSetupPractice(runID: UUID()))
+  }
+
   func testRelaunchRequiresBothEnabledModelAndItsDownloadRecord() {
     let descriptor = LocalSpeechModelDescriptor(
       id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR"
