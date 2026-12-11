@@ -335,27 +335,12 @@ public struct MainShellView: View {
     .sheet(
       isPresented: Binding(
         get: { model.voiceSetupPresentation == .presented },
-        set: { if !$0 { model.voiceSetupPresentation = .dismissed } }
+        set: { if !$0, model.voiceSetupPresentation == .presented { model.voiceSetupPresentation = .dismissed } }
       )
     ) {
-      VStack(alignment: .leading, spacing: 16) {
-        ViewThatFits(in: .vertical) {
-          VoiceSetupView(model: model).fixedSize(horizontal: false, vertical: true)
-          ScrollView { VoiceSetupView(model: model) }
-        }
-        .frame(maxHeight: 360)
-        HStack {
-          Spacer()
-          Button(L10n.surface(.setUpLater, language: model.settings.language)) {
-            model.voiceSetupPresentation = .dismissed
-          }.keyboardShortcut(.cancelAction)
-        }
-      }
-      .padding(20)
-      .frame(maxWidth: 640)
-      .fixedSize(horizontal: false, vertical: true)
-      .presentationSizing(.fitted)
-      .accessibilityIdentifier("voice-setup.initial")
+      VoiceSetupView(model: model)
+        .presentationSizing(.fitted)
+        .accessibilityIdentifier("voice-setup.initial")
     }
     .sheet(item: $recordCorrection) { request in
       VocabularyCorrectionSheet(model: model, source: request.source, recordID: request.id)
@@ -388,7 +373,7 @@ public struct MainShellView: View {
       model.considerInitialVoiceSetup()
     }
     .toolbar {
-      if !model.voiceSetupReadiness.isComplete, model.voiceSetupPresentation != .waiting {
+      if model.voiceSetupPresentation != .waiting, !model.voiceSetupReadiness.isComplete || !model.didFinishVoiceSetup {
         voiceSetupToolbarItem
       }
       ToolbarSpacer(.fixed, placement: .primaryAction)

@@ -8,6 +8,7 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case inputMethodLearning = "input-method.learning"
   case contextFeatureSettings = "context.feature-settings"
   case interfaceLanguage = "ui.language"
+  case voiceSetupCompleted = "ui.voice-setup-completed"
   case selectedWorkflowID = "workflow.selected-id"
   case customWorkflows = "workflow.custom-library"
   case workflowLibrary = "workflow.library"

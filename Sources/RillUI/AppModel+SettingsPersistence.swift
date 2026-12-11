@@ -70,7 +70,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
   var settingKeys: Set<AppSettingKey> {
     switch self {
     case .interface:
-      [.interfaceLanguage]
+      [.interfaceLanguage, .voiceSetupCompleted]
     case .systemClipboard:
       [
         .systemClipboardCaptureEnabled,
@@ -517,6 +517,9 @@ extension AppModel {
   }
 
   func applyStoredInterfaceSettings(_ settings: StoredAppSettingsSnapshot) {
+    if shouldApplyStoredSetting(.voiceSetupCompleted) {
+      didFinishVoiceSetup = settings.values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
+    }
     if shouldApplyStoredSetting(.interfaceLanguage),
       let storedLanguage = settings.values[.interfaceLanguage],
       let restoredLanguage = AppLanguage(rawValue: storedLanguage)
@@ -882,6 +885,7 @@ extension AppModel {
       {
         applyLanguage(recoveredLanguage)
       }
+      didFinishVoiceSetup = values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
     case .systemClipboard:
       applyResolvedClipboardCapturePreference(
         enabled: values[.systemClipboardCaptureEnabled].flatMap(

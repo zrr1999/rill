@@ -13163,13 +13163,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Complete the steps required by your selected speech route. Permissions are requested only when you choose an action below."
+            "value": "Allow microphone and Fn key access, then prepare the local model to try dictation here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "完成当前语音路线所需的步骤。只有点击下面的操作时，Rill 才会请求系统权限。"
+            "value": "允许 Rill 使用麦克风和 Fn 键，再准备本地模型，就可以在这里试说一句。"
           }
         }
       }
@@ -13476,6 +13476,261 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私设置不可用，因此语音运行保持阻断。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDeviceControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Control and Data Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备控制与数据访问"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDragApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Rill in the list. If it is missing, drag the app icon into the list, then turn it on. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在列表中打开 Rill 的开关。找不到 Rill 时，把上方图标拖入列表，再打开开关。回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupInputMonitoring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Monitoring"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入监控"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeProcessing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing your sample…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在转写刚才说的话…"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticePrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn while you read the line below. Release it to see your transcription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 读出下面这句话，松开后在这里查看转写。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening. Release Fn when you finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在听。说完后松开 Fn。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your transcription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的转写"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPrepareModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable and prepare model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用并准备模型"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupTryAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn to try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 可以再试一次。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No transcription was available. Hold Fn and try another sentence."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没有得到转写。按住 Fn，再试说一句。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeSample": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is my first note."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是我的第一条笔记。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try dictation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试说一句"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupProtectionOverride": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System & App Protection Override"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统与 App 保护覆盖"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupSelectApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Rill in System Settings and allow access. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置中选择 Rill 并允许访问，然后回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupShowInFinder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
           }
         }
       }

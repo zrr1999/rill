@@ -10,6 +10,7 @@ enum AppSettingsCodec {
   static let workflowLibrarySettingKey = AppSettingKey.workflowLibrary
   static let settingsLoadKeys: [AppSettingKey] = [
     .interfaceLanguage,
+    .voiceSetupCompleted,
     .customWorkflows,
     .workflowLibrary,
     .systemClipboardCaptureEnabled,
@@ -259,7 +260,7 @@ enum AppSettingsCodec {
     case .inputMethodLearning: .input
     case .iCloudSyncSettings: .privacy
     case .iCloudClipboardCheckpoint, .iCloudVocabularyCheckpoint, .iCloudRimeCheckpoint: nil
-    case .interfaceLanguage:
+    case .interfaceLanguage, .voiceSetupCompleted:
       .interface
     case .systemClipboardCaptureEnabled,
       .recordHistoryVisibility,
@@ -538,6 +539,9 @@ enum AppSettingsCodec {
 
     if let value = values[.interfaceLanguage], AppLanguage(rawValue: value) == nil {
       invalidKeys.insert(.interfaceLanguage)
+    }
+    if let value = values[.voiceSetupCompleted], storedBooleanIfValid(value) == nil {
+      invalidKeys.insert(.voiceSetupCompleted)
     }
     if let value = values[.recordHistoryVisibility],
       RecordHistoryVisibility(rawValue: value) == nil

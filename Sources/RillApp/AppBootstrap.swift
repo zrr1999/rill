@@ -1322,6 +1322,12 @@ private enum AppContainerFactory {
           bridge.longRecordingModeEnabled()
         }
       },
+      practiceWorkflowProvider: { focus, runID in
+        await MainActor.run {
+          guard focus.focus.processIdentifier == ProcessInfo.processInfo.processIdentifier, NSApp.isActive else { return nil }
+          return bridge.model?.beginVoiceSetupPractice(runID: runID)
+        }
+      },
       recognizerDurationProvider: { recognizerID in
         recognizerRegistry.recognizer(for: recognizerID)?
           .capabilities.maximumAudioDurationSeconds
