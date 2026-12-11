@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -53,7 +54,7 @@ def missing_assets(release: dict, expected: dict[str, str]) -> list[str]:
     return [name for name in expected if name not in remote]
 
 
-def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: bool) -> None:
+def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: bool) -> dict:
     if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
         raise ValueError("Invalid release tag")
     expected = asset_digests(dist)
@@ -87,10 +88,14 @@ def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: b
     verify_tag(tag, tag_object)
     if publish and release["draft"]:
         gh("release", "edit", tag, "--repo", REPO, "--verify-tag", "--draft=false")
-    print(f"Verified {tag} assets at https://github.com/{REPO}/releases/tag/{tag}")
+        release = current_release(tag)
+        if release is None or release["draft"] or missing_assets(release, expected):
+            raise ValueError(f"GitHub did not publish the verified {tag} assets")
+    print(f"Verified {tag} assets at {release['html_url']}")
+    return release
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["draft", "publish"])
     parser.add_argument("tag")
@@ -99,6 +104,18 @@ if __name__ == "__main__":
     parser.add_argument("dist", type=Path)
     args = parser.parse_args()
     try:
-        stage_release(args.tag, args.commit, args.tag_object, args.dist, args.action == "publish")
+        result = stage_release(args.tag, args.commit, args.tag_object, args.dist, args.action == "publish")
+        if args.action == "draft" and (outputs := os.getenv("GITHUB_OUTPUT")):
+            with Path(outputs).open("a", encoding="utf-8") as out:
+                out.write(f"pending={str(result['draft']).lower()}\nurl={result['html_url']}\n")
+        if args.action == "draft" and result["draft"] and (summary := os.getenv("GITHUB_STEP_SUMMARY")):
+            with Path(summary).open("a", encoding="utf-8") as out:
+                out.write(f"[Download the signed {args.tag} DMG and checksum]({result['html_url']}).\n\n"
+                          f"`{(args.dist / SUM).read_text().strip()}`\n\n"
+                          "After testing this DMG, approve the **release-publish** deployment in this run.\n")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

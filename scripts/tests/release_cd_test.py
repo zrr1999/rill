@@ -74,6 +74,7 @@ class PublicationTests(unittest.TestCase):
         self.writes = []
         self.interrupt_after_first = False
         self.move_after_upload = False
+        self.keep_draft = False
         mock = patch.object(release, "gh", side_effect=self.github)
         self.addCleanup(mock.stop)
         self.requests = mock.start()
@@ -92,7 +93,7 @@ class PublicationTests(unittest.TestCase):
         if args[1] == "create":
             self.assertIn("--draft", args)
             self.assertIn("--verify-tag", args)
-            self.release = {"draft": True, "assets": []}
+            self.release = {"draft": True, "assets": [], "html_url": "https://github.com/zrr1999/rill/releases/test"}
         elif args[1] == "upload":
             self.assertTrue(self.release["draft"])
             self.assertNotIn("--clobber", args)
@@ -106,24 +107,44 @@ class PublicationTests(unittest.TestCase):
                 self.remote_object = "f" * 40
         elif args[1] == "edit":
             self.assertIn("--draft=false", args)
-            self.release["draft"] = False
+            self.release["draft"] = self.keep_draft
         else:
             self.fail(args)
         return ""
 
     def stage(self, publish=False):
-        release.stage_release(self.tag, self.commit, self.obj, self.dist, publish)
+        return release.stage_release(self.tag, self.commit, self.obj, self.dist, publish)
 
     def test_only_verified_complete_draft_can_be_published(self):
         with self.assertRaisesRegex(ValueError, "No release draft"):
             self.stage(publish=True)
-        self.stage()
-        self.assertTrue(self.release["draft"])
-        self.stage(publish=True)
-        self.assertFalse(self.release["draft"])
-        self.stage()
+        self.assertTrue(self.stage()["draft"])
+        self.assertFalse(self.stage(publish=True)["draft"])
+        self.assertFalse(self.stage()["draft"])
         self.stage(publish=True)
         self.assertEqual(self.writes, ["create", "upload", "edit"])
+
+    def test_actions_requests_review_only_for_a_draft_and_identifies_its_dmg(self):
+        outputs, summary = self.dist / "outputs", self.dist / "summary"
+        args = ["publish_release.py", "draft", self.tag, self.commit, self.obj, str(self.dist)]
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(outputs), "GITHUB_STEP_SUMMARY": str(summary)}), patch.object(sys, "argv", args):
+            release.main()
+            self.assertEqual(outputs.read_text().splitlines(), ["pending=true", f"url={self.release['html_url']}"])
+            self.assertIn((self.dist / release.SUM).read_text().strip(), summary.read_text())
+            self.assertIn(self.release["html_url"], summary.read_text())
+            self.stage(publish=True)
+            outputs.unlink()
+            summary.unlink()
+            release.main()
+            self.assertIn("pending=false", outputs.read_text().splitlines())
+            self.assertFalse(summary.exists())
+
+    def test_github_must_confirm_publication_after_approval(self):
+        self.stage()
+        self.keep_draft = True
+        with self.assertRaisesRegex(ValueError, "did not publish"):
+            self.stage(publish=True)
+        self.assertTrue(self.release["draft"])
 
     def test_interrupted_draft_upload_recovers_using_the_same_artifact(self):
         self.interrupt_after_first = True

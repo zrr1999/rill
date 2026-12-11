@@ -69,7 +69,7 @@ git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-De
 
 ### 标签发布和手动演练
 
-仓库管理员在 Settings → Environments 将 `release` 的部署来源限定为 `main` 分支，以下六项凭据保存在该环境的 Secrets 中。
+仓库管理员在 Settings → Environments 配置两个环境，部署来源均限定为 `main` 分支。`release` 自动签名，保存下列六项 Secrets。`release-publish` 由维护者担任 required reviewer，专门审批已验收的安装包。
 
 | Secret | 内容 |
 | --- | --- |
@@ -90,6 +90,8 @@ git push origin refs/tags/v1.2.3
 
 标签事件请求 `main` 上的工作流。CD 核对标签对象及其提交在 `main` 中的位置，在 Apple 芯片 runner 上检出该提交并导入临时 Keychain。发布脚本完成测试、Developer ID 签名和 Apple 公证后，CD 挂载最终 DMG，检查 Gatekeeper、版本、来源提交、签名证书及嵌入描述文件授权的 Production CloudKit 权限。
 
+CD 上传两个附件到 Release 草稿并核对 GitHub 的摘要。本次 Actions 运行的摘要提供草稿下载链接和 DMG 的 SHA-256。维护者使用这份 DMG 完成[真机验收](release-qa-checklist.md)，然后回到同一次运行，选择 **Review deployments → release-publish → Approve and deploy**。CD 会重新下载签名作业留下的原件，复核校验和、远端附件和标签，公开版本并回读发布状态。选择 **Reject** 会保留草稿。
+
 首次配置或轮换证书后，可以手动演练构建和公证。
 
 ```bash
@@ -100,7 +102,7 @@ gh workflow run cd-release.yml --ref main -f tag=v1.2.3
 
 ### 维护者本机准备草稿
 
-维护者本机仍可使用本地 Keychain 准备候选包并上传。
+维护者本机仍可使用本地 Keychain 准备候选包并上传。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
 
 安装 `gh` 并登录有仓库 release 写权限的账号。把[发布说明模板](release-notes-template.md) 复制到仓库外或被忽略的 `.artifacts/` 中，填写版本变化、限制和待完成的验收项。确认当前检出已推送的版本标签后，运行（版本号和路径替换为本次候选）：
 
@@ -121,7 +123,7 @@ SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE="Rill" \
 
 ## 对外发布
 
-从草稿下载同一 DMG 和校验文件，在下载目录运行 `shasum -a 256 --check Rill.dmg.sha256`。完成上述真机验收后，补齐草稿中的证据链接和升级限制，再由维护者在 GitHub 点击 Publish release。草稿生成不会代替这一步。 Release notes 应说明新增行为、最低系统、模型下载需求、升级限制、已知问题和安全报告入口，并链接该候选的验证记录。下载入口应指向已发布的实际产物。
+从草稿下载 DMG 和校验文件，在下载目录运行 `shasum -a 256 --check Rill.dmg.sha256`。完成真机验收后，在草稿说明中补齐证据链接和升级限制。托管构建使用上述 Actions 审批公开。单独从本机准备的草稿由维护者在 GitHub Releases 中选择 **Publish release**。Release notes 应说明新增行为、最低系统、模型下载需求、升级限制、已知问题和安全报告入口，并链接该候选的验证记录。下载入口应指向已发布的实际产物。
 
 同时提供与该版本一致的完整对应源码、锁定依赖及构建安装说明，在二进制下载入口清楚标注源码获取方式，并确认下载者无需私有仓库权限即可取得。如果届时源码不可公开访问，仅给出私有仓库链接不满足这个交付步骤； GitHub 自动生成的源码归档也需要核对是否包含构建所需的文件以及依赖源码的获取信息。 App 装配会原样附带 `LICENSE`、包含版权与许可声明的 `README.md`、隐私说明和第三方 notices；预检会检查实际装配结果。
 

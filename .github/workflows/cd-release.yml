@@ -167,6 +167,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      pending: ${{ steps.draft.outputs.pending }}
+      url: ${{ steps.draft.outputs.url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,9 +179,37 @@ jobs:
           name: Rill-${{ inputs.tag }}
           path: dist
       - name: Verify draft assets against the signed candidate
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
         run: python3 -I scripts/publish_release.py draft "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+
+  publish:
+    name: Publish the accepted DMG
+    needs: [inspect-tag, draft]
+    if: needs.draft.outputs.pending == 'true'
+    environment:
+      name: release-publish
+      url: ${{ needs.draft.outputs.url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Rill-${{ inputs.tag }}
+          path: dist
+      - name: Recheck the reviewed assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
+          TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
+        run: python3 -I scripts/publish_release.py publish "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
