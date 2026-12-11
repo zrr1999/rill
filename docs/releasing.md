@@ -63,13 +63,13 @@ git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-De
 
 在 Development 环境使用合成数据分别同步小条目和图片，确认 CloudKit 私有数据库的 `RillSyncItem` 类型已包含加密的 `removed`、`mutation` 和 `body` 字段及 `attachment` 资产，再通过 CloudKit Console 将 schema 部署到 Production。正式分发需使用两台登录同一测试 Apple 账户的 Mac 验证文字、图片、删除、离线词库编辑和 Rime 合并。
 
-## GitHub Release 草稿
+## GitHub Release
 
-Rill 支持维护者本机和受保护的 GitHub Actions 两种草稿准备入口。参考 [Spark 的草稿发布流程](https://github.com/zendev-lab/spark/blob/main/.github/workflows/cd-publish.yml) 与 [Cue 的版本准备流程](https://github.com/zendev-lab/cue/blob/main/.github/workflows/cd-release.yml)， Rill 将候选构建、草稿上传和人工公开发布分开；版本仍以现有 Git 标签为准。
+将 `vMAJOR.MINOR.PATCH` 标签推送到 GitHub 即可启动 [CD - Release](../.github/workflows/cd-release.yml)。安装包为 Apple 芯片 Mac 提供 `Rill.dmg` 和 `Rill.dmg.sha256`。用户下载新版本后手动升级。
 
-### GitHub Actions 准备草稿
+### 标签发布和手动演练
 
-仓库管理员在 Settings → Environments 配置 `release`，限制部署来源为 `main`，配置 required reviewer，再将以下凭据保存为该 Environment 的 Secrets。证书和私钥不应进入仓库、PR、日志或普通 CI 的 Secrets。
+仓库管理员在 Settings → Environments 配置两个环境，部署来源均限定为 `main` 分支。`release` 自动签名，保存下列六项 Secrets。`release-publish` 由维护者担任 required reviewer，专门审批已验收的安装包。
 
 | Secret | 内容 |
 | --- | --- |
@@ -78,21 +78,31 @@ Rill 支持维护者本机和受保护的 GitHub Actions 两种草稿准备入�
 | `APPLE_NOTARY_KEY_BASE64` | 可用于 `notarytool` 的团队 App Store Connect API `.p8`，Base64 编码 |
 | `APPLE_NOTARY_KEY_ID` | API Key ID |
 | `APPLE_NOTARY_ISSUER_ID` | 团队 API Issuer ID |
-| `APPLE_ICLOUD_PROFILE_BASE64` | 启用 iCloud 的分发构建所需，内容为 Base64 编码的 Developer ID 描述文件 |
+| `APPLE_ICLOUD_PROFILE_BASE64` | Rill 专属的 Developer ID 描述文件，授权 `iCloud.dev.zrr.Rill` 使用 Production CloudKit，以 Base64 编码 |
 
-配置完成、候选代码与 `vMAJOR.MINOR.PATCH` 标签已在 `main` 上通过审核后，由维护者在 Actions → CD - Release 手动输入标签，或运行：
+选定已通过审核的 `main` 提交，用实际版本号替换示例。
+
+```bash
+git fetch origin main
+git tag -a v1.2.3 origin/main -m 'Rill 1.2.3'
+git push origin refs/tags/v1.2.3
+```
+
+标签事件请求 `main` 上的工作流。CD 核对标签对象及其提交在 `main` 中的位置，在 Apple 芯片 runner 上检出该提交并导入临时 Keychain。发布脚本完成测试、Developer ID 签名和 Apple 公证后，CD 挂载最终 DMG，检查 Gatekeeper、版本、来源提交、签名证书及嵌入描述文件授权的 Production CloudKit 权限。
+
+CD 上传两个附件到 Release 草稿并核对 GitHub 的摘要。本次 Actions 运行的摘要提供草稿下载链接和 DMG 的 SHA-256。维护者使用这份 DMG 完成[真机验收](release-qa-checklist.md)，然后回到同一次运行，选择 **Review deployments → release-publish → Approve and deploy**。CD 会重新下载签名作业留下的原件，复核校验和、远端附件和标签，公开版本并回读发布状态。选择 **Reject** 会保留草稿。
+
+首次配置或轮换证书后，可以手动演练构建和公证。
 
 ```bash
 gh workflow run cd-release.yml --ref main -f tag=v1.2.3
 ```
 
-无凭据的 job 先验证标签存在且指向 `main` 历史中的提交。发布 job 仅在 `release` 环境获准后执行：检出同一提交，导入临时 Keychain，调用现有发布脚本在隔离快照中完成干净测试、Release 构建、Developer ID 签名、公证、staple 和校验，再上传 DMG 与 SHA-256 到 GitHub Release **草稿**。公证凭据使用临时 Keychain 中的 `Rill` profile；结束时删除临时证书文件和 Keychain。首次实际运行仍需核对证书身份、 Apple 公证结果及下载后的 Gatekeeper 验收。
-
-工作流只接受从 `main` 手动触发的请求，不能由 PR 或推送标签直接取得发布凭据。 GitHub 的 Environment 分支限制和审核规则由仓库管理员在服务端配置， YAML 本身不能替代这些规则。
+演练使用现有标签的提交。输入未使用的版本号时，runner 在自己的检出目录中临时标记当前 `main`。演练把 DMG 和校验文件保存为可下载的 Actions 产物，临时标签随 runner 一起销毁。
 
 ### 维护者本机准备草稿
 
-维护者本机仍可使用本地 Keychain 准备候选包并上传。
+维护者本机仍可使用本地 Keychain 准备候选包并上传。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
 
 安装 `gh` 并登录有仓库 release 写权限的账号。把[发布说明模板](release-notes-template.md) 复制到仓库外或被忽略的 `.artifacts/` 中，填写版本变化、限制和待完成的验收项。确认当前检出已推送的版本标签后，运行（版本号和路径替换为本次候选）：
 
@@ -107,11 +117,13 @@ SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE="Rill" \
 
 ### 上传失败与重试
 
+托管发布上传前校验 DMG 和校验文件，上传后核对 GitHub 返回的两个 SHA-256。上传中断时在同一次 Actions 运行上选择 **Re-run failed jobs**，CD 读取此前签名的原件并补传缺失附件。已有附件与候选不一致或远端标签移动会使流程停止。已公开的版本可用原件重复核验。
+
 失败时保留候选目录。先在 GitHub 检查该标签是否留下草稿及已上传的文件；不要直接覆盖资产或删掉已公开的版本。若只有上传失败，可在核对草稿的标签、本地 DMG 校验和以及已有资产一致后，用 `gh release upload` 补传缺失文件，不要使用 `--clobber`。如果创建草稿本身失败，可用 `gh release create` 的 `--verify-tag --draft --notes-file` 上传同一候选，避免为网络失败重新公证。若需要重新构建，应先由维护者处理旧草稿，再重新验收新产物。
 
 ## 对外发布
 
-从草稿下载同一 DMG 和校验文件，在下载目录运行 `shasum -a 256 --check Rill.dmg.sha256`。完成上述真机验收后，补齐草稿中的证据链接和升级限制，再由维护者在 GitHub 点击 Publish release。草稿生成不会代替这一步。 Release notes 应说明新增行为、最低系统、模型下载需求、升级限制、已知问题和安全报告入口，并链接该候选的验证记录。下载入口应指向已发布的实际产物。
+从草稿下载 DMG 和校验文件，在下载目录运行 `shasum -a 256 --check Rill.dmg.sha256`。完成真机验收后，在草稿说明中补齐证据链接和升级限制。托管构建使用上述 Actions 审批公开。单独从本机准备的草稿由维护者在 GitHub Releases 中选择 **Publish release**。Release notes 应说明新增行为、最低系统、模型下载需求、升级限制、已知问题和安全报告入口，并链接该候选的验证记录。下载入口应指向已发布的实际产物。
 
 同时提供与该版本一致的完整对应源码、锁定依赖及构建安装说明，在二进制下载入口清楚标注源码获取方式，并确认下载者无需私有仓库权限即可取得。如果届时源码不可公开访问，仅给出私有仓库链接不满足这个交付步骤； GitHub 自动生成的源码归档也需要核对是否包含构建所需的文件以及依赖源码的获取信息。 App 装配会原样附带 `LICENSE`、包含版权与许可声明的 `README.md`、隐私说明和第三方 notices；预检会检查实际装配结果。
 

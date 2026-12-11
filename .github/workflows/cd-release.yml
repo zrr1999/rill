@@ -1,24 +1,44 @@
 name: "CD - Release"
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing vMAJOR.MINOR.PATCH tag on main"
+        description: "vMAJOR.MINOR.PATCH to rehearse on main"
         required: true
+        type: string
+      tag_sha:
+        description: "Set by a tag push. Leave empty for a build-only rehearsal."
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: cd-release-${{ inputs.tag }}
+  group: cd-release-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  dispatch:
+    name: Start tagged release on main
+    if: github.repository == 'zrr1999/rill' && github.event_name == 'push' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the pushed tag to the protected signing branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_SHA: ${{ github.event.after }}
+        run: gh workflow run cd-release.yml --ref main -f tag="$GITHUB_REF_NAME" -f tag_sha="$TAG_SHA"
+
   inspect-tag:
     name: Verify release tag
-    if: github.repository == 'zrr1999/rill' && github.ref == 'refs/heads/main'
+    if: github.repository == 'zrr1999/rill' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -31,35 +51,23 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Resolve an existing tag on main
+      - name: Resolve the exact release source
         id: tag
         env:
           RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          set -o pipefail
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-          tag_object="$(git rev-parse "refs/tags/$RELEASE_TAG")"
-          remote_object="$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f 1)"
-          [[ -n "$remote_object" && "$tag_object" == "$remote_object" ]]
-          commit="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
-          git merge-base --is-ancestor "$commit" origin/main
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "object=$tag_object" >> "$GITHUB_OUTPUT"
+          PUSHED_TAG_SHA: ${{ inputs.tag_sha }}
+        run: bash scripts/resolve_release_tag.sh "$RELEASE_TAG" "$PUSHED_TAG_SHA" >> "$GITHUB_OUTPUT"
 
-  release-draft:
-    name: Sign, notarize, and draft release
+  build:
+    name: Sign and notarize the CloudKit DMG
     needs: inspect-tag
     runs-on: xcode-27
     timeout-minutes: 120
     environment: release
-    permissions:
-      contents: write
     steps:
-      - name: Check out the verified commit
+      - name: Check out the trusted release workflow
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.inspect-tag.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -70,9 +78,16 @@ jobs:
           EXPECTED_OBJECT: ${{ needs.inspect-tag.outputs.object }}
         run: |
           set -o pipefail
-          [[ "$(git rev-parse HEAD)" == "$EXPECTED_COMMIT" ]]
-          [[ "$(git rev-parse "refs/tags/$RELEASE_TAG")" == "$EXPECTED_OBJECT" ]]
-          [[ "$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f 1)" == "$EXPECTED_OBJECT" ]]
+          cp scripts/verify_release_dmg.sh scripts/configure_icloud_signing.py "$RUNNER_TEMP/"
+          git checkout --detach "$EXPECTED_COMMIT"
+          remote="$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f 1)"
+          [[ "$remote" == "$EXPECTED_OBJECT" ]]
+          if [[ -n "$EXPECTED_OBJECT" ]]; then
+            [[ "$(git rev-parse "refs/tags/$RELEASE_TAG")" == "$EXPECTED_OBJECT" ]]
+            [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$EXPECTED_COMMIT" ]]
+          else
+            git -c tag.gpgSign=false tag "$RELEASE_TAG" "$EXPECTED_COMMIT"
+          fi
           [[ -z "$(git status --porcelain --untracked-files=all)" ]]
 
       - name: Install locked development tools
@@ -80,28 +95,6 @@ jobs:
         with:
           version: "2026.12.4"
           cache: false
-
-      - name: Generate draft release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
-        run: |
-          notes="$RUNNER_TEMP/rill-release-notes.md"
-          gh api --method POST repos/zrr1999/rill/releases/generate-notes \
-            -f "tag_name=$RELEASE_TAG" -f "target_commitish=$EXPECTED_COMMIT" \
-            --jq .body > "$notes"
-          [[ -s "$notes" ]]
-          cat >> "$notes" <<EOF
-
-          ## Installation and source
-
-          - Apple Silicon; macOS 26.0 or later. No automatic updates.
-          - Download both Rill.dmg and Rill.dmg.sha256, then run shasum -a 256 --check Rill.dmg.sha256.
-          - [Candidate source](https://github.com/zrr1999/rill/tree/$EXPECTED_COMMIT) (AGPL-3.0-only).
-          - Complete the [release QA checklist](https://github.com/zrr1999/rill/blob/$EXPECTED_COMMIT/docs/release-qa-checklist.md) and verify corresponding source before publishing this draft.
-          EOF
-          echo "RELEASE_NOTES=$notes" >> "$GITHUB_ENV"
 
       - name: Import Developer ID and Notary credentials
         env:
@@ -112,7 +105,8 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           ICLOUD_PROFILE: ${{ secrets.APPLE_ICLOUD_PROFILE_BASE64 }}
         run: |
-          for name in CERT_P12_BASE64 CERT_P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+          umask 077
+          for name in CERT_P12_BASE64 CERT_P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID ICLOUD_PROFILE; do
             [[ -n "${!name:-}" ]] || { echo "Missing release environment secret: $name" >&2; exit 1; }
           done
           keychain="$RUNNER_TEMP/rill-release.keychain-db"
@@ -121,11 +115,9 @@ jobs:
           trap 'rm -f "$certificate" "$notary_key"' EXIT
           base64 --decode -o "$certificate" <<< "$CERT_P12_BASE64"
           base64 --decode -o "$notary_key" <<< "$NOTARY_KEY_BASE64"
-          if [[ -n "$ICLOUD_PROFILE" ]]; then
-            cloud_profile="$RUNNER_TEMP/rill-icloud.provisionprofile"
-            base64 --decode -o "$cloud_profile" <<< "$ICLOUD_PROFILE"
-            echo "RILL_ICLOUD_PROVISIONING_PROFILE=$cloud_profile" >> "$GITHUB_ENV"
-          fi
+          cloud_profile="$RUNNER_TEMP/rill-icloud.provisionprofile"
+          base64 --decode -o "$cloud_profile" <<< "$ICLOUD_PROFILE"
+          echo "RILL_ICLOUD_PROVISIONING_PROFILE=$cloud_profile" >> "$GITHUB_ENV"
           keychain_password="$(openssl rand -hex 32)"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
@@ -139,13 +131,15 @@ jobs:
             --keychain "$keychain" --validate
           echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
-      - name: Build, notarize, and upload a GitHub Release draft
+      - name: Build, notarize, and verify the packaged app
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           SIGN_IDENTITY: Developer ID Application
           NOTARY_PROFILE: Rill
-        run: bash scripts/release.sh github "$RELEASE_TAG" "$RELEASE_NOTES"
+        run: |
+          RELEASE_OUTPUT_DIR="$RUNNER_TEMP/dist" bash scripts/release.sh --notarize
+          bash "$RUNNER_TEMP/verify_release_dmg.sh" "$RUNNER_TEMP/dist/Rill.dmg" "$RELEASE_TAG" "$EXPECTED_COMMIT"
 
       - name: Remove temporary signing keychain
         if: always()
@@ -154,3 +148,68 @@ jobs:
           if [[ -f "$RUNNER_TEMP/rill-release.keychain-db" ]]; then
             security delete-keychain "$RUNNER_TEMP/rill-release.keychain-db"
           fi
+
+      - name: Save the verified DMG and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Rill-${{ inputs.tag }}
+          path: |
+            ${{ runner.temp }}/dist/Rill.dmg
+            ${{ runner.temp }}/dist/Rill.dmg.sha256
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    name: Verify and upload tagged artifacts
+    if: inputs.tag_sha != ''
+    needs: [inspect-tag, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      pending: ${{ steps.draft.outputs.pending }}
+      url: ${{ steps.draft.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Rill-${{ inputs.tag }}
+          path: dist
+      - name: Verify draft assets against the signed candidate
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
+          TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
+        run: python3 -I scripts/publish_release.py draft "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+
+  publish:
+    name: Publish the accepted DMG
+    needs: [inspect-tag, draft]
+    if: needs.draft.outputs.pending == 'true'
+    environment:
+      name: release-publish
+      url: ${{ needs.draft.outputs.url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Rill-${{ inputs.tag }}
+          path: dist
+      - name: Recheck the reviewed assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
+          TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
+        run: python3 -I scripts/publish_release.py publish "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
