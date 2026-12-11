@@ -115,10 +115,18 @@ codesign() {
     echo verified >"${!#}/signature"
   fi
 }
+hdiutil() {
+  [[ "$1" == verify && "$(cat "$2")" == verified ]] || return 1
+  if [[ "$FAIL_AT" == dmg ]]; then return 49; fi
+}
 ditto() { cp "$5/signature" "$6"; }
 """
         )
         (self.root / "build_driver.py").symlink_to(scripts / "build_driver.py")
+        (self.root / "build_dmg.py").write_text(
+            "from pathlib import Path\nimport shutil, sys\n"
+            'shutil.copyfile(Path(sys.argv[1]) / "signature", sys.argv[2])\n'
+        )
         for helper in ("assemble_input_method.py", "validate_input_method.py"):
             (self.root / helper).touch()
         assembly = self.root / "assemble_app_bundle.sh"
@@ -131,7 +139,7 @@ ditto() { cp "$5/signature" "$6"; }
         accessor.parent.mkdir()
         accessor.write_text('let bundleName = "RillMacOS_RillApp"\nlet bundleName = "RillMacOS_RillUI"\nBundle.main.resourceURL\n')
 
-        for stage, code in (("build", 47), ("verify", 48), ("success", 0)):
+        for stage, code in (("build", 47), ("verify", 48), ("dmg", 49), ("success", 0)):
             with self.subTest(stage=stage):
                 root = self.root / stage
                 app, outputs = root / "app", root / "outputs"
@@ -153,7 +161,7 @@ ditto() { cp "$5/signature" "$6"; }
                     continue
                 self.assertEqual(
                     re.findall(r"^\| (\S+) \| passed \|", summary, re.M),
-                    ["toolchain", "build", "assemble", "verify", "working-diff", "archive"],
+                    ["toolchain", "build", "assemble", "verify", "dmg", "working-diff", "archive"],
                 )
                 revision = json.loads((report / "source.json").read_text())["revision"]
                 archive = f"Rill-preflight-{revision}.zip"

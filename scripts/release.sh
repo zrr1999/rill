@@ -1583,20 +1583,11 @@ if $DO_INSTALL; then
   open "/Applications/$APP_NAME.app"
 else
   info "创建 DMG..."
-  DMG_STAGING="$RELEASE_TEMP_DIR/dmg-staging"
-  mkdir -p "$DMG_STAGING"
-  ditto "$APP_BUNDLE" "$DMG_STAGING/$APP_NAME.app"
-  codesign --verify --deep --strict --verbose=2 "$DMG_STAGING/$APP_NAME.app"
-  ln -s /Applications "$DMG_STAGING/Applications"
-
   # Remove both members before creating a new release pair. A failed create,
   # signature, notarization, or staple step must never leave an old checksum
   # next to a new or incomplete DMG.
   rm -f "$DMG_PATH" "$DMG_SHA256_PATH"
-  hdiutil create -volname "$APP_NAME" \
-    -srcfolder "$DMG_STAGING" \
-    -ov -format UDZO \
-    "$DMG_PATH" >/dev/null
+  uv run --no-build --locked --script "$SCRIPT_DIR/build_dmg.py" "$APP_BUNDLE" "$DMG_PATH"
   finalize_distribution_dmg
   publish_distribution_dmg_sidecar
   publish_staged_app
