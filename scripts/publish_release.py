@@ -1,0 +1,104 @@
+"""Upload or publish the verified Rill DMG from a tagged Actions run."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+REPO = "zrr1999/rill"
+DMG = "Rill.dmg"
+SUM = "Rill.dmg.sha256"
+
+
+def gh(*args: str) -> str:
+    return subprocess.check_output(["gh", *args], text=True).strip()
+
+
+def asset_digests(dist: Path) -> dict[str, str]:
+    with (dist / DMG).open("rb") as disk_image:
+        if not (dist / DMG).stat().st_size:
+            raise ValueError("Empty release DMG")
+        digest = hashlib.file_digest(disk_image, "sha256").hexdigest()
+    checksum = (dist / SUM).read_bytes()
+    if checksum != f"{digest}  {DMG}\n".encode("ascii"):
+        raise ValueError("Rill.dmg.sha256 does not match the candidate")
+    return {DMG: f"sha256:{digest}", SUM: "sha256:" + hashlib.sha256(checksum).hexdigest()}
+
+
+def verify_tag(tag: str, expected: str) -> None:
+    if gh("api", f"repos/{REPO}/git/ref/tags/{tag}", "--jq", ".object.sha") != expected:
+        raise ValueError(f"Remote {tag} changed after the build started")
+
+
+def current_release(tag: str) -> dict | None:
+    # The tag endpoint can omit drafts. Listing releases also distinguishes a missing tag from an API failure.
+    rows = gh("api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq",
+              f".[] | select(.tag_name == {json.dumps(tag)}) | .id")
+    if not rows:
+        return None
+    if not rows.isdecimal():
+        raise ValueError(f"Multiple releases claim {tag}")
+    return json.loads(gh("api", f"repos/{REPO}/releases/{rows}"))
+
+
+def missing_assets(release: dict, expected: dict[str, str]) -> list[str]:
+    remote = {asset["name"]: asset.get("digest") for asset in release["assets"]}
+    for name, digest in expected.items():
+        if name in remote and remote[name] != digest:
+            raise ValueError(f"The existing {name} differs from the verified candidate")
+    return [name for name in expected if name not in remote]
+
+
+def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: bool) -> None:
+    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
+        raise ValueError("Invalid release tag")
+    expected = asset_digests(dist)
+    verify_tag(tag, tag_object)
+    release = current_release(tag)
+    if release is None and not publish:
+        source = f"https://github.com/{REPO}/tree/{commit}"
+        notes = (
+            f"Download {DMG} and {SUM} for Apple silicon with macOS 26 or later. "
+            f"Run `shasum -a 256 --check {SUM}` before installing.\n\n"
+            f"[Corresponding source (AGPL-3.0-only)]({source}) · "
+            f"[Release QA checklist](https://github.com/{REPO}/blob/{commit}/docs/release-qa-checklist.md)\n"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "notes.md"
+            path.write_text(notes, encoding="utf-8")
+            gh("release", "create", tag, "--repo", REPO, "--verify-tag", "--target", commit,
+               "--draft", "--title", f"Rill {tag}", "--notes-file", str(path), "--generate-notes")
+        release = current_release(tag)
+    if release is None:
+        raise ValueError(f"No release draft for {tag}")
+    missing = missing_assets(release, expected)
+    if missing and release["draft"] and not publish:
+        gh("release", "upload", tag, "--repo", REPO, *(str(dist / name) for name in missing))
+        release = current_release(tag)
+        if release is None:
+            raise ValueError(f"Release {tag} disappeared during upload")
+        missing = missing_assets(release, expected)
+    if missing:
+        raise ValueError(f"Missing verified assets: {', '.join(missing)}")
+    verify_tag(tag, tag_object)
+    if publish and release["draft"]:
+        gh("release", "edit", tag, "--repo", REPO, "--verify-tag", "--draft=false")
+    print(f"Verified {tag} assets at https://github.com/{REPO}/releases/tag/{tag}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["draft", "publish"])
+    parser.add_argument("tag")
+    parser.add_argument("commit")
+    parser.add_argument("tag_object")
+    parser.add_argument("dist", type=Path)
+    args = parser.parse_args()
+    try:
+        stage_release(args.tag, args.commit, args.tag_object, args.dist, args.action == "publish")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
