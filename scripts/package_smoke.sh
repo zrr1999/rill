@@ -63,6 +63,9 @@ sign_and_verify_package() {
 
   uv run --no-build --script "$SCRIPT_DIR/validate_input_method.py" bundle \
     "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app"
+
+  uv run --no-build --locked --script "$SCRIPT_DIR/build_dmg.py" "$APP_BUNDLE" "$PACKAGE_SMOKE_ROOT/Rill.dmg"
+  hdiutil verify "$PACKAGE_SMOKE_ROOT/Rill.dmg"
 }
 
 archive_package() {

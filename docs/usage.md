@@ -12,7 +12,7 @@
 
 需要 Apple Silicon Mac、macOS 26.0 或更高版本。首次准备语音模型需要联网； 0.6B 模型约 1.01 GB，1.7B 模型约 2.46 GB，还需预留下载缓存和可选模型空间。模型准备完成后，本地识别无需网络。
 
-到 [GitHub Releases](https://github.com/zrr1999/rill/releases) 查看适用版本与说明。如有安装包，将 Rill 放入“应用程序”后打开。若尚无适用安装包，开发者可按 [贡献指南](https://github.com/zrr1999/rill/blob/main/CONTRIBUTING.md)构建。不要把本地开发签名包当成已经通过公证的正式发行版。
+到 [GitHub Releases](https://github.com/zrr1999/rill/releases) 查看适用版本与说明。打开 DMG，把左侧的 Rill 沿箭头拖到右侧的“应用程序”，复制完成后从“应用程序”打开 Rill。若尚无适用安装包，开发者可按 [贡献指南](https://github.com/zrr1999/rill/blob/main/CONTRIBUTING.md)构建。不要把本地开发签名包当成已经通过公证的正式发行版。
 
 运行打包后的 App 无需 Python、uv 或开发工具。macOS 拒绝打开时先核对下载来源、版本与签名说明，不通过关闭 Gatekeeper 绕过检查。
 
