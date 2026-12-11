@@ -63,7 +63,9 @@ sign_and_verify_package() {
 
   uv run --no-build --script "$SCRIPT_DIR/validate_input_method.py" bundle \
     "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app"
+}
 
+build_and_verify_dmg() {
   uv run --no-build --locked --script "$SCRIPT_DIR/build_dmg.py" "$APP_BUNDLE" "$PACKAGE_SMOKE_ROOT/Rill.dmg"
   hdiutil verify "$PACKAGE_SMOKE_ROOT/Rill.dmg"
 }
@@ -126,6 +128,7 @@ APP_BUNDLE="$PACKAGE_SMOKE_ROOT/Rill.app"
 run_stage build locked_swift release --worker-cache "$WORKER_CACHE" --result-file "$BUILD_RESULT"
 run_stage assemble assemble_package
 run_stage verify sign_and_verify_package
+run_stage dmg build_and_verify_dmg
 run_stage working-diff check_working_diff
 if [[ -n "${RILL_PREFLIGHT_APP_DIR:-}" ]]; then
   run_stage archive archive_package
