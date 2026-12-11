@@ -124,6 +124,7 @@ public actor RecordingSessionManager {
   private let runPreflight: RecognitionRunPreflight
   private let liveAuthorizationMonitorInterval: Duration
   private let longRecordingModeProvider: @Sendable () async -> Bool
+  private let practiceWorkflowProvider: @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition?
   private let recordingDurationLimitProvider: @Sendable () async -> RecordingDurationLimit
   private let recognizerDurationProvider: @Sendable (String) -> Double?
   private let pushToTalkGestureStateProvider: @Sendable (PushToTalkGesture) -> Bool
@@ -198,6 +199,7 @@ public actor RecordingSessionManager {
     runPreflight: @escaping RecognitionRunPreflight = { _ in },
     liveAuthorizationMonitorInterval: Duration = .milliseconds(50),
     longRecordingModeProvider: @escaping @Sendable () async -> Bool = { false },
+    practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
     recordingDurationLimitProvider: @escaping @Sendable () async -> RecordingDurationLimit = {
       .fiveMinutes
     },
@@ -227,6 +229,7 @@ public actor RecordingSessionManager {
     self.runPreflight = runPreflight
     self.liveAuthorizationMonitorInterval = liveAuthorizationMonitorInterval
     self.longRecordingModeProvider = longRecordingModeProvider
+    self.practiceWorkflowProvider = practiceWorkflowProvider
     self.recordingDurationLimitProvider = recordingDurationLimitProvider
     self.recognizerDurationProvider = recognizerDurationProvider
     self.cleanupOwner = cleanupOwner
@@ -396,7 +399,7 @@ public actor RecordingSessionManager {
   /// settings/privacy preparation off the listener. The pending intent is
   /// mutated synchronously before this method returns, so a following release
   /// can never overtake an unregistered press.
-  private func processStreamHotkeyEvent(_ event: GlobalInputEvent) async {
+  func processStreamHotkeyEvent(_ event: GlobalInputEvent) async {
     guard !hasBegunApplicationShutdown else { return }
     switch event {
     case .pushToTalkPressed(let gesture):
@@ -633,10 +636,12 @@ public actor RecordingSessionManager {
     triggeredBy gesture: PushToTalkGesture,
     controlMode: RecordingControlMode,
     expectedFocus: FocusPrivacyIdentitySample,
-    streamStartTaskID: UUID? = nil
+    streamStartTaskID: UUID? = nil,
+    runID: UUID = UUID(),
+    practiceWorkflow: WorkflowDefinition? = nil
   ) async -> PendingPushToTalkStart? {
     guard !hasBegunApplicationShutdown, case .idle = state else { return nil }
-    let availableWorkflows = await workflowProvider()
+    let availableWorkflows = if let practiceWorkflow { [practiceWorkflow] } else { await workflowProvider() }
     guard !hasBegunApplicationShutdown, case .idle = state else { return nil }
     if let streamStartTaskID {
       guard
@@ -665,7 +670,6 @@ public actor RecordingSessionManager {
       return nil
     }
 
-    let runID = UUID()
     let startCueToken = RecordingCueToken()
     state = .preparing(runID)
     activeRunID = runID
@@ -1251,10 +1255,10 @@ extension RecordingSessionManager {
     defer { finishStartOperation() }
     guard let intent = pendingStreamHotkeyStart, intent.taskID == taskID else { return }
 
-    let controlMode: RecordingControlMode =
-      await longRecordingModeProvider()
-      ? .toggle
-      : .holdToTalk
+    let runID = UUID()
+    let practice = intent.gesture == .fnHold ? await practiceWorkflowProvider(intent.expectedFocus, runID) : nil
+    let useToggle = practice == nil ? await longRecordingModeProvider() : false
+    let controlMode: RecordingControlMode = useToggle ? .toggle : .holdToTalk
     guard resolvePendingStreamHotkeyMode(taskID: taskID, controlMode: controlMode) else {
       return
     }
@@ -1263,7 +1267,9 @@ extension RecordingSessionManager {
         triggeredBy: intent.gesture,
         controlMode: controlMode,
         expectedFocus: intent.expectedFocus,
-        streamStartTaskID: taskID
+        streamStartTaskID: taskID,
+        runID: runID,
+        practiceWorkflow: practice
       )
     else {
       return

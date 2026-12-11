@@ -155,6 +155,11 @@ extension AppModel {
   }
 
   func handle(_ event: RillEvent) {
+    if voiceSetupPractice.runID != nil {
+      var practice = voiceSetupPractice
+      practice.handle(event)
+      if practice != voiceSetupPractice { voiceSetupPractice = practice }
+    }
     switch event {
     case .runStarted(let run):
       voice.begin(run)

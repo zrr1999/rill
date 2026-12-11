@@ -65,6 +65,20 @@ extension L10n {
     case noCompletedOutput
     case noRecentFailure
     case voiceSetupTitle
+    case voiceSetupPracticeTitle
+    case voiceSetupPracticeSample
+    case voiceSetupPracticePrompt
+    case voiceSetupPracticeRecording
+    case voiceSetupPracticeProcessing
+    case voiceSetupTryAgain
+    case voiceSetupPracticeResult
+    case voiceSetupPracticeRetry
+    case voiceSetupInputMonitoring
+    case voiceSetupProtectionOverride
+    case voiceSetupDeviceControl
+    case voiceSetupShowInFinder
+    case voiceSetupDragApp
+    case voiceSetupSelectApp
     case voiceSetupDescription
     case voiceSetupLoading
     case voiceSetupGlobalInputChecking

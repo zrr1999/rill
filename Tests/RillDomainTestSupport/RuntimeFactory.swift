@@ -87,6 +87,7 @@ public func makeTestRecordingSessionManager(
   runPreflight: @escaping RecognitionRunPreflight = { _ in },
   liveAuthorizationMonitorInterval: Duration = .milliseconds(50),
   longRecordingModeProvider: @escaping @Sendable () async -> Bool = { false },
+  practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
   recordingDurationLimitProvider: @escaping @Sendable () async -> RecordingDurationLimit = {
     .fiveMinutes
   },
@@ -113,6 +114,7 @@ public func makeTestRecordingSessionManager(
     runPreflight: runPreflight,
     liveAuthorizationMonitorInterval: liveAuthorizationMonitorInterval,
     longRecordingModeProvider: longRecordingModeProvider,
+    practiceWorkflowProvider: practiceWorkflowProvider,
     recordingDurationLimitProvider: recordingDurationLimitProvider,
     recognizerDurationProvider: recognizerDurationProvider,
     pushToTalkGestureStateProvider: pushToTalkGestureStateProvider,

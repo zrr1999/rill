@@ -12,6 +12,46 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderVoiceSetup() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let setup = makeHarness(
+      permissionSnapshot: .init(accessibility: .denied, microphone: .unknown),
+      globalInputCapability: .permissionRequired
+    ).model
+    let ready = makeHarness(permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    await setup.waitForInitialVoiceConfiguration()
+    await ready.waitForInitialVoiceConfiguration()
+    ready.voice.localSpeechPreparationState = .ready
+    XCTAssertTrue(ready.voiceSetupReadiness.isComplete)
+    for language in AppLanguage.allCases {
+      setup.setInterfaceLanguage(language)
+      ready.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let appearance = dark ? "dark" : "light"
+        if let appPath = ProcessInfo.processInfo.environment["RILL_UI_APP_PATH"] {
+          try await render(
+            VoiceSetupPermissionInstructions(pane: .inputMonitoring, language: language, applicationURL: URL(filePath: appPath)),
+            size: NSSize(width: 256, height: 205), dark: dark, language: language,
+            to: output.appendingPathComponent("permission-guide-\(language.rawValue)-\(appearance).png"))
+        }
+        for (name, model) in [("permissions", setup), ("practice", ready), ("result", ready)] {
+          ready.voiceSetupPractice.phase =
+            name == "result"
+            ? .result(language == .simplifiedChinese ? "周五下午一起去散步。" : "Let's go for a walk on Friday afternoon.") : .ready
+          try await render(
+            VoiceSetupView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity),
+            size: NSSize(width: 470, height: name == "permissions" ? 410 : 320),
+            dark: dark, language: language,
+            to: output.appendingPathComponent("\(name)-\(language.rawValue)-\(appearance).png"))
+        }
+      }
+    }
+  }
+
   func testRenderICloudSettings() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

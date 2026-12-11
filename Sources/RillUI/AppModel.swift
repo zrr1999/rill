@@ -38,7 +38,13 @@ public final class AppModel {
   public let history: RunHistoryModel
   public internal(set) var settingsNavigationRequest: SettingsNavigationRequest?
   public var selectedSettingsPane: SettingsPane = .general
-  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting
+  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting {
+    didSet {
+      if voiceSetupPresentation != .presented { voiceSetupPractice = VoiceSetupPractice() }
+    }
+  }
+  var didFinishVoiceSetup = false
+  var voiceSetupPractice = VoiceSetupPractice()
   /// Settings replaces the main sidebar until the user returns or navigates elsewhere.
   public internal(set) var isShowingSettings = false
   /// Bumped only by `dismissSettings()`. Content navigation leaves settings without

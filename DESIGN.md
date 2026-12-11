@@ -223,7 +223,7 @@ The panel opens at the center of the pointer's screen, within a 12pt margin. Its
 
 `rillCard` uses the frontmatter padding and radius by default, with prominent, regular, and subdued quaternary fills. Use it for existing grouped or actionable content. Native lists and forms do not need additional card wrappers. `RillHoverButtonStyle` supplies the shared hover cue: a border and small press response for cards, a stroke for chips, a quiet fill for settings rows, and a tint for compact navigation labels. Reduce Motion disables those transitions.
 
-Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. Setup sheets fit their missing-condition content with a bounded scroll area and a visible skip action.
+Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. The first-run sheet keeps permission and model actions in a bounded scroll area with a visible way to defer. When ready, the same sheet invites a hold-to-talk trial and shows the resulting transcript. A compact panel accompanies System Settings while the user grants access.
 
 ### Recording overlay
 
