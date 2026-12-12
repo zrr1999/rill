@@ -8929,6 +8929,23 @@
         }
       }
     },
+    "inputMethod.changes.correction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wanxiang now suggests pinyin corrections and keeps the letters you typed when you press Return."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "万象拼音纠错只补充候选词，按回车保留原来输入的字母。"
+          }
+        }
+      }
+    },
     "inputMethod.changes.dictionarySync": {
       "extractionState": "manual",
       "localizations": {

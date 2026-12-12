@@ -20,8 +20,14 @@ public enum RimeProfileProbe {
     return inputs.map { input in
       let session = RimeSession()
       for key in input.unicodeScalars {
-        _ = rill_rime_process_key(
-          session.id, Int32(key.value < 256 ? key.value : key.value | 0x0100_0000), 0)
+        let code: UInt32 =
+          switch key {
+          case "\r": 0xff0d
+          case "\u{8}": 0xff08
+          case "\u{1b}": 0xff1b
+          default: key.value < 256 ? key.value : key.value | 0x0100_0000
+          }
+        _ = rill_rime_process_key(session.id, Int32(code), 0)
       }
       let snapshot = session.snapshot()
       rill_rime_commit_composition(session.id)

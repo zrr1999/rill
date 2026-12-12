@@ -118,6 +118,9 @@ def prepare_data(resources: Path) -> None:
         if not required.is_file():
             raise ValueError(f"Missing bundled input method data: {required.name}")
     shutil.copy2(DATA_MANIFEST_PATH, resources / "InputMethodDataManifest.json")
+    # Runtime-only translator. Keep it out of SharedData, which is copied into the user's profile.
+    (resources / "lua").mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "Resources/rill_correction.lua", resources / "lua")
 
 
 def assemble(executable: Path, output: Path) -> None:
@@ -147,7 +150,7 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
         # Increment for input method updates independently of the host application's build.
-        "CFBundleVersion": "4", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        "CFBundleVersion": "5", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",

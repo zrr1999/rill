@@ -17,7 +17,7 @@ typedef struct {
     RillRimeCandidate *candidates;
 } RillRimeState;
 
-int rill_rime_open(const char *library, const char *user_data);
+int rill_rime_open(const char *library, const char *user_data, const char *resources);
 void rill_rime_close(void);
 int rill_rime_sync_dictionaries(void);
 RillRimeSession rill_rime_create_session(void);

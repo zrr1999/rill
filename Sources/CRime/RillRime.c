@@ -10,6 +10,7 @@ static RimeApi *api;
 static int initialized;
 static void *library_handle;
 static void *plugins[3];
+static RimeConfig wanxiang;
 
 static int prepare_workspace(void) {
     RimeConfig installation = {0};
@@ -23,7 +24,35 @@ static int prepare_workspace(void) {
     return current || (api->run_task("workspace_update") && api->run_task("installation_update"));
 }
 
-int rill_rime_open(const char *library, const char *user_data) {
+// Wanxiang's typo processor replaces context.input before Return, editing and the
+// English translator can see it. Keep this schema handle alive across sessions:
+// librime shares the in-memory config while referenced. Never patch profile files.
+static void configure_wanxiang_correction(void) {
+    if (!api->schema_open("wanxiang", &wanxiang)) return;
+    RimeConfig processors = {0};
+    RimeConfigIterator it = {0};
+    int found = 0;
+    if (api->config_init(&processors) && api->config_create_list(&processors, "") &&
+        api->config_begin_list(&it, &wanxiang, "engine/processors")) {
+        while (api->config_next(&it)) {
+            const char *name = api->config_get_cstring(&wanxiang, it.path);
+            if (name && strcmp(name, "lua_processor@*typo_corrector") == 0) {
+                found = 1;
+            } else if (!name || !api->config_set_string(&processors, "@next", name)) {
+                found = 0;
+                break;
+            }
+        }
+        api->config_end(&it);
+    }
+    if (found && api->config_set_item(&wanxiang, "engine/processors", &processors)) {
+        // Let a complete match compete before the abbreviated pinyin translations.
+        api->config_set_string(&wanxiang, "engine/translators/@before 0", "lua_translator@*rill_correction");
+    }
+    if (processors.ptr) api->config_close(&processors);
+}
+
+int rill_rime_open(const char *library, const char *user_data, const char *resources) {
     if (api) return 0;
     library_handle = dlopen(library, RTLD_NOW | RTLD_GLOBAL);
     if (!library_handle) return 0;
@@ -43,7 +72,7 @@ int rill_rime_open(const char *library, const char *user_data) {
     }
     RIME_STRUCT(RimeTraits, traits);
     const char *modules[] = {"default", "levers", "lua", "octagram", "predict", NULL};
-    traits.shared_data_dir = user_data;
+    traits.shared_data_dir = resources ? resources : user_data;
     traits.user_data_dir = user_data;
     traits.distribution_name = "Rill";
     traits.distribution_code_name = "rill";
@@ -59,10 +88,15 @@ int rill_rime_open(const char *library, const char *user_data) {
         if (!api->find_module(names[i])) { rill_rime_close(); return 0; }
     }
     if (!prepare_workspace()) { rill_rime_close(); return 0; }
+    if (resources) configure_wanxiang_correction();
     return 1;
 }
 
 void rill_rime_close(void) {
+    if (api && wanxiang.ptr) {
+        api->config_close(&wanxiang);
+        wanxiang.ptr = NULL;
+    }
     if (api && initialized) api->finalize();
     initialized = 0;
     api = NULL;

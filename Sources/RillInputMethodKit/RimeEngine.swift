@@ -53,7 +53,10 @@ public final class RimeEngine {
       close(lockDescriptor)
       throw EngineError.alreadyRunning
     }
-    guard rill_rime_open(library.path, directory.path) != 0 else {
+    let usesWanxiangCorrector = ["wanxiang.schema.yaml", "lua/typo_corrector.lua"].allSatisfy {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+    }
+    guard rill_rime_open(library.path, directory.path, usesWanxiangCorrector ? Bundle.main.resourcePath : nil) != 0 else {
       close(lockDescriptor)
       throw EngineError.libraryUnavailable
     }
