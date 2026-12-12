@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import RillCore
+import RillInputMethodContracts
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Sendable {
   case stream
@@ -177,6 +178,7 @@ public struct MainShellView: View {
   @AccessibilityFocusState private var accessibilityFocusedSidebarDestination: SidebarDestination?
   @State private var search = GlobalSearchModel()
   @State private var recordCorrection: RecordCorrectionRequest?
+  @State private var pendingInputMethodUpdate: InputMethodInstallationState?
   @State private var isGlobalSearchPresented = false
   @State private var globalHistorySearchRetryGeneration = 0
   @State private var globalSearchFocusRequest = 0
@@ -348,11 +350,13 @@ public struct MainShellView: View {
     .sheet(
       isPresented: Binding(
         get: { model.shouldPresentInputMethodUpdate && recordCorrection == nil },
-        set: { if !$0 { model.inputMethod?.remindOnNextLaunch() } })
+        set: { if !$0 { model.inputMethod?.remindOnNextLaunch() } }),
+      onDismiss: startPendingInputMethodUpdate
     ) {
       if let input = model.inputMethod {
         InputMethodUpdatePrompt(input: input, language: model.settings.language) {
-          model.showSettings(.inputMethod)
+          pendingInputMethodUpdate = input.installationState
+          input.remindOnNextLaunch()
         }
         .presentationSizing(.fitted)
       }
@@ -426,6 +430,20 @@ public struct MainShellView: View {
 }
 
 extension MainShellView {
+  private func startPendingInputMethodUpdate() {
+    guard let offered = pendingInputMethodUpdate else { return }
+    pendingInputMethodUpdate = nil
+    // Let AppKit finish detaching the sheet before replacing the split view and moving focus.
+    Task {
+      await waitForMainRunLoopDefaultMode()
+      guard !model.isApplicationShuttingDown, let input = model.inputMethod,
+        input.hasComponentUpdate, input.installationState == offered
+      else { return }
+      model.showSettings(.inputMethod)
+      await input.installInputMethod()
+    }
+  }
+
   // This back-deployed modifier is first declared by the Xcode 27 SDK.
   @ToolbarContentBuilder
   private var voiceSetupToolbarItem: some ToolbarContent {
