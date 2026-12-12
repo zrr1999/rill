@@ -15265,6 +15265,193 @@
         }
       }
     },
+    "overlay.recordingStartFailure.conflictingWorkflows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several workflows use this shortcut.\nKeep only one enabled in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多个工作流使用同一快捷键。\n请在「工作流」中只启用一个。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.inaccessibleAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill can’t read the saved API key.\nCheck that Keychain is unlocked and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从钥匙串读取 API Key。\n请检查钥匙串是否已解锁，再试一次。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.invalidLanguageModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the service URL and model ID in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查语言模型的服务地址和模型 ID。\n前往「设置 → 模型服务 → 语言模型」修改。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.localSpeechUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local speech is unavailable.\nCheck the speech model in Settings → Model services."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音识别不可用。\n请在「设置 → 模型服务 → 语音识别」检查模型。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.missingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the missing API key in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型缺少 API Key。\n请在「设置 → 模型服务 → 语言模型」中添加。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.noWorkflow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recording workflow is enabled.\nEnable one for this shortcut in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有启用录音工作流。\n请在「工作流」中启用快捷键录音。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.pendingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill is loading or saving the API key. Try again in a moment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取或保存 API Key，请稍后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.privacySettingsUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy settings are unavailable.\nCheck Settings → Privacy and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取隐私设置。\n请检查「设置 → 隐私」后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.verificationFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the failed connection again in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型验证失败。\n请在「设置 → 模型服务 → 语言模型」重新验证。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.workflowUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This shortcut’s workflow is unavailable.\nCheck its configuration in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前快捷键工作流不可用。\n请在「工作流」中检查配置。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailureTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始录音"
+          }
+        }
+      }
+    },
     "overlay.searchCategoryPages": {
       "extractionState": "manual",
       "localizations": {

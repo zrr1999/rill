@@ -150,6 +150,12 @@ Run each case with the Simplified Chinese and US input sources and with at least
       the explicit panel shortcut.
 - [ ] Push-to-talk press/release, event-tap interruption, and permission loss do
       not leave recording latched.
+- [ ] In a test profile with Smart Cleanup selected and its required API key
+      missing, press Fn over a text editor. Confirm the overlay points to
+      Language Model settings, focus stays in the editor, and capture never
+      starts. Check the five-second dismissal and the failure details in
+      Activity. Restore a valid test configuration and retry before dismissal.
+      The previous timer must not hide the recording.
 - [ ] With Toggle Recording off, release physical Fn about half a second before
       finishing a phrase: the recording surface disappears immediately and stays
       hidden while capture continues for 500 ms; the final words reach recognition. The stop cue plays
