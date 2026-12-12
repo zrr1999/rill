@@ -13,7 +13,8 @@ struct WorkflowOutputExecutor: Sendable {
     finalText: String,
     recognition: RecognitionResult,
     in session: WorkflowRunSession,
-    bufferEntryID: BufferEntryID? = nil
+    bufferEntryID: BufferEntryID? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) async throws -> DeliveryExecutionSummary {
     var actionContext = ActionContext(
       runID: session.runID,
@@ -34,6 +35,7 @@ struct WorkflowOutputExecutor: Sendable {
         throw SessionCoordinator.SessionError.missingAction(reference.id)
       }
       actionContext.actionConfiguration = session.resolvedPlan.outputConfigurations[actionIndex]
+      actionContext.capturedAudio = reference.id == RecordActionID.store ? capturedAudio : nil
       actionContext.bufferEntryID = reference.configuration.buffer == "speech" ? bufferEntryID : nil
       let result: ActionResult
       do {
