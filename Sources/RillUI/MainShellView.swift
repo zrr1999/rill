@@ -345,6 +345,15 @@ public struct MainShellView: View {
     .sheet(item: $recordCorrection) { request in
       VocabularyCorrectionSheet(model: model, source: request.source, recordID: request.id)
     }
+    .sheet(item: $model.startupCloudConfirmation) { request in
+      StartupCloudConfirmationView(request: request, language: model.settings.language) { remember in
+        model.resolveStartupCloudConfirmation(request, remember: remember)
+      }
+      .presentationSizing(.fitted)
+    }
+    .onChange(of: scenePhase == .active && recordCorrection == nil && model.canPresentStartupCloudConfirmation, initial: true) { _, ready in
+      if ready { model.considerStartupCloudConfirmation() }
+    }
     .sheet(
       isPresented: Binding(
         get: { model.shouldPresentInputMethodUpdate && recordCorrection == nil },

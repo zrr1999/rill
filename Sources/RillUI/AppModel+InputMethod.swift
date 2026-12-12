@@ -5,7 +5,7 @@ import RillInputMethodIPC
 
 extension AppModel {
   var shouldPresentInputMethodUpdate: Bool {
-    !isApplicationShuttingDown && inputMethod?.shouldPromptForUpdate == true
+    !isApplicationShuttingDown && startupCloudConfirmation == nil && inputMethod?.shouldPromptForUpdate == true
       && (voiceSetupPresentation == .complete || voiceSetupPresentation == .dismissed)
   }
 
