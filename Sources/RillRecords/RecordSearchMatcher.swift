@@ -9,14 +9,16 @@ struct RecordSearchMatcher: Sendable {
   init(_ query: RecordQuery) {
     let text = Self.fold(query.text).trimmingCharacters(in: .whitespacesAndNewlines)
     keywords = text.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard query.matching == .approximate, text.utf8.count <= 160,
+      text.unicodeScalars.allSatisfy(\.isASCII), !text.contains("://"), !text.hasPrefix("/"),
+      text.contains(" ") || text.range(of: "[0-9]{3,}", options: .regularExpression) == nil
+    else {
+      words = []
+      canApproximate = false
+      return
+    }
     words = Self.words(text)
-    let isIdentifier =
-      text.contains("://") || text.hasPrefix("/")
-      || (!text.contains(" ") && text.range(of: "[0-9]{3,}", options: .regularExpression) != nil)
-    canApproximate =
-      query.matching == .approximate && !isIdentifier
-      && !words.isEmpty && words.count <= 8 && text.utf8.count <= 160
-      && text.unicodeScalars.allSatisfy(\.isASCII)
+    canApproximate = (1...8).contains(words.count)
   }
 
   func matchesLiteral(_ text: String, metadata: String) -> Bool {
@@ -166,5 +168,44 @@ struct RomanizedSearchRun: Sendable {
       start = full.index(after: range.lowerBound)
     }
     return false
+  }
+}
+
+/// FIFO by first admission. Preparing pinyin for an existing document updates
+/// its weight in place, without searching or rewriting the queue for each hit.
+struct RecordSearchCache {
+  private let maximumBytes: Int
+  private var documents: [RecordID: RecordSearchDocument] = [:]
+  private var order: ArraySlice<RecordID> = []
+  private var bytes = 0
+
+  init(maximumBytes: Int = 16 * 1_024 * 1_024) {
+    self.maximumBytes = maximumBytes
+  }
+
+  subscript(_ id: RecordID) -> RecordSearchDocument? { documents[id] }
+
+  mutating func insert(_ content: RecordSearchDocument, for id: RecordID) {
+    let cost = content.byteCount
+    guard cost <= maximumBytes else { return }
+    if let previous = documents.updateValue(content, forKey: id) {
+      bytes -= previous.byteCount
+    } else {
+      order.append(id)
+    }
+    bytes += cost
+    while bytes > maximumBytes, let oldest = order.popFirst() {
+      bytes -= documents.removeValue(forKey: oldest)?.byteCount ?? 0
+    }
+    // Release the unused prefix periodically without shifting every eviction.
+    if order.startIndex > max(256, order.count) { order = Array(order)[...] }
+  }
+
+  mutating func removeAll(where shouldRemove: (RecordID) -> Bool) {
+    order.removeAll { id in
+      guard shouldRemove(id) else { return false }
+      bytes -= documents.removeValue(forKey: id)?.byteCount ?? 0
+      return true
+    }
   }
 }

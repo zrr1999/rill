@@ -219,9 +219,7 @@ public actor RecordStore {
   private var admissionWasLimited = false {
     didSet { catalogSnapshotCache = nil }
   }
-  private var searchCache: [RecordID: RecordSearchDocument] = [:]
-  private var searchCacheOrder: [RecordID] = []
-  private var searchCacheBytes = 0
+  private var searchCache = RecordSearchCache()
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
@@ -2062,9 +2060,7 @@ private extension RecordStore {
   }
 
   func trimPayloadCache() {
-    searchCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
-    searchCache = searchCache.filter { graphState.recordsByID[$0.key] != nil }
-    searchCacheBytes = searchCache.values.reduce(0) { $0 + $1.byteCount }
+    searchCache.removeAll { graphState.recordsByID[$0] == nil }
     payloadCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
     payloadCache = payloadCache.filter { graphState.recordsByID[$0.key] != nil }
     payloadCacheBytes = payloadCache.keys.reduce(0) { $0 + (graphState.recordsByID[$1]?.byteCount ?? 0) }
@@ -2253,9 +2249,15 @@ extension RecordStore {
         query.collectionID == nil || item.memberships.contains(where: { $0.collectionID == query.collectionID })
       else { continue }
       if !matcher.keywords.isEmpty {
-        var metadata = RecordSearchDocument(
-          ([item.header.provenance.sourceApplicationName ?? "", item.header.provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags)
-            .joined(separator: " "))
+        let provenance = item.header.provenance
+        let key = ([provenance.sourceApplicationName ?? "", provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags).joined(separator: " ")
+        var metadata: RecordSearchDocument
+        if let cached = preparedMetadata[key] {
+          metadata = cached
+        } else {
+          metadata = RecordSearchDocument(key)
+          preparedMetadata[key] = metadata
+        }
         if !matcher.matchesLiteral("", metadata: metadata.text) {
           var content = try await searchableContent(id, kind: item.header.kind)
           if !matcher.matchesLiteral(content.text, metadata: metadata.text) {
@@ -2264,11 +2266,9 @@ extension RecordStore {
               content = try await content.preparingApproximation()
               cacheSearchContent(content, for: id)
             }
-            if let cached = preparedMetadata[metadata.text] {
-              metadata = cached
-            } else {
+            if metadata.approximation == nil {
               metadata = try await metadata.preparingApproximation()
-              preparedMetadata[metadata.text] = metadata
+              preparedMetadata[key] = metadata
             }
             try Task.checkCancellation()
             guard graphState.revision == expectedRevision else { throw RecordStoreError.membershipChanged }
@@ -2298,24 +2298,8 @@ extension RecordStore {
   }
 
   private func cacheSearchContent(_ content: RecordSearchDocument, for id: RecordID) {
-    if let previous = searchCache.removeValue(forKey: id) {
-      searchCacheBytes -= previous.byteCount
-      if searchCacheOrder.last == id {
-        searchCacheOrder.removeLast()
-      } else {
-        searchCacheOrder.removeAll { $0 == id }
-      }
-    }
-    let bytes = content.byteCount
-    let maximumBytes = 16 * 1_024 * 1_024
-    guard bytes <= maximumBytes, graphState.recordsByID[id] != nil else { return }
-    while searchCacheBytes + bytes > maximumBytes, !searchCacheOrder.isEmpty {
-      let evicted = searchCacheOrder.removeFirst()
-      searchCacheBytes -= searchCache.removeValue(forKey: evicted)?.byteCount ?? 0
-    }
-    searchCache[id] = content
-    searchCacheOrder.append(id)
-    searchCacheBytes += bytes
+    guard graphState.recordsByID[id] != nil else { return }
+    searchCache.insert(content, for: id)
   }
 
   public func prepareCleanup(olderThan cutoff: Date = .distantFuture) async throws -> RecordCleanupPlan {

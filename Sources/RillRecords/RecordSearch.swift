@@ -68,12 +68,12 @@ public enum RecordSearch {
           revision: page.revision, records: matches,
           cursor: .init(query: query, matching: scanQuery.matching, revision: page.revision, offset: next))
       }
-      if cursor == nil, matches.isEmpty, scanQuery.matching == .literal,
-        !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      {
+      if cursor == nil, matches.isEmpty, scanQuery.matching == .literal {
         scanQuery.matching = .approximate
-        offset = 0
-        continue
+        if RecordSearchMatcher(scanQuery).canApproximate {
+          offset = 0
+          continue
+        }
       }
       return RecordSearchPage(revision: page.revision, records: matches, cursor: nil)
     }
