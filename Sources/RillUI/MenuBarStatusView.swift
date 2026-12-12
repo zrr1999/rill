@@ -506,6 +506,8 @@ public struct MenuBarStatusView: View {
         .accessibilityIdentifier("menu.status.detail")
     }
 
+    InputMethodUpdateButton(model: model) { openSettings(.inputMethod) }
+
     if let persistenceTitle = panelState.persistenceStatusTitle,
       let persistenceSystemImage = panelState.persistenceStatusSystemImage,
       let persistenceDetail = panelState.persistenceStatusDetail

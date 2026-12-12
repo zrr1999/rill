@@ -1,4 +1,5 @@
 import RillPlatform
+import RillInputMethodContracts
 import AppKit
 import SwiftUI
 import XCTest
@@ -8,6 +9,41 @@ import XCTest
 
 @MainActor
 final class MenuBarNativeMenuTests: XCTestCase {
+  func testInputMethodNoticeRoutesToUpdateWithoutInstallingAndDisappearsAfterward() async throws {
+    _ = NSApplication.shared
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    var actual = InputMethodInstallationState.updateAvailable
+    let input = InputMethodFeatureModel(
+      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { source in
+        XCTAssertNil(source)
+        actual = .enabled
+      }, inspectInstallation: { actual })
+    model.inputMethod = input
+    let menu = NSHostingMenu(rootView: MenuBarStatusView(model: model))
+    menu.update()
+    let title = L10n.inputMethod(.updateNotice, language: model.settings.language)
+    let index = try XCTUnwrap(menu.items.firstIndex { $0.title == title })
+    menu.performActionForItem(at: index)
+    XCTAssertEqual(model.selectedSettingsPane, .input)
+    XCTAssertEqual(model.settingsNavigationRequest?.section, .inputMethod)
+    XCTAssertEqual(input.installationAction, .update)
+    XCTAssertEqual(actual, .updateAvailable)
+    await input.installInputMethod()
+    XCTAssertEqual(input.installationState, .enabled)
+    XCTAssertEqual(input.installationAction, .repair)
+    XCTAssertTrue(try XCTUnwrap(input.status).simplifiedChinese.contains("已更新"))
+    for _ in 0..<12 where menu.items.contains(where: { $0.title == title }) {
+      await waitForMainRunLoopDefaultMode()
+      menu.update()
+    }
+    XCTAssertFalse(menu.items.contains { $0.title == title })
+    await input.shutdown()
+    await model.recordWorkspace.shutdown()
+  }
+
   func testNativeMenuKeepsActionIconsAndOneSettingsEntryInBothLanguages() async throws {
     _ = NSApplication.shared
     for language in AppLanguage.allCases {

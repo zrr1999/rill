@@ -38,7 +38,7 @@ enum InputMethodRegistration {
     guard result == noErr else { throw InputMethodRegistrationError.registrationFailed(result) }
     switch queryState() {
     case .registered, .enabled, .selected: break
-    case .notInstalled, .needsRepair, .registrationPending:
+    case .notInstalled, .needsRepair, .updateAvailable, .registrationPending:
       throw InputMethodRegistrationError.unavailable
     }
   }

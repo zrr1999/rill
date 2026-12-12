@@ -3,9 +3,25 @@ import Carbon
 import RillCore
 import SwiftUI
 
+struct InputMethodUpdateButton: View {
+  let model: AppModel
+  let open: () -> Void
+
+  var body: some View {
+    if model.inputMethod?.installationState == .updateAvailable && !model.isApplicationShuttingDown {
+      Button(action: open) {
+        Label(L10n.inputMethod(.updateNotice, language: model.settings.language), systemImage: RillSystemSymbol.arrowClockwiseCircle.rawValue)
+      }
+      .accessibilityIdentifier("input-method-update-notice")
+    }
+  }
+}
+
 struct InputMethodSettingsView: View {
   @Bindable var input: InputMethodFeatureModel
   var language: AppLanguage
+  let keyboardFocus: FocusState<SettingsSection?>.Binding
+  let accessibilityFocus: AccessibilityFocusState<SettingsSection?>.Binding
 
   private func applicationName(_ identifier: String) -> String {
     NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)?.deletingPathExtension()
@@ -18,14 +34,13 @@ struct InputMethodSettingsView: View {
         .font(.caption).foregroundStyle(.secondary)
       Text(L10n.inputMethodState(input.installationState, language: language))
         .accessibilityIdentifier("input-method-installation-state")
-      Button(
-        L10n.inputMethod(
-          input.isInstalling
-            ? .installing : (input.installationState == .notInstalled ? .install : .repair),
-          language: language)
-      ) {
+      Button(L10n.inputMethod(input.installationAction, language: language)) {
         Task { await input.installInputMethod() }
-      }.disabled(input.isInstalling)
+      }
+      .disabled(input.isInstalling)
+      .focused(keyboardFocus, equals: .inputMethod)
+      .accessibilityFocused(accessibilityFocus, equals: .inputMethod)
+      .accessibilityIdentifier("input-method-install")
       if input.installationState == .notInstalled {
         Button(L10n.inputMethod(.importProfile, language: language)) {
           let panel = NSOpenPanel()

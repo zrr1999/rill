@@ -508,7 +508,16 @@ extension MainShellView {
     }
     .background(SidebarFocusAnchor(coordinator: sidebarFocusCoordinator))
     .safeAreaBar(edge: .bottom, spacing: 0) {
-      sidebarSettingsFooter
+      VStack(spacing: 0) {
+        InputMethodUpdateButton(model: model) {
+          sidebarFocusCoordinator.cancelActiveRouteFocusClaim()
+          model.showSettings(.inputMethod)
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .padding(.horizontal, MainShellLayoutMetrics.sidebarFooterRowHorizontalPadding)
+        sidebarSettingsFooter
+      }
     }
     .scrollEdgeEffectStyle(.soft, for: .bottom)
     .listStyle(.sidebar)

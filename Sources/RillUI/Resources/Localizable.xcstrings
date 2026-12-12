@@ -9587,6 +9587,74 @@
         }
       }
     },
+    "inputMethod.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Component"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新组件"
+          }
+        }
+      }
+    },
+    "inputMethod.updateCompleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input method updated. Your settings and dictionary were preserved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法组件已更新，配置与词库已保留。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Method Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法有更新"
+          }
+        }
+      }
+    },
+    "inputMethod.updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新…"
+          }
+        }
+      }
+    },
     "inputMethodAppearance.title": {
       "extractionState": "manual",
       "localizations": {
@@ -9974,6 +10042,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "组件已安装，等待系统识别；请注销并重新登录。"
+          }
+        }
+      }
+    },
+    "inputMethodState.updateAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new input method component is available. Updating keeps your settings and dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新版输入法组件可用。更新会保留现有配置与词库。"
           }
         }
       }

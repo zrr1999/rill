@@ -83,6 +83,46 @@ final class UIRenderEvidenceTests: XCTestCase {
     }
   }
 
+  func testRenderInputMethodUpdate() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
+    model.inputMethod = InputMethodFeatureModel(
+      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { _ in XCTFail("Rendering must not install an input method") }, inspectInstallation: { .updateAvailable })
+    // Model an unavailable dictionary replica without using the system input source.
+    let sync = ICloudSyncModel(settings: settings, transport: TestICloudTransport(), replicas: [:])
+    model.iCloudSync = sync
+    sync.start()
+    while sync.isChanging { await Task.yield() }
+    sync.set(.rime, enabled: true)
+    while sync.isChanging || sync.isSyncing { await Task.yield() }
+    XCTAssertEqual(sync.failed, [.rime])
+    for language in AppLanguage.allCases {
+      model.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        for section: SettingsSection? in [nil, .inputMethod, .storage] {
+          if let section { model.showSettings(section) } else { model.dismissSettings() }
+          let destination = section?.rawValue ?? "sidebar"
+          try await render(
+            MainShellView(model: model), size: NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720),
+            dark: dark, language: language,
+            to: output.appendingPathComponent("ime-update-\(destination)-\(variant).png"))
+        }
+      }
+    }
+    await sync.stop()
+    await model.inputMethod?.shutdown()
+    await model.recordWorkspace.shutdown()
+  }
+
   func testRenderInputMethodAppearance() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
