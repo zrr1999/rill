@@ -37,7 +37,7 @@ final class CandidateWindow {
       return
     }
     let visible = anchor.visibleFrame
-    let content = candidateContentView()
+    let content = OpaqueCandidateSurface()
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -48,7 +48,7 @@ final class CandidateWindow {
       ?? .systemFont(ofSize: appearance.fontSize)
     var preferredWidth: CGFloat = 120
     for (index, candidate) in snapshot.candidates.enumerated() {
-      let button = NSButton(
+      let button = CandidateButton(
         title: appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment), target: self,
         action: #selector(choose(_:)))
       button.tag = index
@@ -58,7 +58,8 @@ final class CandidateWindow {
       button.cell?.lineBreakMode = .byTruncatingTail
       button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       let isSelected = index == snapshot.selected
-      button.contentTintColor = isSelected ? .controlAccentColor : .labelColor
+      button.showsSelection = isSelected
+      button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
       button.setAccessibilityLabel(
         InputMethodAppearance.defaults.candidateTitle(
           at: index, text: candidate.text, comment: candidate.comment))
@@ -113,25 +114,21 @@ final class CandidateWindow {
     placement.reset()
   }
   @objc private func choose(_ sender: NSButton) { selected?(sender.tag) }
+}
 
-  private func candidateContentView() -> NSView {
-    let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    if reduceTransparency || increaseContrast {
-      return OpaqueCandidateSurface()
+@MainActor
+private final class CandidateButton: NSButton {
+  var showsSelection = false
+
+  override func draw(_ dirtyRect: NSRect) {
+    if showsSelection {
+      NSColor.selectedContentBackgroundColor.setFill()
+      NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
     }
-    let content = NSVisualEffectView()
-    content.material = .popover
-    content.state = .active
-    content.wantsLayer = true
-    content.layer?.cornerRadius = 9
-    return content
+    super.draw(dirtyRect)
   }
 }
 
-/// Opaque fallback for Reduce Transparency and Increase Contrast. The semantic
-/// color is resolved while drawing so an appearance change does not keep a
-/// stale layer color. The radius matches the existing candidate chrome.
 @MainActor
 private final class OpaqueCandidateSurface: NSView {
   override var isOpaque: Bool { false }

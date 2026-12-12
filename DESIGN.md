@@ -141,7 +141,8 @@ The editor's exact font and text insets come from [BufferDraftTextEditor](Source
 Input-method candidates default to the 20pt system font. Their text, numbers and
 comments may use a user-selected installed font and size from 10–48pt. This is a
 candidate-panel preference; settings controls retain system typography and the
-panel retains its semantic colors and selected-candidate accessibility state.
+selected row pairs the system selection background with its contrasting text color and exposes its selected state to accessibility.
+The candidate panel uses an opaque system control background in both appearances.
 Candidate lists that exceed the visible display height scroll, keeping the
 selected row in view.
 
