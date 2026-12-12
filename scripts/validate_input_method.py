@@ -187,7 +187,7 @@ wanxiang_en:
 """)
     for name, entries in (
         ("wanxiang", "苹果\tping guo\n冷了\tleng le\n风景\tfeng jing\n你好\tni hao\n变冷淡\tb len d\n"),
-        ("wanxiang_en", "blend\tblend\nblender\tblender\n"),
+        ("wanxiang_en", "blend\tblend\nblender\tblender\n.gitignore\tgitignore\t100\ngitignore\tgitignore\t10\n"),
     ):
         (profile / f"{name}.dict.yaml").write_text(
             f"---\nname: {name}\nversion: '1'\nsort: by_weight\nuse_preset_vocabulary: false\n...\n{entries}"
@@ -196,7 +196,7 @@ wanxiang_en:
         "schema: {schema_id: wanxiang_en, name: English, version: '1'}\ntranslator: {dictionary: wanxiang_en}\n"
     )
     table = data / "typo_pinyin.txt"
-    table.write_text("lengd\tlend\nlengl\tlenl\nping\tpign\nfeng\tfegn\njing\tjign\n")
+    table.write_text("lengd\tlend\nlengl\tlenl\nping\tpign\nfeng\tfegn\njing\tjign\nting\ttign\n")
     # Model a suffix rewrite that corrupts both the English lookup and Return.
     processor = profile / "lua/typo_corrector.lua"
     processor.write_text("""return {
@@ -209,10 +209,10 @@ wanxiang_en:
 }
 """)
     originals = {path: path.read_bytes() for path in (schema, processor, table)}
-    raw = ["blend", "Blend", "blender", "blendMode", "calendar", "pignguo", "lenle"]
+    raw = ["blend", "Blend", "blender", "blendMode", "calendar", "gitignore", "pignguo", "lenle"]
     editing = {"blend\b\r": "blen", "blend\bder\r": "blender", "blend\x1bnihao1": "你好"}
     expected = {**{word + "\r": word for word in raw}, **editing}
-    candidates = {"blend": "blend", "pignguo": "苹果", "lenle": "冷了", "fegnjign": "风景"}
+    candidates = {"blend": "blend", "gitignore": "gitignore", "pignguo": "苹果", "lenle": "冷了", "fegnjign": "风景"}
     expected.update({word + "1": value for word, value in candidates.items()})
     results = probe(profile, [*candidates, *expected])
     assert len(results) == len(candidates) + len(expected)

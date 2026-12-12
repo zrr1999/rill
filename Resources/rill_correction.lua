@@ -61,13 +61,17 @@ function correction.init(env)
     end
 end
 
-local function firstMatch(translator, input, segment)
+local function firstMatch(translator, input, segment, exactText)
     local matches = translator:query(input, segment)
-    if matches then
-        for word in matches:iter() do
-            if word._end == segment.start + #input then return word end
-            break
-        end
+    if not matches then return end
+    -- English aliases can precede the literal word. Limit the scan to six
+    -- entries and stop as soon as the dictionary reaches prefix completions.
+    local remaining = 6
+    for word in matches:iter() do
+        if word._end ~= segment.start + #input or word.type == "completion" then break end
+        if not exactText or word.text == exactText then return word end
+        remaining = remaining - 1
+        if remaining == 0 then break end
     end
 end
 
@@ -78,8 +82,8 @@ function correction.func(input, segment, env)
     if not spelling then return end
 
     -- Give an exact word priority over abbreviated pinyin, never a prefix completion.
-    local english = env.english and firstMatch(env.english, input, segment)
-    if english and english.text == input then
+    local english = env.english and firstMatch(env.english, input, segment, input)
+    if english then
         english.quality = env.quality + 2
         yield(english)
         return
