@@ -26,7 +26,9 @@ public struct RimeProfileInstaller: Sendable {
     let hasApplication = files.fileExists(atPath: application.path)
     guard hasProfile || hasApplication else { return .notInstalled }
     guard hasProfile, hasApplication, let installed = componentBuild(at: application) else { return .needsRepair }
-    if let bundled = componentBuild(at: helperBundle), bundled > installed { return .updateAvailable }
+    if let bundled = componentBuild(at: helperBundle), bundled > installed {
+      return .updateAvailable(installed: installed, bundled: bundled)
+    }
     return InputMethodRegistration.state()
   }
 

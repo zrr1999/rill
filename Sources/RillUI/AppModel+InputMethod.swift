@@ -4,6 +4,11 @@ import RillInputMethodContracts
 import RillInputMethodIPC
 
 extension AppModel {
+  var shouldPresentInputMethodUpdate: Bool {
+    !isApplicationShuttingDown && inputMethod?.shouldPromptForUpdate == true
+      && (voiceSetupPresentation == .complete || voiceSetupPresentation == .dismissed)
+  }
+
   public func installInputMethodFeature(
     privacy: @escaping () throws -> PrivacyPolicySettings,
     install: @escaping (URL?) async throws -> Void,

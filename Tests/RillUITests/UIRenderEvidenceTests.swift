@@ -93,9 +93,6 @@ final class UIRenderEvidenceTests: XCTestCase {
     let model = makeHarness(settingsStore: settings).model
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
-    model.inputMethod = InputMethodFeatureModel(
-      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
-      install: { _ in XCTFail("Rendering must not install an input method") }, inspectInstallation: { .updateAvailable })
     // Model an unavailable dictionary replica without using the system input source.
     let sync = ICloudSyncModel(settings: settings, transport: TestICloudTransport(), replicas: [:])
     model.iCloudSync = sync
@@ -108,18 +105,29 @@ final class UIRenderEvidenceTests: XCTestCase {
       model.setInterfaceLanguage(language)
       for dark in [false, true] {
         let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        let input = InputMethodFeatureModel(
+          settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+          install: { _ in XCTFail("Rendering must not install an input method") },
+          inspectInstallation: { .updateAvailable(installed: 3, bundled: 4) })
+        model.inputMethod = input
+        model.dismissSettings()
+        let size = NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720)
+        try await render(
+          MainShellView(model: model), size: size, dark: dark, language: language, expectsSheet: true,
+          to: output.appendingPathComponent("ime-update-prompt-\(variant).png"))
+        input.remindOnNextLaunch()
         for section: SettingsSection? in [nil, .inputMethod, .storage] {
           if let section { model.showSettings(section) } else { model.dismissSettings() }
           let destination = section?.rawValue ?? "sidebar"
           try await render(
-            MainShellView(model: model), size: NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720),
+            MainShellView(model: model), size: size,
             dark: dark, language: language,
             to: output.appendingPathComponent("ime-update-\(destination)-\(variant).png"))
         }
+        await input.shutdown()
       }
     }
     await sync.stop()
-    await model.inputMethod?.shutdown()
     await model.recordWorkspace.shutdown()
   }
 
@@ -672,7 +680,7 @@ final class UIRenderEvidenceTests: XCTestCase {
 
   private func render<Content: View>(
     _ content: Content, size: NSSize, dark: Bool, language: AppLanguage, focusWindow: Bool = false,
-    floating: Bool = false, to url: URL
+    floating: Bool = false, expectsSheet: Bool = false, to url: URL
   ) async throws {
     if let match = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_MATCH"],
       !url.lastPathComponent.contains(match)
@@ -703,6 +711,9 @@ final class UIRenderEvidenceTests: XCTestCase {
       window.backgroundColor = .clear
     }
     window.appearance = appearance
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
+      window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
     window.isReleasedWhenClosed = false
     window.contentView = view
     view.autoresizingMask = [.width, .height]
@@ -721,6 +732,10 @@ final class UIRenderEvidenceTests: XCTestCase {
       window.close()
     }
     for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
+    if expectsSheet {
+      try await Task.sleep(for: .milliseconds(450))
+      XCTAssertNotNil(window.attachedSheet)
+    }
     window.layoutIfNeeded()
     view.layoutSubtreeIfNeeded()
     if ProcessInfo.processInfo.environment["RILL_UI_LAYOUT_DIAGNOSTICS"] == "1" {
@@ -733,7 +748,7 @@ final class UIRenderEvidenceTests: XCTestCase {
       let rows = ["window=\(window.frame) content=\(window.contentLayoutRect) mask=\(window.styleMask.rawValue)"] + describe(view)
       try rows.joined(separator: "\n").write(to: url.deletingPathExtension().appendingPathExtension("layout.txt"), atomically: true, encoding: .utf8)
     }
-    if ProcessInfo.processInfo.environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
       try await captureNativeWindow(window, to: url)
       return
     }

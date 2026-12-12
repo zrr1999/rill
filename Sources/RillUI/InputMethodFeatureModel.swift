@@ -15,6 +15,20 @@ public final class InputMethodFeatureModel {
   public private(set) var isReady = false
   public private(set) var isInstalling = false
   public private(set) var installationState: InputMethodInstallationState = .notInstalled
+  private var deferredUpdate: InputMethodInstallationState?
+  var hasComponentUpdate: Bool {
+    if case .updateAvailable = installationState { return true }
+    return false
+  }
+
+  var shouldPromptForUpdate: Bool {
+    hasComponentUpdate && !isInstalling && !stopped && deferredUpdate != installationState
+  }
+
+  func remindOnNextLaunch() {
+    if hasComponentUpdate { deferredUpdate = installationState }
+  }
+
   var installationAction: InputMethodText {
     switch installationState {
     case .notInstalled: isInstalling ? .installing : .install
@@ -195,7 +209,13 @@ public final class InputMethodFeatureModel {
 
   public func installInputMethod(importing directory: URL? = nil) async {
     guard !isInstalling, !stopped else { return }
-    let updating = installationState == .updateAvailable
+    let updating = hasComponentUpdate
+    if updating {
+      let offered = installationState
+      refreshInstallationState()
+      guard installationState == offered else { return }
+      remindOnNextLaunch()
+    }
     isInstalling = true
     status = nil
     error = nil

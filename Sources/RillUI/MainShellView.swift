@@ -345,6 +345,18 @@ public struct MainShellView: View {
     .sheet(item: $recordCorrection) { request in
       VocabularyCorrectionSheet(model: model, source: request.source, recordID: request.id)
     }
+    .sheet(
+      isPresented: Binding(
+        get: { model.shouldPresentInputMethodUpdate && recordCorrection == nil },
+        set: { if !$0 { model.inputMethod?.remindOnNextLaunch() } })
+    ) {
+      if let input = model.inputMethod {
+        InputMethodUpdatePrompt(input: input, language: model.settings.language) {
+          model.showSettings(.inputMethod)
+        }
+        .presentationSizing(.fitted)
+      }
+    }
     .onChange(of: model.isShowingSettings) { _, isShowing in
       if isShowing {
         if model.voiceSetupPresentation == .presented { model.voiceSetupPresentation = .dismissed }
@@ -391,6 +403,7 @@ public struct MainShellView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         model.refreshPermissions()
+        model.inputMethod?.refreshInstallationState()
       }
     }
     .onChange(of: filteredGlobalSearchResults.map(\.id)) { _, _ in

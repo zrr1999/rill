@@ -4,7 +4,7 @@ import RillInputMethodContracts
 
 enum InputMethodText: CaseIterable {
   case description, install, repair, installing, importProfile, importNotice, importPanel
-  case update, updating, updateNotice
+  case update, updating, updateNotice, updateLater, updateHelp
   case activationHelp, openSettings, sectionTitle, learnFromTyping, learnNotice, chooseApps
   case remove, confirm, ignore, confirmed, revokeVocabulary, deleteSuggestion, clearPending
 }
@@ -46,6 +46,8 @@ extension L10n {
     case .update: return catalogString("inputMethod.update", language: language)
     case .updating: return catalogString("inputMethod.updating", language: language)
     case .updateNotice: return catalogString("inputMethod.updateNotice", language: language)
+    case .updateLater: return catalogString("inputMethod.updateLater", language: language)
+    case .updateHelp: return catalogString("inputMethod.updateHelp", language: language)
     case .repair: return catalogString("inputMethod.repair", language: language)
     case .installing: return catalogString("inputMethod.installing", language: language)
     case .importProfile: return catalogString("inputMethod.importProfile", language: language)
@@ -64,6 +66,18 @@ extension L10n {
     case .revokeVocabulary: return catalogString("inputMethod.revokeVocabulary", language: language)
     case .deleteSuggestion: return catalogString("inputMethod.deleteSuggestion", language: language)
     case .clearPending: return catalogString("inputMethod.clearPending", language: language)
+    }
+  }
+
+  static func inputMethodChanges(from installed: UInt, through bundled: UInt, language: AppLanguage) -> [String] {
+    let changes: [(build: UInt, key: String)] = [
+      (4, "inputMethod.changes.dictionarySync"),
+      (4, "inputMethod.changes.engine"),
+      (3, "inputMethod.changes.icon"),
+    ]
+    return changes.compactMap { change in
+      guard installed < change.build, change.build <= bundled else { return nil }
+      return catalogString(change.key, language: language)
     }
   }
 

@@ -14,7 +14,7 @@ final class MenuBarNativeMenuTests: XCTestCase {
     let settings = UITestSettingsStore()
     let model = makeHarness(settingsStore: settings).model
     await model.waitForInitialVoiceConfiguration()
-    var actual = InputMethodInstallationState.updateAvailable
+    var actual = InputMethodInstallationState.updateAvailable(installed: 3, bundled: 4)
     let input = InputMethodFeatureModel(
       settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
       install: { source in
@@ -30,7 +30,7 @@ final class MenuBarNativeMenuTests: XCTestCase {
     XCTAssertEqual(model.selectedSettingsPane, .input)
     XCTAssertEqual(model.settingsNavigationRequest?.section, .inputMethod)
     XCTAssertEqual(input.installationAction, .update)
-    XCTAssertEqual(actual, .updateAvailable)
+    XCTAssertEqual(actual, .updateAvailable(installed: 3, bundled: 4))
     await input.installInputMethod()
     XCTAssertEqual(input.installationState, .enabled)
     XCTAssertEqual(input.installationAction, .repair)
