@@ -201,9 +201,6 @@ import Testing
     let app = makeHarness(recordWorkspace: workspace).model
     let model = workspace.buffers.editor
     model.open()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while model.items.count != 2, ContinuousClock.now < deadline { await waitForMainRunLoopDefaultMode() }
-    let listingID = model.listing.id
     let host = NSHostingView(rootView: RecordBufferDraftView(model: app))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -213,10 +210,16 @@ import Testing
       if let table = view as? NSTableView, table.numberOfRows == 2 { return table }
       return view.subviews.lazy.compactMap { draftTable(in: $0) }.first
     }
-    host.layoutSubtreeIfNeeded()
-    await waitForMainRunLoopDefaultMode()
-    host.layoutSubtreeIfNeeded()
+    func waitForLayout(until ready: () -> Bool) async {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      repeat {
+        await waitForMainRunLoopDefaultMode()
+        host.layoutSubtreeIfNeeded()
+      } while !ready() && ContinuousClock.now < deadline
+    }
+    await waitForLayout { model.listing.displayItems.count == 2 && draftTable(in: host) != nil }
     let table = try #require(draftTable(in: host))
+    let listingID = model.listing.id
     func select(_ row: Int) async {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
       await waitForMainRunLoopDefaultMode()
@@ -233,6 +236,7 @@ import Testing
     model.edit("Revised", sessionID: session.id)
     await model.waitForPendingWrites()
     await select(0)
+    await waitForLayout { model.listing[second]?.preview == "Revised" }
     #expect(model.session?.entryID == first)
     #expect(model.listing[second]?.preview == "Revised")
     await workspace.shutdown()
