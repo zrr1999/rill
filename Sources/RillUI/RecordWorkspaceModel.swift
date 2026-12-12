@@ -10,7 +10,9 @@ import RillCore
 @Observable
 public final class RecordWorkspaceModel {
   public private(set) var snapshot = RecordCatalogSnapshot.empty
-  private var recordsByCollection: [RecordCollectionID: [RecordSummary]] = [:]
+  private var index = RecordWorkspaceIndex()
+  @ObservationIgnored private var pendingIndex: (revision: UInt64, task: Task<RecordWorkspaceIndex, Never>)?
+  @ObservationIgnored private var filteredRecords: (query: RecordQuery, records: [RecordSummary])?
   public var selectedCollectionID: RecordCollectionID?
   public var selectedRecordID: RecordID?
   public private(set) var payloadKindFilter: RecordPayloadKind?
@@ -94,7 +96,33 @@ public final class RecordWorkspaceModel {
   }
 
   var selectedVisibleRecord: RecordSummary? {
-    selectedRecordID.flatMap { id in visibleRecords.first { $0.id == id } }
+    guard let record = selectedRecordInScope, currentQuery.matchesFilters(record) else { return nil }
+    return record
+  }
+
+  private var selectedRecordInScope: RecordSummary? {
+    guard let selectedRecordID, let record = summary(for: selectedRecordID) else { return nil }
+    if let selectedCollectionID, !record.memberships.contains(where: { $0.collectionID == selectedCollectionID }) {
+      return nil
+    }
+    return record
+  }
+
+  func summary(for id: RecordID) -> RecordSummary? {
+    index.positions[id].map { snapshot.records[$0] }
+  }
+
+  func visibleIndex(of id: RecordID) -> Int? {
+    if currentQuery == RecordQuery() { return index.positions[id] }
+    return visibleRecords.firstIndex { $0.id == id }
+  }
+
+  func recordCount(in collection: RecordCollectionID) -> Int {
+    index.collections[collection]?.count ?? 0
+  }
+
+  var recordSources: [(id: String, name: String)] {
+    index.sources
   }
 
   public var selectedCollection: RecordCollection? {
@@ -108,8 +136,7 @@ public final class RecordWorkspaceModel {
   public var selectedListDeliverySubject: RecordDeliverySubject? {
     guard let selectedCollection,
       selectedCollection.matchingPreset == .list,
-      let selectedRecordID,
-      let projection = snapshot.records.first(where: { $0.id == selectedRecordID }),
+      let projection = selectedRecordInScope,
       let membership = projection.memberships.first(where: {
         $0.collectionID == selectedCollection.id && $0.state == .active
       })
@@ -154,35 +181,28 @@ public final class RecordWorkspaceModel {
     )
   }
 
+  private var currentQuery: RecordQuery {
+    RecordQuery(
+      collectionID: selectedCollectionID, sourceBundleIdentifier: sourceAppFilterBundleIdentifier,
+      kind: payloadKindFilter, pinnedOnly: showsPinnedOnly)
+  }
+
   public var visibleRecords: [RecordSummary] {
-    recordsInCurrentScope.filter { projection in
-      if let sourceAppFilterBundleIdentifier,
-        projection.header.provenance.sourceBundleIdentifier != sourceAppFilterBundleIdentifier
-      {
-        return false
+    let query = currentQuery
+    let records = snapshot.records
+    if query == RecordQuery() { return records }
+    if let filteredRecords, filteredRecords.query == query { return filteredRecords.records }
+    let result: [RecordSummary]
+    if let collection = query.collectionID {
+      result = (index.collections[collection] ?? []).compactMap { offset in
+        let record = records[offset]
+        return query.matchesFilters(record) ? record : nil
       }
-      if let payloadKindFilter, projection.header.kind != payloadKindFilter { return false }
-      guard !showsPinnedOnly || projection.metadata.isPinned else { return false }
-      return true
+    } else {
+      result = records.filter { query.matchesFilters($0) }
     }
-  }
-
-  private var recordsInCurrentScope: [RecordSummary] {
-    if let selectedCollectionID {
-      return recordsByCollection[selectedCollectionID] ?? []
-    }
-    // All Records is a virtual, de-duplicated RecordStore timeline.
-    return snapshot.records
-  }
-
-  private func rebuildCollectionIndex() {
-    var memberships: [RecordCollectionID: [(UInt64, RecordSummary)]] = [:]
-    for record in snapshot.records {
-      for membership in record.memberships {
-        memberships[membership.collectionID, default: []].append((membership.ordinal, record))
-      }
-    }
-    recordsByCollection = memberships.mapValues { $0.sorted { $0.0 > $1.0 }.map(\.1) }
+    filteredRecords = (query, result)
+    return result
   }
 
   public func collectionName(_ id: RecordCollectionID) -> String {
@@ -194,7 +214,7 @@ public final class RecordWorkspaceModel {
     isLoading = true
     defer { isLoading = false }
     do {
-      applySnapshot(try await store.catalogSnapshot())
+      await applySnapshot(try await store.catalogSnapshot())
       failure = nil
     } catch {
       failure = error
@@ -208,7 +228,7 @@ public final class RecordWorkspaceModel {
         let stream = try await store.catalogStream()
         for await snapshot in stream {
           guard !Task.isCancelled else { return }
-          self?.applySnapshot(snapshot)
+          await self?.applySnapshot(snapshot)
         }
       } catch {
         self?.failure = error
@@ -216,10 +236,30 @@ public final class RecordWorkspaceModel {
     }
   }
 
-  private func applySnapshot(_ snapshot: RecordCatalogSnapshot) {
+  private func applySnapshot(_ snapshot: RecordCatalogSnapshot) async {
     guard snapshot.revision >= self.snapshot.revision else { return }
-    self.snapshot = snapshot
-    rebuildCollectionIndex()
+    if snapshot.revision > self.snapshot.revision || self.snapshot.collections.isEmpty {
+      // A refresh and the catalog stream can request the same revision together.
+      let task: Task<RecordWorkspaceIndex, Never>
+      if let pendingIndex, pendingIndex.revision == snapshot.revision {
+        task = pendingIndex.task
+      } else {
+        task = Task { await RecordWorkspaceIndex.prepare(snapshot.records) }
+        pendingIndex = (snapshot.revision, task)
+      }
+      let prepared = await task.value
+      if pendingIndex?.revision == snapshot.revision { pendingIndex = nil }
+      guard snapshot.revision >= self.snapshot.revision else { return }
+      if snapshot.revision > self.snapshot.revision || self.snapshot.collections.isEmpty {
+        index = prepared
+        filteredRecords = nil
+        self.snapshot = snapshot
+      }
+    }
+    // A failed admission can set this flag without a new graph revision.
+    if snapshot.capacity.admissionWasLimited, !self.snapshot.capacity.admissionWasLimited {
+      self.snapshot = snapshot
+    }
     repairSelection()
   }
 
@@ -248,7 +288,7 @@ public final class RecordWorkspaceModel {
     clearFilters()
     await refresh()
     guard generation == navigationGeneration, !Task.isCancelled else { return }
-    if snapshot.records.contains(where: { $0.id == id }) {
+    if index.positions[id] != nil {
       selectedRecordID = id
     } else {
       selectedRecordID = nil
@@ -297,9 +337,9 @@ public final class RecordWorkspaceModel {
   }
 
   public func deleteRecord(_ id: RecordID) async {
-    let ids = visibleRecords.map(\.id)
-    if let index = ids.firstIndex(of: id), selectedRecordID == id {
-      let neighbor = index + 1 < ids.count ? ids[index + 1] : (index > 0 ? ids[index - 1] : nil)
+    let records = visibleRecords
+    if selectedRecordID == id, let position = visibleIndex(of: id) {
+      let neighbor = position + 1 < records.count ? records[position + 1].id : (position > 0 ? records[position - 1].id : nil)
       pendingRecordDeletionSelection = (id, neighbor)
     }
     await cleanup.request(scope: .record(id))
@@ -433,7 +473,7 @@ public final class RecordWorkspaceModel {
     let task = Task {
       do {
         try await operation()
-        applySnapshot(try await store.catalogSnapshot())
+        await applySnapshot(try await store.catalogSnapshot())
         failure = nil
       } catch {
         failure = error
@@ -445,7 +485,7 @@ public final class RecordWorkspaceModel {
   }
 
   private func repairSelection() {
-    if let pending = pendingRecordDeletionSelection, !snapshot.records.contains(where: { $0.id == pending.deleted }) {
+    if let pending = pendingRecordDeletionSelection, index.positions[pending.deleted] == nil {
       if selectedRecordID == pending.deleted { selectedRecordID = pending.neighbor }
       pendingRecordDeletionSelection = nil
     }
@@ -458,17 +498,49 @@ public final class RecordWorkspaceModel {
   }
 
   private func repairRecordSelection() {
-    if let selectedRecordID, visibleRecords.contains(where: { $0.id == selectedRecordID }) {
-      return
-    }
-    if let selectedRecordID, recordsInCurrentScope.contains(where: { $0.id == selectedRecordID }) {
-      return
-    }
+    // A hidden selection returns when the user clears the filters.
+    if selectedRecordInScope != nil { return }
     self.selectedRecordID = visibleRecords.first?.id
   }
 
   private static func stableUnique<T: Hashable>(_ values: [T]) -> [T] {
     var seen: Set<T> = []
     return values.filter { seen.insert($0).inserted }
+  }
+}
+
+private extension RecordQuery {
+  func matchesFilters(_ record: RecordSummary) -> Bool {
+    if let sourceBundleIdentifier, record.header.provenance.sourceBundleIdentifier != sourceBundleIdentifier { return false }
+    if let kind, record.header.kind != kind { return false }
+    return !pinnedOnly || record.metadata.isPinned
+  }
+}
+
+// Only offsets point into the immutable snapshot. Membership fan-out must not
+// duplicate an entire RecordSummary for every collection a record belongs to.
+private struct RecordWorkspaceIndex: Sendable {
+  var positions: [RecordID: Int] = [:]
+  var collections: [RecordCollectionID: [Int]] = [:]
+  var sources: [(id: String, name: String)] = []
+
+  @concurrent
+  static func prepare(_ records: [RecordSummary]) async -> Self {
+    var result = Self()
+    result.positions.reserveCapacity(records.count)
+    var names: [String: String] = [:]
+    var memberships: [RecordCollectionID: [(ordinal: UInt64, offset: Int)]] = [:]
+    for (offset, record) in records.enumerated() {
+      result.positions[record.id] = offset
+      if let id = record.header.provenance.sourceBundleIdentifier {
+        names[id] = record.header.provenance.sourceApplicationName ?? id
+      }
+      for membership in record.memberships {
+        memberships[membership.collectionID, default: []].append((membership.ordinal, offset))
+      }
+    }
+    result.collections = memberships.mapValues { $0.sorted { $0.ordinal > $1.ordinal }.map(\.offset) }
+    result.sources = names.map { (id: $0.key, name: $0.value) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    return result
   }
 }

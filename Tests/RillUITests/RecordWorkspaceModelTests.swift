@@ -6,6 +6,62 @@ import XCTest
 
 @MainActor
 final class RecordWorkspaceModelTests: XCTestCase {
+  func testCollectionIndexUsesMembershipOrderAndRefreshesFilteredResults() async throws {
+    let store = RecordStore()
+    let collection = try await store.createCollection(name: "Manual", preset: .list)
+    let first = try await store.ingest(draft("first", bundleID: "app2"), into: [])
+    let second = try await store.ingest(draft("second", bundleID: "app10"), into: [collection.id])
+    _ = try await store.ingest(draft("unrelated", bundleID: "app2"), into: [])
+    let model = RecordWorkspaceModel(store: store)
+    await model.refresh()
+    XCTAssertEqual(model.recordSources.map(\.id), ["app2", "app10"])
+    model.selectCollection(collection.id)
+    XCTAssertEqual(model.recordCount(in: collection.id), 1)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [second.id])
+    await model.addRecord(first.id, to: [collection.id])
+    XCTAssertEqual(model.recordCount(in: collection.id), 2)
+    XCTAssertEqual(model.visibleIndex(of: first.id), 0)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id, second.id])
+    XCTAssertEqual(model.deliverySubject(forVisibleRecordAt: 0)?.recordID, first.id)
+    model.selectedRecordID = first.id
+    model.setSourceAppFilter("app2")
+    model.setShowsPinnedOnly(true)
+    XCTAssertTrue(model.visibleRecords.isEmpty)
+    XCTAssertNil(model.selectedVisibleRecord)
+    XCTAssertNil(model.visibleIndex(of: first.id))
+    let before = try XCTUnwrap(model.summary(for: first.id))
+    await model.updateMetadata(for: before, isPinned: true)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id])
+    let pinned = try XCTUnwrap(model.selectedVisibleRecord)
+    XCTAssertTrue(pinned.metadata.isPinned)
+    await model.updateMetadata(for: pinned, isPinned: false)
+    XCTAssertTrue(model.visibleRecords.isEmpty)
+    model.clearFilters()
+    XCTAssertEqual(model.selectedVisibleRecord?.id, first.id)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id, second.id])
+    await model.shutdown()
+  }
+
+  func testAdmissionFailureUpdatesCapacityWithoutChangingTheCatalogRevision() async throws {
+    var limits = RecordStorageLimits.productDefault
+    limits.maximumHistoryOnlyRecordCount = 1
+    let store = RecordStore(storageLimits: limits)
+    let first = try await store.ingest(draft("first"), into: [])
+    let model = RecordWorkspaceModel(store: store)
+    await model.refresh()
+    let revision = model.snapshot.revision
+    XCTAssertFalse(model.snapshot.capacity.admissionWasLimited)
+    do {
+      _ = try await store.ingest(draft("second"), into: [])
+      XCTFail("Expected the history limit to reject a second record")
+    } catch RecordStoreError.recordLimitReached {}
+    await model.refresh()
+    XCTAssertTrue(model.snapshot.capacity.admissionWasLimited)
+    XCTAssertEqual(model.snapshot.revision, revision)
+    XCTAssertEqual(model.selectedVisibleRecord?.id, first.id)
+    await model.shutdown()
+  }
+
   func testCorrectionFromCollectionSelectsDerivedTextWithoutChangingOriginal() async throws {
     let store = RecordStore()
     let original = try await store.ingest(

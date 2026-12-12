@@ -68,6 +68,7 @@ public struct RecordWorkspaceView: View {
   @FocusState private var detailFocused: Bool
   @AccessibilityFocusState private var detailAccessibilityFocused: Bool
   @State private var showsCompactList = false
+  @State private var recordTable = RecordTableReference()
   @State private var selectedRecordDetail: RecordProjection?
 
   public init(
@@ -345,14 +346,6 @@ public struct RecordWorkspaceView: View {
     workspace.showsPinnedOnly || workspace.sourceAppFilterBundleIdentifier != nil || workspace.payloadKindFilter != nil
   }
 
-  private var recordSources: [(id: String, name: String)] {
-    let names = workspace.snapshot.records.reduce(into: [String: String]()) { names, record in
-      guard let id = record.header.provenance.sourceBundleIdentifier else { return }
-      names[id] = record.header.provenance.sourceApplicationName ?? id
-    }
-    return names.map { (id: $0.key, name: $0.value) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-  }
-
   private var recordList: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
@@ -381,7 +374,7 @@ public struct RecordWorkspaceView: View {
             selection: Binding(get: { workspace.sourceAppFilterBundleIdentifier }, set: { workspace.setSourceAppFilter($0) })
           ) {
             Text(L10n.workspace(.allSources, language: language)).tag(Optional<String>.none)
-            ForEach(recordSources, id: \.id) { source in
+            ForEach(workspace.recordSources, id: \.id) { source in
               Text(source.name).tag(Optional(source.id))
             }
           }.labelsHidden()
@@ -417,40 +410,37 @@ public struct RecordWorkspaceView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ScrollViewReader { proxy in
-          List(
-            selection: Binding(
-              get: { workspace.selectedRecordID },
-              set: {
-                workspace.selectedRecordID = $0
+        Table(
+          workspace.visibleRecords,
+          selection: Binding(
+            get: { workspace.selectedRecordID },
+            set: {
+              workspace.selectedRecordID = $0
+              showsCompactList = false
+            }
+          )
+        ) {
+          TableColumn(L10n.workspace(.allRecords, language: language)) { projection in
+            recordRow(projection)
+              .background(RecordTableAnchor(reference: recordTable))
+              .onTapGesture {
+                workspace.selectedRecordID = projection.id
                 showsCompactList = false
               }
-            )
-          ) {
-            ForEach(Array(workspace.visibleRecords.enumerated()), id: \.element.id) { index, projection in
-              recordRow(projection, index: index)
-                .onTapGesture {
-                  workspace.selectedRecordID = projection.id
-                  showsCompactList = false
-                }
-                .accessibilityAction {
-                  workspace.selectedRecordID = projection.id
-                  showsCompactList = false
-                }
-                .tag(projection.id)
-                .id(projection.id)
-            }
+              .accessibilityAction {
+                workspace.selectedRecordID = projection.id
+                showsCompactList = false
+              }
           }
-          .listStyle(.inset(alternatesRowBackgrounds: false))
-          .onChange(of: workspace.navigationGeneration) { _, _ in
-            if let id = workspace.selectedRecordID { proxy.scrollTo(id) }
-          }
-          .onChange(of: workspace.selectedRecordID) { _, id in
-            if let id, workspace.revealedRecordID == id { proxy.scrollTo(id) }
-          }
-          .onAppear {
-            if let id = workspace.selectedRecordID { proxy.scrollTo(id) }
-          }
+        }
+        .tableColumnHeaders(.hidden)
+        .tableStyle(.inset(alternatesRowBackgrounds: false))
+        .task(
+          id: RecordScrollRequest(
+            generation: workspace.navigationGeneration,
+            selection: workspace.selectedRecordID)
+        ) {
+          await scrollToSelection()
         }
       }
     }
@@ -461,9 +451,22 @@ public struct RecordWorkspaceView: View {
     )
   }
 
-  private func recordRow(_ projection: RecordSummary, index: Int? = nil) -> some View {
+  private func scrollToSelection() async {
+    guard let id = workspace.selectedRecordID else { return }
+    // Unseen rows have estimated heights. Use the native row index to reach
+    // unmaterialized IDs, then correct for multiline cells after layout.
+    for _ in 0..<3 {
+      await waitForMainRunLoopDefaultMode()
+      guard !Task.isCancelled, workspace.selectedRecordID == id, let row = workspace.visibleIndex(of: id) else { return }
+      guard let table = recordTable.table, row < table.numberOfRows else { continue }
+      if table.visibleRect.contains(table.rect(ofRow: row)) { return }
+      table.scrollRowToVisible(row)
+    }
+  }
+
+  private func recordRow(_ projection: RecordSummary) -> some View {
     HStack(alignment: .top, spacing: RillSpacing.row) {
-      if deliverSelection != nil, let index, index < 9 {
+      if deliverSelection != nil, let index = workspace.visibleRecords.prefix(9).firstIndex(where: { $0.id == projection.id }) {
         digitBadge(index + 1).frame(width: 20)
       }
       Image(
@@ -905,5 +908,38 @@ public struct RecordWorkspaceView: View {
   private func dismissError() {
     workspace.dismissError()
     if workspace.cleanup.plan == nil { workspace.cleanup.cancel() }
+  }
+}
+
+private struct RecordScrollRequest: Equatable {
+  let generation: Int
+  let selection: RecordID?
+}
+
+@MainActor
+private final class RecordTableReference {
+  weak var table: NSTableView?
+}
+
+private struct RecordTableAnchor: NSViewRepresentable {
+  let reference: RecordTableReference
+
+  func makeNSView(context: Context) -> Anchor {
+    let anchor = Anchor()
+    anchor.reference = reference
+    return anchor
+  }
+
+  func updateNSView(_ nsView: Anchor, context: Context) {}
+
+  final class Anchor: NSView {
+    weak var reference: RecordTableReference?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let table = enclosingScrollView?.documentView as? NSTableView {
+        reference?.table = table
+      }
+    }
   }
 }
