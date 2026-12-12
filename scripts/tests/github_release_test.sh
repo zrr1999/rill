@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
+uv run --no-build --script "$PROJECT_DIR/scripts/tests/cloudkit_schema_test.py"
 uv run --no-build --script "$PROJECT_DIR/scripts/tests/release_cd_test.py"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin"
 cp "$PROJECT_DIR/scripts/release.sh" "$TEST_ROOT/scripts/release.sh"
+cat >"$TEST_ROOT/scripts/cloudkit_schema.py" <<'MOCK'
+import os
+import sys
+assert sys.argv[1:] == ["check-production"]
+assert "CLOUDKIT_MANAGEMENT_TOKEN" not in os.environ
+with open(os.environ["EVENTS"], "a") as events:
+    events.write("schema\n")
+if os.getenv("BAD_SCHEMA"):
+    sys.exit("Missing RillSyncItem fields")
+MOCK
 printf 'Candidate notes\n' >"$TEST_ROOT/notes.md"
 export EVENTS="$TEST_ROOT/events"
 export PATH="$TEST_ROOT/bin:$PATH"
@@ -65,10 +76,13 @@ expect_no_upload() {
   echo "PASS: $* prevents upload"
 }
 
+CLOUDKIT_MANAGEMENT_TOKEN=fixture expect_no_upload 'Missing RillSyncItem fields' BAD_SCHEMA=yes
+test "$(cat "$EVENTS")" = schema
 expect_no_upload 'Rill.dmg: FAILED' BAD_HASH=yes
 expect_no_upload 'Remote tag does not match local tag' DRIFT=yes
 rm -f "$EVENTS"
 run
+test "$(head -n 2 "$EVENTS")" = "$(printf 'schema\nbuild')"
 grep -Fx -- --draft "$EVENTS" >/dev/null
 test "$(grep -cE '/Rill.dmg(\.sha256)?$' "$EVENTS")" = 2
 echo 'PASS: notarized build uploads both assets as a draft'

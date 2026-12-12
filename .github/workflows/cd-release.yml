@@ -78,7 +78,7 @@ jobs:
           EXPECTED_OBJECT: ${{ needs.inspect-tag.outputs.object }}
         run: |
           set -o pipefail
-          cp scripts/verify_release_dmg.sh scripts/configure_icloud_signing.py "$RUNNER_TEMP/"
+          cp scripts/verify_release_dmg.sh scripts/configure_icloud_signing.py scripts/cloudkit_schema.py "$RUNNER_TEMP/"
           git checkout --detach "$EXPECTED_COMMIT"
           remote="$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f 1)"
           [[ "$remote" == "$EXPECTED_OBJECT" ]]
@@ -89,6 +89,20 @@ jobs:
             git -c tag.gpgSign=false tag "$RELEASE_TAG" "$EXPECTED_COMMIT"
           fi
           [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+
+      - name: Check the tagged schema against production CloudKit
+        env:
+          ICLOUD_PROFILE: ${{ secrets.APPLE_ICLOUD_PROFILE_BASE64 }}
+          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
+        run: |
+          : "${ICLOUD_PROFILE:?Missing release secret APPLE_ICLOUD_PROFILE_BASE64}"
+          : "${CLOUDKIT_MANAGEMENT_TOKEN:?Missing release secret CLOUDKIT_MANAGEMENT_TOKEN}"
+          umask 077
+          export RILL_ICLOUD_PROVISIONING_PROFILE="$RUNNER_TEMP/rill-icloud.provisionprofile"
+          base64 --decode -o "$RILL_ICLOUD_PROVISIONING_PROFILE" <<< "$ICLOUD_PROFILE"
+          unset ICLOUD_PROFILE
+          python3 -I "$RUNNER_TEMP/cloudkit_schema.py" check-production
+          echo "RILL_ICLOUD_PROVISIONING_PROFILE=$RILL_ICLOUD_PROVISIONING_PROFILE" >> "$GITHUB_ENV"
 
       - name: Install locked development tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -103,10 +117,9 @@ jobs:
           NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-          ICLOUD_PROFILE: ${{ secrets.APPLE_ICLOUD_PROFILE_BASE64 }}
         run: |
           umask 077
-          for name in CERT_P12_BASE64 CERT_P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID ICLOUD_PROFILE; do
+          for name in CERT_P12_BASE64 CERT_P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
             [[ -n "${!name:-}" ]] || { echo "Missing release environment secret: $name" >&2; exit 1; }
           done
           keychain="$RUNNER_TEMP/rill-release.keychain-db"
@@ -115,9 +128,6 @@ jobs:
           trap 'rm -f "$certificate" "$notary_key"' EXIT
           base64 --decode -o "$certificate" <<< "$CERT_P12_BASE64"
           base64 --decode -o "$notary_key" <<< "$NOTARY_KEY_BASE64"
-          cloud_profile="$RUNNER_TEMP/rill-icloud.provisionprofile"
-          base64 --decode -o "$cloud_profile" <<< "$ICLOUD_PROFILE"
-          echo "RILL_ICLOUD_PROVISIONING_PROFILE=$cloud_profile" >> "$GITHUB_ENV"
           keychain_password="$(openssl rand -hex 32)"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
