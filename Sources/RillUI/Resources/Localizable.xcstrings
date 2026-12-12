@@ -15333,6 +15333,23 @@
         }
       }
     },
+    "overlay.recordingStartFailure.microphonePermissionRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill needs microphone access.\nOpen Rill Settings → Privacy → Microphone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风权限。\n请打开 Rill「设置 → 隐私 → 麦克风」授权。"
+          }
+        }
+      }
+    },
     "overlay.recordingStartFailure.missingAPIKey": {
       "extractionState": "manual",
       "localizations": {

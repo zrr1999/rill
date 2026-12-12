@@ -1323,7 +1323,9 @@ private enum AppContainerFactory {
       },
       practiceWorkflowProvider: { focus, runID in
         await MainActor.run {
-          guard focus.focus.processIdentifier == ProcessInfo.processInfo.processIdentifier, NSApp.isActive else { return nil }
+          guard focus.focus.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+            NSApp.isActive, PermissionGate.microphonePermission() == .granted
+          else { return nil }
           return bridge.model?.beginVoiceSetupPractice(runID: runID)
         }
       },
@@ -2601,7 +2603,7 @@ final class WorkflowSelectionBridge {
 
   func recordingWorkflows() throws(RecordingStartFailure) -> [WorkflowDefinition] {
     guard let model else { throw .workflowUnavailable }
-    return try model.recordingWorkflows()
+    return try model.recordingWorkflows(microphone: PermissionGate.microphonePermission())
   }
 
   func enabledWorkflows(for trigger: TriggerBinding) -> [WorkflowDefinition] {

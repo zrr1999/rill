@@ -5,6 +5,56 @@ import XCTest
 
 @MainActor
 final class VoiceSetupReadinessTests: XCTestCase {
+  func testStartupRequestsMicrophoneOnlyOnceInForegroundAndShortcutNeverRequestsIt() async throws {
+    var requests = 0
+    let workflow = makeBuiltinPushToTalkWorkflow()
+    let model = makeHarness(workflow: workflow, requestMicrophoneAction: { requests += 1 }).model
+    await model.waitForInitialVoiceConfiguration()
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .presented)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: false)
+    XCTAssertEqual(requests, 0)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 1)
+    model.considerInitialVoiceSetup()
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    for state in [PermissionState.unknown, .denied] {
+      XCTAssertThrowsError(try model.recordingWorkflows(microphone: state)) {
+        XCTAssertEqual($0 as? RecordingStartFailure, .microphonePermissionRequired)
+      }
+    }
+    XCTAssertEqual(try model.recordingWorkflows(microphone: .granted).map(\.id), [workflow.id])
+    XCTAssertEqual(requests, 1)
+  }
+
+  func testStartupSkipsDecidedPermissionsAndDoesNotPromptAfterDeferralOrShutdown() async {
+    var requests = 0
+    for state in [PermissionState.granted, .denied, .unknown] {
+      let model = makeHarness(
+        workflow: makeBuiltinPushToTalkWorkflow(),
+        permissionSnapshot: .init(accessibility: .granted, microphone: state),
+        requestMicrophoneAction: { requests += 1 }
+      ).model
+      await model.waitForInitialVoiceConfiguration()
+      model.considerInitialVoiceSetup()
+      if state == .unknown {
+        model.voiceSetupPresentation = .dismissed
+        model.voiceSetupPresentation = .presented
+      }
+      model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    }
+    let closing = makeHarness(workflow: makeBuiltinPushToTalkWorkflow(), requestMicrophoneAction: { requests += 1 }).model
+    await closing.waitForInitialVoiceConfiguration()
+    closing.considerInitialVoiceSetup()
+    closing.beginApplicationShutdown()
+    closing.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    let inactive = makeHarness(workflows: [], requestMicrophoneAction: { requests += 1 }).model
+    await inactive.waitForInitialVoiceConfiguration()
+    inactive.considerInitialVoiceSetup()
+    inactive.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 0)
+  }
+
   func testTrialOpensWhenReadyAndOnlyShowsItsOwnTranscript() async throws {
     let store = UITestSettingsStore()
     let harness = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted))

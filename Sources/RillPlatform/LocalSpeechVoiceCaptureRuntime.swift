@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import Foundation
 import RillCore
 
@@ -248,7 +247,7 @@ final class AppleVoiceProcessingCaptureSource: LocalSpeechAudioCaptureSource,
 }
 
 actor LocalSpeechVoiceCaptureRuntime {
-  typealias PermissionRequester = @Sendable () async -> Bool
+  typealias PermissionCheck = @Sendable () async -> Bool
   typealias CaptureSourceFactory = @Sendable () -> any LocalSpeechAudioCaptureSource
   typealias ReadinessSleep = @Sendable (Duration) async throws -> Void
   typealias PCMInactivitySleep = @Sendable (Duration) async throws -> Void
@@ -270,7 +269,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     let recordingWriter: any LocalSpeechRecordingWriting
   }
 
-  private let permissionRequester: PermissionRequester
+  private let permissionCheck: PermissionCheck
   private let sourceFactory: CaptureSourceFactory
   private let recordingWriterFactory: LocalSpeechRecordingWriterFactory
   private let voiceActivityDetectorFactory: LocalSpeechVoiceActivityDetectorFactory
@@ -324,8 +323,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     Int(Double(SharedVoiceInputFrame.sampleRate) * 3)
 
   init(
-    permissionRequester: @escaping PermissionRequester =
-      LocalSpeechVoiceCaptureRuntime.requestMicrophonePermission,
+    permissionCheck: @escaping PermissionCheck = { PermissionGate.microphonePermission() == .granted },
     sourceFactory: @escaping CaptureSourceFactory = {
       AppleVoiceProcessingCaptureSource()
     },
@@ -350,7 +348,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     readinessCommitHook: (@Sendable () async -> Void)? = nil,
     startupTerminationRecordedHook: (@Sendable () async -> Void)? = nil
   ) {
-    self.permissionRequester = permissionRequester
+    self.permissionCheck = permissionCheck
     self.sourceFactory = sourceFactory
     self.recordingWriterFactory = recordingWriterFactory
     self.voiceActivityDetectorFactory = voiceActivityDetectorFactory
@@ -383,7 +381,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     }
     try throwIfPreparationCancelled(request: request, generation: generation)
 
-    let permissionGranted = await permissionRequester()
+    let permissionGranted = await permissionCheck()
     try throwIfPreparationCancelled(request: request, generation: generation)
     guard permissionGranted else {
       throw RealtimeAudioCaptureService.CaptureError.microphonePermissionDenied
@@ -1200,19 +1198,6 @@ actor LocalSpeechVoiceCaptureRuntime {
           : (request.canRemoveMaxDurationLimit && !recordingDurationLimitRemoved)
       )
     )
-  }
-
-  private static func requestMicrophonePermission() async -> Bool {
-    switch AVCaptureDevice.authorizationStatus(for: .audio) {
-    case .authorized:
-      return true
-    case .notDetermined:
-      return await AVCaptureDevice.requestAccess(for: .audio)
-    case .denied, .restricted:
-      return false
-    @unknown default:
-      return false
-    }
   }
 
   private static func makeTemporaryRecordingURL(for runID: UUID) -> URL {

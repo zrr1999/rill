@@ -83,7 +83,7 @@ struct WorkflowTextFileTests {
       #expect(model.isWorkflowEnabled(dictation) == (selectedID == dictation.id))
       #expect(model.enabledWorkflows(for: .hotkey).map(\.id) == selectedID.map { [$0] } ?? [])
       if selectedID == nil {
-        #expect(throws: RecordingStartFailure.noWorkflow) { try model.recordingWorkflows() }
+        #expect(throws: RecordingStartFailure.noWorkflow) { try model.recordingWorkflows(microphone: .granted) }
       }
     }
     await model.stopSettingsReadTasksForApplicationShutdown()
@@ -152,22 +152,22 @@ struct WorkflowTextFileTests {
     for (availability, failure) in cases {
       model.settings.setCredentialAvailability(availability)
       #expect(model.executionWorkflows(for: .hotkey).isEmpty)
-      #expect(throws: failure) { try model.recordingWorkflows() }
+      #expect(throws: failure) { try model.recordingWorkflows(microphone: .granted) }
       #expect(model.isWorkflowEnabled(cleanup))
       #expect(!model.isWorkflowEnabled(dictation))
       #expect(model.voice.liveSubtitleSnapshot == nil)
     }
     model.settings.setCredentialAvailability(.available)
     model.settings.setVerification(.failed, failure: .authenticationFailed)
-    #expect(throws: RecordingStartFailure.verificationFailed) { try model.recordingWorkflows() }
+    #expect(throws: RecordingStartFailure.verificationFailed) { try model.recordingWorkflows(microphone: .granted) }
     model.settings.setVerification(.idle, failure: nil)
     model.settings.isLoadingPrivacySettings = true
-    #expect(throws: RecordingStartFailure.privacySettingsUnavailable) { try model.recordingWorkflows() }
+    #expect(throws: RecordingStartFailure.privacySettingsUnavailable) { try model.recordingWorkflows(microphone: .granted) }
     model.settings.isLoadingPrivacySettings = false
-    #expect(try model.recordingWorkflows().map(\.id) == [cleanup.id])
+    #expect(try model.recordingWorkflows(microphone: .granted).map(\.id) == [cleanup.id])
     model.workflowLibrary.workflowEnabledStates[dictation.id] = true
     model.workflowLibrary.updateWorkflowTriggerConflicts()
-    #expect(throws: RecordingStartFailure.conflictingWorkflows) { try model.recordingWorkflows() }
+    #expect(throws: RecordingStartFailure.conflictingWorkflows) { try model.recordingWorkflows(microphone: .granted) }
     await model.stopSettingsReadTasksForApplicationShutdown()
     await model.flushPendingPersistenceWrites()
   }
@@ -203,7 +203,7 @@ struct WorkflowTextFileTests {
     try Data("{}".utf8).write(to: stateURL, options: .atomic)
     await model.reloadWorkflowFiles()
     #expect(model.executionWorkflows(for: .hotkey).isEmpty)
-    #expect(throws: RecordingStartFailure.workflowUnavailable) { try model.recordingWorkflows() }
+    #expect(throws: RecordingStartFailure.workflowUnavailable) { try model.recordingWorkflows(microphone: .granted) }
     await model.stopSettingsReadTasksForApplicationShutdown()
     await model.flushPendingPersistenceWrites()
   }
