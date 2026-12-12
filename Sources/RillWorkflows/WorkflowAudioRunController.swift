@@ -302,6 +302,7 @@ public actor WorkflowAudioRunController {
       message: "Started recording for \(workflow.name).",
       runID: runID
     )
+    noteDictation(LocalTimeline.dictationStarted, runID: runID, workflow: workflow)
   }
 
   public func finishRun() async throws {
@@ -376,6 +377,7 @@ public actor WorkflowAudioRunController {
       )
     }
     finishingRuns[runID]?.task = task
+    noteDictation(LocalTimeline.dictationSubmitted, runID: runID, workflow: workflow)
     return task
   }
 
@@ -905,6 +907,14 @@ public actor WorkflowAudioRunController {
         )
       )
     )
+  }
+
+  private func noteDictation(_ kind: String, runID: UUID, workflow: WorkflowDefinition) {
+    let recognizesSpeech = workflow.plan.process.steps.first?.kind == .recognizeSpeech
+    guard LocalTimeline.recordsDictation(titleKey: workflow.titleKey, recognizesSpeech: recognizesSpeech) else {
+      return
+    }
+    LocalTimeline.note(kind: kind, id: runID.uuidString)
   }
 
   private func enqueueDiagnostic(

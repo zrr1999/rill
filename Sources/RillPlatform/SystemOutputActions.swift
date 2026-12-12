@@ -61,10 +61,12 @@ public struct FocusedApplicationInsertAction: OutputAction {
         finalText: text
       ) {
       case .committed:
+        noteDictationInsert(ok: true, context: context)
         return .injected
       case .useStandardInjection:
         break
       case .blocked:
+        noteDictationInsert(ok: false, context: context)
         return .skipped(
           "The cursor preview target changed, so Rill did not overwrite its contents."
         )
@@ -103,9 +105,22 @@ public struct FocusedApplicationInsertAction: OutputAction {
       // The paste command has already committed. Preserve that semantic
       // across the Platform -> Runtime boundary so callers never turn a
       // clipboard-recovery problem into a retryable output failure.
+      noteDictationInsert(ok: true, context: context)
       throw CommittedOutputFailure.clipboardRestorationFailedAfterInjection
+    } catch {
+      noteDictationInsert(ok: false, context: context)
+      throw error
     }
+    noteDictationInsert(ok: true, context: context)
     return .injected
+  }
+
+  private func noteDictationInsert(ok: Bool, context: ActionContext) {
+    let recognizesSpeech = context.workflow.plan.process.steps.first?.kind == .recognizeSpeech
+    guard LocalTimeline.recordsDictation(titleKey: context.workflow.titleKey, recognizesSpeech: recognizesSpeech) else {
+      return
+    }
+    LocalTimeline.note(kind: LocalTimeline.dictationInserted, id: context.runID.uuidString, ok: ok)
   }
 }
 
