@@ -6,6 +6,55 @@ import Testing
 @testable import RillUI
 
 @MainActor struct RecordBufferDraftModelTests {
+  @Test func filteringUsesTheLivePreviewAndPreservesBufferOrder() async throws {
+    let speech = RecordBuffer.speechID
+    let clipboard = RecordBuffer.clipboardID
+    func item(_ bufferID: RecordBufferID, _ sequence: UInt64, _ text: String) -> BufferItemSummary {
+      BufferItemSummary(
+        entry: .init(id: .init(bufferID: bufferID, sequence: sequence), state: .ready, draft: .init(text: text, isCommitted: false)),
+        header: nil)
+    }
+    let first = item(speech, 1, "saved")
+    let second = item(clipboard, 2, "")
+    let third = item(speech, 3, "上海")
+    let listing = BufferDraftListing([first, second, third])
+    let summary = await BufferDraftSummary.prepare("上海\n👩🏽‍💻")
+    #expect(summary.characterCount == 4)
+    #expect(listing[first.id] == first)
+    #expect(listing[.init(bufferID: clipboard, sequence: 1)] == nil)
+    func filter(_ query: String) -> BufferDraftFilter {
+      .init(listingID: listing.id, query: query, editingID: first.id, livePreview: summary.preview, emptyTitle: "空草稿")
+    }
+    #expect(try await filter("").matches(in: listing) == [speech: [first, third], clipboard: [second]])
+    #expect(try await filter("上海").matches(in: listing) == [speech: [first, third]])
+    #expect(try await filter("草稿").matches(in: listing) == [clipboard: [second]])
+    #expect(try await filter("saved").matches(in: listing).isEmpty)
+    let cancelled = Task { try await filter("上海").matches(in: listing) }
+    cancelled.cancel()
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+  }
+
+  @Test func previewUpdatesNeverCommitMarkedText() async throws {
+    let store = RecordStore()
+    let model = RecordBufferDraftModel(store: store)
+    model.open()
+    model.newItem()
+    await model.waitForPendingWrites()
+    let session = try #require(model.session)
+    session.hasMarkedText = true
+    model.edit("shanghai", sessionID: session.id)
+    await session.updateSummary()
+    #expect(session.summary?.preview == "shanghai")
+    #expect(try await store.bufferDraft(for: session.entryID)?.text == "")
+    session.hasMarkedText = false
+    model.edit("上海", sessionID: session.id)
+    await session.updateSummary()
+    await model.waitForPendingWrites()
+    #expect(session.summary?.characterCount == 2)
+    #expect(try await store.bufferDraft(for: session.entryID)?.text == "上海")
+    await model.shutdown()
+  }
+
   @Test func closingDuringNewItemReleasesTheEventualEditingSession() async throws {
     let store = RecordStore()
     let model = RecordBufferDraftModel(store: store)

@@ -12,6 +12,7 @@ public struct RecordBufferDraftView: View {
   @State private var showsDiscard = false
   @State private var comparesRecognition = true
   @State private var query = ""
+  @State private var searchResult: (listingID: UUID, groups: BufferDraftListing.Groups)?
   @State private var showsCollectionControls = false
   @State private var showsDetails = false
   @State private var showsFailure = false
@@ -225,13 +226,18 @@ public struct RecordBufferDraftView: View {
   }
 
   private var itemList: some View {
-    List(selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
+    let listing = model.listing
+    let filter = BufferDraftFilter(
+      listingID: listing.id, query: query, editingID: model.session?.entryID,
+      livePreview: model.session?.summary?.preview, emptyTitle: text(.emptyDraft))
+    // Keep the last result visible while typing, but never expose removed items.
+    let groups = query.isEmpty ? listing.groups : (searchResult?.listingID == listing.id ? searchResult?.groups : nil)
+    return List(selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
       ForEach(model.buffers) { summary in
-        let entries = visibleItems.filter { $0.id.bufferID == summary.id }
-        if !entries.isEmpty {
+        if let entries = groups?[summary.id] {
           ForEach(summary.buffer.policy == .stack ? entries.reversed() : entries) { item in
             VStack(alignment: .leading, spacing: 5) {
-              Text(item.state == .preparing ? text(.recognizing) : preview(item))
+              Text(item.state == .preparing ? text(.recognizing) : filter.title(for: item))
                 .font(.callout.weight(.medium)).lineLimit(1)
               Text(
                 bufferName(summary.buffer) + " · "
@@ -260,7 +266,7 @@ public struct RecordBufferDraftView: View {
     }
     .disabled(model.isBusy || model.session?.hasMarkedText == true)
     .overlay {
-      if visibleItems.isEmpty {
+      if groups?.isEmpty == true {
         Text(
           query.isEmpty
             ? text(.createADraftOrCollect)
@@ -269,10 +275,14 @@ public struct RecordBufferDraftView: View {
         .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
       }
     }
-  }
-
-  private var visibleItems: [BufferItemSummary] {
-    query.isEmpty ? model.items : model.items.filter { preview($0).localizedStandardContains(query) }
+    .task(id: filter) {
+      guard !filter.query.isEmpty else {
+        searchResult = nil
+        return
+      }
+      guard let matches = try? await filter.matches(in: listing), !Task.isCancelled else { return }
+      searchResult = (listing.id, matches)
+    }
   }
 
   @ViewBuilder private var editor: some View {
@@ -301,13 +311,16 @@ public struct RecordBufferDraftView: View {
           model: model, session: session,
           accessibilityLabel: text(.pendingText)
         )
+        .task(id: session.text) { await session.updateSummary() }
         .id(session.id)
         .frame(minHeight: 48)
         HStack {
           saveState(session)
           Spacer(minLength: 8)
-          Text(L10n.recordPanelCharacterCount(session.text.count, language: language))
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          if let summary = session.summary {
+            Text(L10n.recordPanelCharacterCount(summary.characterCount, language: language))
+              .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }
           Button {
             model.showsChanges = true
             showsDetails = true
@@ -394,12 +407,6 @@ public struct RecordBufferDraftView: View {
 
   private func bufferName(_ buffer: RecordBuffer) -> String {
     L10n.bufferName(buffer, language: language)
-  }
-  private func preview(_ item: BufferItemSummary) -> String {
-    let preview =
-      model.session?.entryID == item.id
-      ? RecordTextFormatting.previewText(model.session?.text ?? "", limit: 160) : item.preview
-    return preview.isEmpty ? text(.emptyDraft) : preview
   }
   private func policyName(_ policy: RecordBuffer.Policy) -> String {
     switch policy {
