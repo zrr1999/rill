@@ -478,6 +478,7 @@ private enum UITestWorkflowFileStoreError: Error {
 
 actor UITestWorkflowFileStore: WorkflowFileStore {
   nonisolated let configurationDirectoryURL: URL
+  private nonisolated let onDecode: @Sendable () -> Void
 
   private var issues: [WorkflowFileIssue]
   private var recordsByID: [UUID: WorkflowFileRecord]
@@ -486,8 +487,10 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
   init(
     records: [WorkflowFileRecord] = [], rejectsSaves: Bool = false,
     issues: [WorkflowFileIssue] = [],
+    onDecode: @escaping @Sendable () -> Void = {},
     configurationDirectoryURL: URL = URL(fileURLWithPath: "/tmp/rill-ui-test-workflows", isDirectory: true)
   ) {
+    self.onDecode = onDecode
     self.configurationDirectoryURL = configurationDirectoryURL
     self.issues = issues
     recordsByID = Dictionary(
@@ -537,7 +540,10 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
   }
 
   nonisolated func encodeDocument(_ document: WorkflowDocument) throws -> String { try WorkflowDocumentCodec().encode(document) }
-  nonisolated func decodeDocument(_ source: String) throws -> WorkflowDocument { try WorkflowDocumentCodec().decode(source) }
+  nonisolated func decodeDocument(_ source: String) throws -> WorkflowDocument {
+    onDecode()
+    return try WorkflowDocumentCodec().decode(source)
+  }
   func readSource(at url: URL) async throws -> String {
     guard let source = recordsByID.values.first(where: { $0.fileURL == url })?.source else { throw WorkflowFileConflict.changed }
     return source
