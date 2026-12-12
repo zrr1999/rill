@@ -174,19 +174,15 @@ public struct KeychainCredentialStore: SecureCredentialStore {
     for key: SecureCredentialKey,
     useDataProtectionKeychain: Bool
   ) -> [CFString: Any] {
-    var query: [CFString: Any] = [
+    [
       kSecClass: kSecClassGenericPassword,
       kSecAttrService: service,
       kSecAttrAccount: key.rawValue,
       kSecAttrSynchronizable: kCFBooleanFalse as Any,
+      // An unscoped SecItemDelete can also match the protected item with
+      // the same service and account. Explicitly scope legacy cleanup too.
+      kSecUseDataProtectionKeychain: useDataProtectionKeychain,
     ]
-    if useDataProtectionKeychain {
-      // On macOS, kSecAttrAccessible only applies to Data Protection or
-      // synchronizable Keychain items. Rill keeps credentials local to
-      // this Mac, so opt into Data Protection without enabling sync.
-      query[kSecUseDataProtectionKeychain] = kCFBooleanTrue as Any
-    }
-    return query
   }
 
   private static func currentProcessHasApplicationIdentifierEntitlement() -> Bool {

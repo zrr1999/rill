@@ -121,6 +121,11 @@ Run these checks on macOS 26.0 and the current supported macOS with the exact in
       Command-V must pass through unchanged with capture enabled or disabled.
 - [ ] Keychain creation, restart, logout/login, and App relaunch preserve readable
       encrypted state.
+- [ ] In a disposable account, save a test LLM credential in a login Keychain
+      build, then launch a build signed with an application identifier twice.
+      Smart Cleanup remains available after migration and after replacing the
+      credential and relaunching. Clearing the credential blocks the required
+      rewrite before Fn recording starts.
 - [ ] Revoking a permission while recording or delivering fails closed and cleans
       temporary audio.
 - [ ] With queued records present, native copy/paste and menu-bar Paste use the
