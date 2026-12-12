@@ -20,7 +20,7 @@ struct InputMethodUpdateButton: View {
 struct InputMethodUpdatePrompt: View {
   let input: InputMethodFeatureModel
   let language: AppLanguage
-  let showProgress: () -> Void
+  let update: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: RillSpacing.panel) {
@@ -43,16 +43,9 @@ struct InputMethodUpdatePrompt: View {
         }
         .keyboardShortcut(.cancelAction)
         .accessibilityIdentifier("input-method-update-later")
-        Button(L10n.inputMethod(.update, language: language)) {
-          input.remindOnNextLaunch()
-          showProgress()
-          Task {
-            guard input.hasComponentUpdate else { return }
-            await input.installInputMethod()
-          }
-        }
-        .keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier("input-method-update-now")
+        Button(L10n.inputMethod(.update, language: language), action: update)
+          .keyboardShortcut(.defaultAction)
+          .accessibilityIdentifier("input-method-update-now")
       }
     }
     .padding(RillSpacing.section)
