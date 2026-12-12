@@ -51,6 +51,9 @@ mise exec -- uv run --no-build --locked --project tools pytest tools/tests
 RILL_RECORD_STRESS=1 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter RecordCatalogStressTests
 # 原生 UI 渲染证据
 RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build --script scripts/build_driver.py test --filter 'Render|UIRenderEvidence'
+# 取消、重入、乱序、半写入共用一个固定种子。默认 1024 次，随领域测试进入 CI。
+# 同一条序列加长到整晚时只加大次数，不换种子。每个回合含一次提交前取消的 SQLite 事务。
+RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter LifecycleFaultPropertyTests
 ```
 
 领域 XCTest 并行运行，原生和桌面 XCTest 串行运行；Swift Testing 保留框架默认并发。桌面测试复用 Debug 构建。压力用例独立执行，分组见 [测试脚本](../scripts/test.sh)。本地运行 `mise run test --desktop --evidence` 与 macOS tests job 一样启用桌面测试、一万条记录压力测试和原生 UI 渲染证据；渲染输出写入 `.artifacts/ui-renders/`。
