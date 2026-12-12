@@ -51,6 +51,10 @@ assemble_package() {
 }
 
 sign_and_verify_package() {
+  bash "$SCRIPT_DIR/sign_sparkle.sh" "$APP_BUNDLE" -
+  if plutil -extract SUFeedURL raw -o - "$APP_BUNDLE/Contents/Info.plist" >/dev/null 2>&1; then
+    error "A preflight app must not fetch release updates"
+  fi
   codesign --force --sign - \
     "$APP_BUNDLE/Contents/Helpers/$MLX_RESOURCE_BUNDLE_NAME"
   codesign --force --options runtime --sign - \

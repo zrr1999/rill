@@ -127,7 +127,7 @@ ditto() { cp "$5/signature" "$6"; }
             "from pathlib import Path\nimport shutil, sys\n"
             'shutil.copyfile(Path(sys.argv[1]) / "signature", sys.argv[2])\n'
         )
-        for helper in ("assemble_input_method.py", "validate_input_method.py"):
+        for helper in ("assemble_input_method.py", "validate_input_method.py", "sign_sparkle.sh"):
             (self.root / helper).touch()
         assembly = self.root / "assemble_app_bundle.sh"
         assembly.write_text(

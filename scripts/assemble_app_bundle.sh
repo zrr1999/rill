@@ -112,6 +112,8 @@ verify_release_executable() {
 
 write_info_plist() {
   uv run --quiet --no-project --python '>=3.11' python - "$@" <<'PY'
+import base64
+import os
 import plistlib
 import sys
 from pathlib import Path
@@ -154,6 +156,17 @@ payload = {
     "RillSourceRevision": source_revision,
     "RillVersionLabel": version_label,
 }
+if build_kind == "notarized":
+    key = os.environ.get("SPARKLE_PUBLIC_KEY", "")
+    if len(base64.b64decode(key, validate=True)) != 32:
+        raise SystemExit("Set SPARKLE_PUBLIC_KEY to Rill's Base64 Ed25519 public key")
+    payload.update(
+        SUFeedURL="https://raw.githubusercontent.com/zrr1999/rill/updates/appcast.xml",
+        SUPublicEDKey=key,
+        SUEnableAutomaticChecks=True,
+        SUAutomaticallyUpdate=True,
+        SUScheduledCheckInterval=28800,
+    )
 if build_kind == "preflight":
     payload["RillLaunchSmokeVersion"] = 1
 try:
@@ -454,6 +467,10 @@ mkdir -p \
   "$APP_BUNDLE/Contents/Resources"
 
 ditto "$EXECUTABLE_SOURCE" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+sparkle="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+ditto --arch arm64 "$BUILD_DIR/Sparkle.framework" "$sparkle"
+# Rill runs outside the App Sandbox. The sandbox-only XPC helpers are unused.
+rm -r "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
 ditto \
   "$SPEECH_WORKER_SOURCE" \
   "$APP_BUNDLE/Contents/Helpers/$SPEECH_WORKER_PRODUCT"

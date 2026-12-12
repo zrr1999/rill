@@ -12,6 +12,7 @@ let package = Package(
     .executable(name: "RillInputMethod", targets: ["RillInputMethod"]),
   ],
   dependencies: [
+    .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.0"),
     // Both Hugging Face packages cap swift-crypto below 5. Use Apple's fixed
     // release tag until their version ranges include it (GHSA-jwv7-rv4f-rff2).
     .package(url: "https://github.com/apple/swift-crypto.git", revision: "refs/tags/5.0.3"),
@@ -116,6 +117,7 @@ let package = Package(
     .executableTarget(
       name: "RillApp",
       dependencies: [
+        .product(name: "Sparkle", package: "Sparkle"),
         "RillClipboard",
         "RillSpeechContracts",
         "RillCore",
@@ -130,7 +132,8 @@ let package = Package(
         .process("Resources/RillMenuBarTemplate.pdf"),
         .process("Resources/RillMenuBarRecordsTemplate.pdf"),
         .copy("Resources/WorkflowTemplates"),
-      ]
+      ],
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
     ),
     .executableTarget(
       name: "RillSpeechWorker",
@@ -211,7 +214,9 @@ let package = Package(
         "RillPlatform",
         "RillProviders",
         "RillWorkflows", "RillRecords", "RillKnowledge", "RillSpeech",
-      ]
+      ],
+      // SwiftBuild puts Sparkle alongside the test bundle, three levels above its executable.
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../../.."])]
     ),
   ]
 )

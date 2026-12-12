@@ -80,6 +80,18 @@
     },
     {
       "kind": "sourceControl",
+      "identity": "sparkle",
+      "licenseExpression": "MIT",
+      "evidence": [
+        {
+          "kind": "license",
+          "path": "LICENSE",
+          "sha256": "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe"
+        }
+      ]
+    },
+    {
+      "kind": "sourceControl",
       "identity": "swift-asn1",
       "licenseExpression": "Apache-2.0",
       "evidence": [

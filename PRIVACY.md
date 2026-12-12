@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-10-11
+Last updated: 2026-12-12
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -28,6 +28,7 @@ Rill does not operate an analytics or advertising endpoint in this build. Saniti
 
 ## Network destinations
 
+- Release builds check GitHub for software updates about every eight hours and download signed updates by default. GitHub receives ordinary request metadata including the IP address and app version. These requests contain no audio, text records, or system profile. You can turn off automatic downloads in General settings. Local builds have no update feed.
 - **Optional intelligent hotword selection:** disabled by default, with a separate consent switch and the shared classification API key held only for the current App session. Enabling it allows background requests to the globally selected classification service: at most 50 existing, enabled, scope-matching hotwords bound to the workflow, the application and workflow names, and already-authorized selected text. Selection exceeding 1,800 UTF-8 bytes is omitted entirely. This feature collects no additional selection and sends no audio, clipboard, screen or history. Recording starts without waiting for the network. A cache miss keeps the current rule-based hotwords and prepares rankings after microphone capture starts for subsequent matching recordings; only final recognition uses them. The memory-only cache holds at most 32 entries for five minutes. Requests have a two-second budget and no automatic retries. Source application, privacy policy and session authorization are checked before sending and after receiving; disabling selection cancels requests and clears cached rankings. Imported audio and failed-audio retries do not trigger this upload. Diagnostics contain only closed status codes, counts and timing. Already-sent data cannot be recalled; the selected service governs service-side processing and retention.
 - **Local MLX speech and synthesis:** Rill downloads catalog-pinned Qwen ASR, Qwen TTS, and Silero VAD model files from Hugging Face and its download storage when preparing an enabled model. The ASR catalog offers Qwen3-ASR 0.6B 8bit and 1.7B 8bit. Repository revisions, retained file sizes, and SHA-256 digests are checked before publishing a private local model directory. Model downloads send no microphone audio or recognized text. Recognition, wake-phrase matching, and local speech synthesis run on this Mac after preparation; system speech may be used as the documented synthesis fallback.
 - **Smart Cleanup with DeepSeek:** uses the global Fast model endpoint, model and Keychain credential. When configured for DeepSeek V4.1 Flash (`deepseek-flash`), rewrite requests disable thinking, have a 5-second budget and reject incomplete output. Audio remains in the local recognition path. Cloud authorization is scoped to the configured model, endpoint and credential.
@@ -91,7 +92,7 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 
 # Rill 技术隐私与数据流说明
 
-更新日期：2026-09-25
+更新日期：2026-12-12
 
 本文说明当前 Rill 构建的数据行为，是面向产品的技术披露；它不替代未来分发渠道可能要求的正式法律隐私政策。
 
@@ -119,6 +120,7 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 
 ## 网络目的地
 
+- 发行版默认约每八小时向 GitHub 检查一次软件更新并自动下载签名版本。GitHub 会收到 IP 地址、应用版本等常规请求信息。检查更新不会发送录音、记录正文或系统配置报告。可在“常规”设置中关闭自动下载。本地开发构建没有更新源。
 - **可选智能挑选热词：**默认关闭，使用独立授权开关，共用仅在本次 App 会话内存中保留的 分类模型 Key。启用后允许向全局选择的分类服务发送后台请求，内容限于工作流绑定、已启用且作用域匹配的最多 50 个已有热词、应用名称、工作流名称及已授权选区。选区超过 1,800 UTF-8 字节时整段省略。不额外采集选区，不发送音频、剪贴板、屏幕或历史记录。录音不等待网络；缓存未命中时本次保留规则挑词，麦克风开始采集后才准备排序，供后续相同上下文的最终识别使用。缓存仅在内存中保留，最多 32 项、有效期 5 分钟。请求限时 2 秒，不自动重试；发送前和接收后复核来源应用、隐私策略及会话授权。关闭开关会取消请求并清空缓存。导入音频和失败重试不触发这类上传。诊断只包含限定状态、计数和耗时。已发送的数据无法撤回，服务端处理与保留由所选服务决定。
 - **MLX 本地语音识别与合成：**准备已启用的模型时，Rill 从 Hugging Face 及其下载存储获取目录中固定版本的 Qwen ASR、Qwen TTS 和 Silero VAD 文件。ASR 目录提供 Qwen3-ASR 0.6B 8bit 和 1.7B 8bit。程序在发布私有本地模型目录前核对仓库 revision、保留文件大小及 SHA-256。模型下载不发送麦克风音频或识别文本。准备完成后，识别、唤醒词匹配和本地语音合成在本机运行；合成路径可按产品说明回退到系统语音。
 - **使用 DeepSeek 的智能整理：**使用全局快速模型类别的地址、模型和 Keychain 凭据。配置 DeepSeek V4.1 Flash（`deepseek-flash`）后，润色请求关闭思考，预算为 5 秒，不接受截断结果。音频继续在本地识别，云端授权绑定所配置的模型、地址和凭据。
