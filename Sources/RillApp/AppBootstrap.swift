@@ -2,7 +2,6 @@ import RillSpeechContracts
 import AppKit
 import Dispatch
 import Foundation
-import LocalAuthentication
 import RillClipboard
 import RillCore
 import RillPersistence
@@ -1731,9 +1730,7 @@ private enum AppModelFactory {
         {
           SystemClipboardVaultSession(
             store: store,
-            authenticate: { reason in
-              try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-            },
+            authenticate: platform.permissionGate.authenticateDeviceOwner(reason:),
             copyText: { text in
               NSApp.isActive && platform.pasteboard.copyVaultText(text)
             }
