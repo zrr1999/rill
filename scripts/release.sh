@@ -12,6 +12,9 @@
 #
 set -euo pipefail
 
+# Local release checks use cktool's keychain. No build or upload needs a management token.
+unset CLOUDKIT_MANAGEMENT_TOKEN
+
 if [[ "${1-}" == "github" ]]; then
   shift
   error() {
@@ -42,6 +45,7 @@ if [[ "${1-}" == "github" ]]; then
   verify_remote_tag
   EXISTING="$(gh api --paginate "repos/$REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
   [[ -z "$EXISTING" ]] || error "Release already exists; inspect it before retrying"
+  python3 -I "$SCRIPT_DIR/cloudkit_schema.py" check-production
   mkdir -p .artifacts/release
   CANDIDATE_DIR="$(mktemp -d "$PROJECT_DIR/.artifacts/release/github-$TAG.XXXXXX")"
   cp "$NOTES" "$CANDIDATE_DIR/release-notes.md"

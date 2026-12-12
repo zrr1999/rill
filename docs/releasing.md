@@ -14,7 +14,7 @@ Rill 的正式版本由 Git 标签决定。开发构建使用 `0.0.0-dev+<commit
    `mise run package:smoke --clean`、`mise exec -- scripts/check_repository.sh commit-messages`
    和 `mise run audit:dependencies`。
    保存日志、版本信息和预期跳过项，并确认该提交的 GitHub CI 通过。
-5. 维护者授权发布后，为该提交创建并推送唯一的语义版本标签。
+5. 按 [CloudKit Schema](#cloudkit-schema) 核对生产环境。维护者授权发布后，为该提交创建并推送唯一的语义版本标签。
 
 如果 GitHub Actions 因账单或额度未启动，或者当前计划无法启用主分支保护，先处理账户条件并复核实际运行结果。仓库中的 YAML 文件本身不证明服务端门禁生效。
 
@@ -37,7 +37,8 @@ xcrun notarytool store-credentials Rill \
 然后从已授权的版本标签构建：
 
 ```bash
-SIGN_IDENTITY="Developer ID Application" \
+RILL_ICLOUD_PROVISIONING_PROFILE="/absolute/path/to/Rill-Developer-ID.provisionprofile" \
+  SIGN_IDENTITY="Developer ID Application" \
   NOTARY_PROFILE="Rill" \
   bash scripts/release.sh --notarize
 ```
@@ -61,7 +62,35 @@ git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-De
 
 从最终 DMG 复制 Rill.app 后，运行 `codesign -d --entitlements - --xml /Applications/Rill.app`。确认主 App 的 iCloud 服务为 `CloudKit`，容器为 `iCloud.dev.zrr.Rill`，环境为 `Production`。Apple 可在描述文件中用 `*` 授权服务，App 签名只声明实际使用的 `CloudKit`。
 
-在 Development 环境使用合成数据分别同步小条目和图片，确认 CloudKit 私有数据库的 `RillSyncItem` 类型已包含加密的 `removed`、`mutation` 和 `body` 字段及 `attachment` 资产，再通过 CloudKit Console 将 schema 部署到 Production。正式分发需使用两台登录同一测试 Apple 账户的 Mac 验证文字、图片、删除、离线词库编辑和 Rime 合并。
+### CloudKit Schema
+
+剪贴板、个人词汇和 Rime 学习词库各用一个私有区域，共用 [RillSyncItem 定义](schemas/rill.ckdb)。修改同步字段时，在同一提交更新定义及测试。该文件只列出客户端必需的字段，直接导入整份文件可能覆盖容器中其他定义。
+
+在 [CloudKit Console](https://icloud.developer.apple.com/) 的账户 Settings 为所属团队创建 Management Token。令牌只显示一次，建议本机和发布环境分别生成，轮换后在 Settings 撤销旧令牌。复制前暂停剪贴板历史采集，清空剪贴板后再恢复。以下命令在交互提示中接收原文，分别保存到 macOS 钥匙串和 GitHub 的 `release` 环境。请勿把令牌写入命令行参数、仓库或构建产物。
+
+```bash
+xcrun cktool save-token --type management --method keychain
+gh secret set CLOUDKIT_MANAGEMENT_TOKEN --repo zrr1999/rill --env release
+```
+
+在仓库根目录用 Apple Developer Team ID 替换 `YOURTEAMID`。可用 `xcrun cktool get-teams` 确认团队。设置了 `RILL_ICLOUD_PROVISIONING_PROFILE` 时可省略 `--team-id`，脚本从描述文件读取团队。
+
+```bash
+python3 -I scripts/cloudkit_schema.py check-development --team-id YOURTEAMID
+python3 -I scripts/cloudkit_schema.py check-production --team-id YOURTEAMID
+```
+
+两个检查都只导出 Schema，不读取用户记录。如果开发环境缺少记录类型或字段，确认没有其他人在编辑该容器后，运行以下命令。
+
+```bash
+python3 -I scripts/cloudkit_schema.py init-development --team-id YOURTEAMID
+```
+
+初始化先导出 Development 的完整定义，只补缺项，保留其他类型、索引和权限。字段类型或加密方式冲突时停止。已有定义符合要求时不写入。有变化时由 `cktool` 先验证再导入，并重新导出核对。
+
+用 Development 签名的测试副本验证合成小条目、图片附件和删除。再到 CloudKit Console 的 CloudKit Database 选择 `iCloud.dev.zrr.Rill`，通过 **Deploy Schema Changes** 审阅容器的全部差异，确认后手动部署。生产环境已部署的类型和字段无法删除。部署后重新运行 `check-production`。详见 [Apple 部署说明](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema)。
+
+检查只确认字段兼容性。正式分发前仍需两台登录同一测试 Apple 账户的 Mac 验证文字、图片、删除、离线词库编辑和 Rime 合并。若读取区域就失败，可按请求时间和请求 ID 核对 CloudKit Console 的 Monitor → Logs。
 
 ## GitHub Release
 
@@ -69,7 +98,7 @@ git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-De
 
 ### 标签发布和手动演练
 
-仓库管理员在 Settings → Environments 配置两个环境，部署来源均限定为 `main` 分支。`release` 自动签名，保存下列六项 Secrets。`release-publish` 由维护者担任 required reviewer，专门审批已验收的安装包。
+仓库管理员在 Settings → Environments 配置两个环境，部署来源均限定为 `main` 分支。`release` 负责生产 Schema 检查和签名，保存下列 Secrets。`release-publish` 由维护者担任 required reviewer，专门审批已验收的安装包。
 
 | Secret | 内容 |
 | --- | --- |
@@ -79,6 +108,7 @@ git config --local rill.icloudProductionProfile "/absolute/path/to/Rill-Apple-De
 | `APPLE_NOTARY_KEY_ID` | API Key ID |
 | `APPLE_NOTARY_ISSUER_ID` | 团队 API Issuer ID |
 | `APPLE_ICLOUD_PROFILE_BASE64` | Rill 专属的 Developer ID 描述文件，授权 `iCloud.dev.zrr.Rill` 使用 Production CloudKit，以 Base64 编码 |
+| `CLOUDKIT_MANAGEMENT_TOKEN` | 该团队的 Management Token 原文，仅在生产 Schema 检查步骤传给 `cktool` |
 
 选定已通过审核的 `main` 提交，用实际版本号替换示例。
 
@@ -88,7 +118,7 @@ git tag -a v1.2.3 origin/main -m 'Rill 1.2.3'
 git push origin refs/tags/v1.2.3
 ```
 
-标签事件请求 `main` 上的工作流。CD 核对标签对象及其提交在 `main` 中的位置，在 Apple 芯片 runner 上检出该提交并导入临时 Keychain。发布脚本完成测试、Developer ID 签名和 Apple 公证后，CD 挂载最终 DMG，检查 Gatekeeper、版本、来源提交、签名证书及嵌入描述文件授权的 Production CloudKit 权限。
+标签事件请求 `main` 上的工作流。CD 核对标签对象及其提交在 `main` 中的位置，在 Apple 芯片 runner 上用 `main` 的脚本核对候选提交所需的生产 Schema。令牌缺失、导出失败或字段不兼容都会在导入签名凭据前停止，手动演练同样执行。发布脚本完成测试、Developer ID 签名和 Apple 公证后，CD 挂载最终 DMG，检查 Gatekeeper、版本、来源提交、签名证书及嵌入描述文件授权的 Production CloudKit 权限。
 
 CD 上传两个附件到 Release 草稿并核对 GitHub 的摘要。本次 Actions 运行的摘要提供草稿下载链接和 DMG 的 SHA-256。维护者使用这份 DMG 完成[真机验收](release-qa-checklist.md)，然后回到同一次运行，选择 **Review deployments → release-publish → Approve and deploy**。CD 会重新下载签名作业留下的原件，复核校验和、远端附件和标签，公开版本并回读发布状态。选择 **Reject** 会保留草稿。
 
@@ -102,12 +132,13 @@ gh workflow run cd-release.yml --ref main -f tag=v1.2.3
 
 ### 维护者本机准备草稿
 
-维护者本机仍可使用本地 Keychain 准备候选包并上传。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
+维护者本机仍可使用本地 Keychain 准备候选包并上传。`github` 入口在构建前使用分发描述文件和本机 `cktool` 凭据检查生产 Schema。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
 
 安装 `gh` 并登录有仓库 release 写权限的账号。把[发布说明模板](release-notes-template.md) 复制到仓库外或被忽略的 `.artifacts/` 中，填写版本变化、限制和待完成的验收项。确认当前检出已推送的版本标签后，运行（版本号和路径替换为本次候选）：
 
 ```bash
-SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE="Rill" \
+RILL_ICLOUD_PROVISIONING_PROFILE="/absolute/path/to/Rill-Developer-ID.provisionprofile" \
+  SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE="Rill" \
   bash scripts/release.sh github v1.2.3 /absolute/path/release-notes.md
 ```
 
