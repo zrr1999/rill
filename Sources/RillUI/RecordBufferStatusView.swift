@@ -153,12 +153,10 @@ struct RecordBufferToolbar: View {
     .popover(
       isPresented: Binding(get: { selectedSet != nil }, set: { if !$0 { selectedSet = nil } })
     ) {
-      let headers = Dictionary(
-        uniqueKeysWithValues: workspace.snapshot.records.map { ($0.id, $0.header) })
       ScrollView {
         LazyVStack(alignment: .leading) {
           ForEach(setEntries) { entry in
-            let header = entry.recordID.flatMap { headers[$0] }
+            let header = entry.recordID.flatMap { workspace.summary(for: $0)?.header }
             Button(
               header.map { L10n.recordPreview($0, language: language) } ?? L10n.catalogString("record.recordFallback", language: language)
             ) {

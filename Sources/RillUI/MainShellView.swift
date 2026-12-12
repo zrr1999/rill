@@ -871,7 +871,7 @@ extension MainShellView {
     HStack(spacing: RillSpacing.dense) {
       Label(L10n.collectionName(collection, language: model.settings.language), systemImage: RillSystemSymbol.squareStack3dUp.rawValue)
       Spacer(minLength: 8)
-      Text("\(collectionRecordCount(collection.id))")
+      Text("\(model.recordWorkspace.recordCount(in: collection.id))")
         .font(.caption2.monospacedDigit())
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
@@ -919,14 +919,6 @@ extension MainShellView {
   private func selectSettingsFromSidebarFooter() {
     sidebarFocusCoordinator.cancelActiveRouteFocusClaim()
     model.presentSettings()
-  }
-
-  private func collectionRecordCount(_ collectionID: RecordCollectionID) -> Int {
-    model.recordWorkspace.snapshot.records.reduce(into: 0) { count, record in
-      if record.memberships.contains(where: { $0.collectionID == collectionID }) {
-        count += 1
-      }
-    }
   }
 
   private func restoreSidebarFocusForRequestGeneration() async {
