@@ -1446,6 +1446,57 @@
         }
       }
     },
+    "Localization.CloudPrivacy.Startup.AskWhenRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask When Recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录音时再问"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Remember": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you allow and remember, Rill won’t ask again for this workflow and service configuration. You can revoke access in Settings > Privacy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择“允许并记住”后，工作流和服务配置不变时不会再询问。你可以在“设置 > 隐私”中撤销授权。"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you use Fn with “%1$@”, Rill transcribes audio on this Mac and sends the transcript to %2$@ for processing. Nothing is sent now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Fn 使用“%1$@”时，Rill 会在本机转写录音，再将转写文本发送到 %2$@ 处理。现在不会发送任何内容。"
+          }
+        }
+      }
+    },
     "Localization.CloudPrivacy.The.workflow.requested.cloud.processing.but.its.cloud.destination.could.not.be.classified.Cancel": {
       "extractionState": "manual",
       "localizations": {

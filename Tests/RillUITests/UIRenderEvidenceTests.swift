@@ -12,6 +12,26 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderStartupCloudConfirmation() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let request = CloudTextConfirmation(
+      workflow: .init(fallbackName: "Smart Cleanup", titleKey: .smartCleanup), serviceHost: "api.openai.com",
+      authorization: .init(workflowID: UUID(), workflowName: "Smart Cleanup", scopeFingerprint: "fixture"))
+    for language in AppLanguage.allCases {
+      let prompt = StartupCloudConfirmationView(request: request, language: language, resolve: { _ in })
+      let size = NSHostingView(rootView: prompt).fittingSize
+      for dark in [false, true] {
+        try await render(
+          prompt.ignoresSafeArea(), size: size, dark: dark, language: language,
+          to: output.appendingPathComponent("cloud-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+      }
+    }
+  }
+
   func testRenderVoiceSetup() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

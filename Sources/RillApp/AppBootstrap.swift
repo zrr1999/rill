@@ -544,6 +544,7 @@ private enum AppContainerFactory {
     speechPlaybackPresentationBridge.attach(model)
     speechModelPoolPresentationBridge.attach(model)
     cloudProcessingAuthorizationBridge.attach(model)
+    model.makeCloudTextConfirmation = runtime.privacyRunGate.cloudTextConfirmation(for:)
     liveAudioCancellationPresentationBridge.attach(model)
     model.updatePermissionSnapshot(platform.permissionGate.snapshot)
     let startupTaskCoordinator = startBackgroundServices(
@@ -1348,61 +1349,31 @@ private enum AppContainerFactory {
         try core.privacySettingsSource.currentSettings()
       },
       cloudConfirmationProvider: { workflow, _, processingDestinations, modelSnapshot in
-        var providerIdentities: [String] = []
-        if processingDestinations.contains(.cloudText) {
-          guard let settings = modelSnapshot?.languageModel else { return false }
-          providerIdentities.append(
-            cloudAuthorizationScopeIdentity([
-              LLMTextProcessing.providerID, settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-              settings.model.trimmingCharacters(in: .whitespacesAndNewlines), settings.apiKey,
-            ]))
-        }
+        guard
+          let authorization = CloudProcessingAuthorization(
+            workflow: workflow, processingDestinations: processingDestinations, modelSnapshot: modelSnapshot)
+        else { return false }
 
-        if processingDestinations.contains(.cloudSpeech) {
-          let route = workflow.plan.setup.speechRoute
-          providerIdentities.append(
-            cloudAuthorizationScopeIdentity([
-              "cloud-speech",
-              route?.recognizerID ?? "unavailable",
-            ])
-          )
-        }
-
-        let authorization = try? CloudProcessingAuthorization(
-          workflow: workflow,
-          processingDestinations: processingDestinations,
-          providerIdentities: providerIdentities
-        )
-        if let settings = try? core.privacySettingsSource.currentSettings(),
-          settings.cloudProcessingAuthorizations.contains(where: {
-            $0.authorizes(
-              workflow: workflow,
-              processingDestinations: processingDestinations,
-              providerIdentities: providerIdentities
-            )
-          })
-        {
-          return true
-        }
-
-        let response = await MainActor.run {
-          CloudPrivacyConfirmation.confirm(
+        return await MainActor.run {
+          guard let settings = try? core.privacySettingsSource.currentSettings() else { return false }
+          if settings.cloudProcessingAuthorizations.contains(where: { $0.hasSameScope(as: authorization) }) {
+            return true
+          }
+          guard authorizationBridge.model?.beginRunCloudConfirmation(for: workflow, isActive: NSApp.isActive) != false
+          else { return false }
+          switch CloudPrivacyConfirmation.confirm(
             workflow: workflow,
             processingDestinations: processingDestinations,
             language: authorizationBridge.model?.settings.language ?? .preferred
-          )
-        }
-        switch response {
-        case .cancel:
-          return false
-        case .allowOnce:
-          return true
-        case .alwaysAllow:
-          guard let authorization else { return true }
-          _ = await MainActor.run {
-            authorizationBridge.grant(authorization)
+          ) {
+          case .cancel:
+            return false
+          case .allowOnce:
+            return true
+          case .alwaysAllow:
+            _ = authorizationBridge.grant(authorization)
+            return true
           }
-          return true
         }
       }
     )
@@ -1415,14 +1386,6 @@ private enum AppContainerFactory {
         speechSynthesis: ttsEnabled ? .localModel(ttsID) : .system)
     }
     return gate
-  }
-
-  nonisolated private static func cloudAuthorizationScopeIdentity(
-    _ components: [String]
-  ) -> String {
-    components
-      .map { "\($0.utf8.count):\($0)" }
-      .joined(separator: "|")
   }
 
   private static func startBackgroundServices(

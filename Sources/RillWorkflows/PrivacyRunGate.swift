@@ -12,6 +12,13 @@ public struct AuthorizedPrivacyContext: Sendable, Equatable {
   }
 }
 
+public struct CloudTextConfirmation: Identifiable, Sendable {
+  public let workflow: WorkflowPresentation
+  public let serviceHost: String
+  public let authorization: CloudProcessingAuthorization
+  public var id: UUID { authorization.id }
+}
+
 public struct PrivacyRunGate: Sendable {
   public var modelSnapshotProvider: @Sendable (WorkflowDefinition) throws -> WorkflowModelSnapshot = { _ in .init() }
   private var modelSnapshot: WorkflowModelSnapshot?
@@ -35,6 +42,22 @@ public struct PrivacyRunGate: Sendable {
       return classify(active, invocation)
     }
     return gate
+  }
+
+  /// Prepare the disclosure without capturing context or authorizing a run.
+  /// A webhook or cloud recognizer needs a different disclosure.
+  public func cloudTextConfirmation(for workflow: WorkflowDefinition) -> CloudTextConfirmation? {
+    guard workflow.inputKind == .audio,
+      !workflow.plan.output.actions.contains(where: { $0.id == ExternalOutputActionID.webhookPost }),
+      let gate = try? bindingModels(for: workflow),
+      let destinations = gate.destinationClassifier(workflow, .capture).destinations,
+      destinations.contains(.cloudText), !destinations.contains(.cloudSpeech),
+      let settings = gate.modelSnapshot?.languageModel,
+      let host = URLComponents(string: settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+      let authorization = CloudProcessingAuthorization(
+        workflow: workflow, processingDestinations: destinations, modelSnapshot: gate.modelSnapshot)
+    else { return nil }
+    return CloudTextConfirmation(workflow: workflow.presentation, serviceHost: host, authorization: authorization)
   }
 
   public var prepareLiveRecognition:

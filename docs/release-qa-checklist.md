@@ -257,9 +257,15 @@ Complete the pass in both App languages.
 
 ## Speech and privacy paths
 
-- [ ] Choose **Allow and Remember** for a cloud-processing Fn workflow, quit,
+- [ ] Launch with Smart Cleanup selected for Fn, a configured text service and
+      no matching grant. After voice setup, the foreground window should show
+      the workflow and service host before recording. **Ask When Recording**
+      keeps the per-run choice. Reactivating the window should not repeat the
+      startup question. Local dictation should skip it entirely.
+- [ ] Choose **Allow and Remember** at startup, press Fn, quit,
       relaunch, and reinstall the candidate while retaining its data. With the
-      same workflow and service configuration, Fn does not ask again. Revoking
+      same workflow and service configuration, startup and Fn both skip the
+      question. A sensitive application still blocks cloud processing. Revoking
       that grant or changing the service configuration requires confirmation;
       **Allow Once** still prompts on the next run.
 - [ ] For `cloud-only`, local setup and preparation remain unavailable across
