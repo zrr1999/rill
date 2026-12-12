@@ -12,7 +12,6 @@ public struct RecordBufferDraftView: View {
   @State private var showsDiscard = false
   @State private var comparesRecognition = true
   @State private var query = ""
-  @State private var searchResult: (listingID: UUID, groups: BufferDraftListing.Groups)?
   @State private var showsCollectionControls = false
   @State private var showsDetails = false
   @State private var showsFailure = false
@@ -127,7 +126,7 @@ public struct RecordBufferDraftView: View {
               .accessibilityIdentifier("record-buffer.search")
           }
           .padding(.horizontal, 8).recordPanelSearchSurface().padding(.horizontal, 9)
-          itemList
+          BufferDraftList(model: model, language: language, query: query)
         }.rillScaledWidth(RecordPanelAppearance.sidebarWidth, minimum: 180, maximum: 240)
           .rillGlass(in: RecordPanelAppearance.paneShape)
         editor.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -225,66 +224,6 @@ public struct RecordBufferDraftView: View {
     .padding(.horizontal, 14).padding(.bottom, 12)
   }
 
-  private var itemList: some View {
-    let listing = model.listing
-    let filter = BufferDraftFilter(
-      listingID: listing.id, query: query, editingID: model.session?.entryID,
-      livePreview: model.session?.summary?.preview, emptyTitle: text(.emptyDraft))
-    // Keep the last result visible while typing, but never expose removed items.
-    let groups = query.isEmpty ? listing.groups : (searchResult?.listingID == listing.id ? searchResult?.groups : nil)
-    return List(selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
-      ForEach(model.buffers) { summary in
-        if let entries = groups?[summary.id] {
-          ForEach(summary.buffer.policy == .stack ? entries.reversed() : entries) { item in
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.state == .preparing ? text(.recognizing) : filter.title(for: item))
-                .font(.callout.weight(.medium)).lineLimit(1)
-              Text(
-                bufferName(summary.buffer) + " · "
-                  + (item.suggestionCount > 0
-                    ? text(.resultToReview)
-                    : item.hasEdits
-                      ? text(.edited)
-                      : item.state != .ready ? text(.inProgress) : policyName(summary.buffer.policy))
-                  + (summary.buffer.isEnabled ? "" : text(.disabledSuffix))
-              )
-              .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
-            .padding(.vertical, 5)
-            .tag(item.id)
-            .listRowSeparator(.hidden)
-          }
-        }
-      }
-    }
-    .listStyle(.inset)
-    .scrollContentBackground(.hidden)
-    .onKeyPress(.return) {
-      model.send()
-      return .handled
-    }
-    .disabled(model.isBusy || model.session?.hasMarkedText == true)
-    .overlay {
-      if groups?.isEmpty == true {
-        Text(
-          query.isEmpty
-            ? text(.createADraftOrCollect)
-            : panelText(.noMatchingDrafts)
-        )
-        .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-      }
-    }
-    .task(id: filter) {
-      guard !filter.query.isEmpty else {
-        searchResult = nil
-        return
-      }
-      guard let matches = try? await filter.matches(in: listing), !Task.isCancelled else { return }
-      searchResult = (listing.id, matches)
-    }
-  }
-
   @ViewBuilder private var editor: some View {
     if let session = model.session {
       VStack(alignment: .leading, spacing: 0) {
@@ -293,7 +232,7 @@ public struct RecordBufferDraftView: View {
             Text(text(.editText)).font(.title3.weight(.medium)).lineLimit(1)
             Text(
               model.buffers.first(where: { $0.id == session.entryID.bufferID }).map {
-                bufferName($0.buffer) + " · " + policyName($0.buffer.policy)
+                L10n.bufferName($0.buffer, language: language) + " · " + text($0.buffer.policy.draftLabel)
               } ?? panelText(.drafts)
             )
             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -405,16 +344,6 @@ public struct RecordBufferDraftView: View {
     }
   }
 
-  private func bufferName(_ buffer: RecordBuffer) -> String {
-    L10n.bufferName(buffer, language: language)
-  }
-  private func policyName(_ policy: RecordBuffer.Policy) -> String {
-    switch policy {
-    case .stack: text(.stack)
-    case .queue: text(.queue)
-    case .set: text(.reusable)
-    }
-  }
   private func failureText(_ failure: RecordBufferDraftModel.Failure) -> String {
     switch failure {
     case .capacity: text(.theDraftExceedsTheLocal)
@@ -423,6 +352,110 @@ public struct RecordBufferDraftView: View {
     case .saving: text(.editsAreNotSavedRetry)
     case .changed: text(.theItemChangedYourEdits)
     case .recording: text(.couldNotStartRecordingCheck)
+    }
+  }
+}
+
+private struct BufferDraftList: View {
+  let model: RecordBufferDraftModel
+  let language: AppLanguage
+  let query: String
+  @State private var searchResult: (listingID: UUID, items: [BufferItemSummary])?
+
+  private func text(_ key: SurfaceText) -> String { L10n.surface(key, language: language) }
+
+  var body: some View {
+    let listing = model.listing
+    let session = model.session
+    let filter = BufferDraftFilter(
+      listingID: listing.id, query: query, editingID: session?.entryID,
+      livePreview: query.isEmpty ? nil : session?.summary?.preview, emptyTitle: text(.emptyDraft))
+    // Keep the last result visible while typing, but never expose removed items.
+    let items =
+      query.isEmpty || searchResult == nil
+      ? listing.displayItems : (searchResult?.listingID == listing.id ? searchResult?.items : nil)
+    return BufferDraftRows(model: model, items: items ?? [], language: language)
+      .onKeyPress(.return) {
+        model.send()
+        return .handled
+      }
+      .disabled(model.isBusy || session?.hasMarkedText == true)
+      .overlay {
+        if items?.isEmpty == true {
+          Text(
+            query.isEmpty
+              ? text(.createADraftOrCollect)
+              : L10n.recordPanel(.noMatchingDrafts, language: language)
+          )
+          .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+        }
+      }
+      .task(id: filter) {
+        guard !filter.query.isEmpty else {
+          searchResult = nil
+          return
+        }
+        guard let matches = try? await filter.matches(in: listing), !Task.isCancelled else { return }
+        searchResult = (listing.id, matches)
+      }
+  }
+}
+
+private struct BufferDraftRows: View {
+  let model: RecordBufferDraftModel
+  let items: [BufferItemSummary]
+  let language: AppLanguage
+
+  var body: some View {
+    Table(items, selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
+      TableColumn(L10n.recordPanel(.draftList, language: language)) { item in
+        BufferDraftRow(item: item, model: model, language: language)
+      }
+    }
+    .tableColumnHeaders(.hidden)
+    .tableStyle(.inset(alternatesRowBackgrounds: false))
+    .scrollContentBackground(.hidden)
+  }
+}
+
+// Keep a fixed row per ID and observe the live preview only in the edited row.
+private struct BufferDraftRow: View {
+  let item: BufferItemSummary
+  let model: RecordBufferDraftModel
+  let language: AppLanguage
+
+  private func text(_ key: SurfaceText) -> String { L10n.surface(key, language: language) }
+
+  var body: some View {
+    if let buffer = model.buffers.first(where: { $0.id == item.id.bufferID })?.buffer {
+      let session = model.session
+      let preview = item.id == session?.entryID ? session?.summary?.preview : nil
+      VStack(alignment: .leading, spacing: 5) {
+        Text(item.state == .preparing ? text(.recognizing) : item.draftTitle(livePreview: preview, emptyTitle: text(.emptyDraft)))
+          .font(.callout.weight(.medium)).lineLimit(1)
+        Text(
+          L10n.bufferName(buffer, language: language) + " · "
+            + (item.suggestionCount > 0
+              ? text(.resultToReview)
+              : item.hasEdits
+                ? text(.edited)
+                : item.state != .ready ? text(.inProgress) : text(buffer.policy.draftLabel))
+            + (buffer.isEnabled ? "" : text(.disabledSuffix))
+        )
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
+      .padding(.vertical, 5)
+    }
+  }
+}
+
+private extension RecordBuffer.Policy {
+  var draftLabel: SurfaceText {
+    switch self {
+    case .stack: .stack
+    case .queue: .queue
+    case .set: .reusable
     }
   }
 }

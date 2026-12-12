@@ -7,6 +7,7 @@ import RillRecords
 public final class BufferEditingSession: Identifiable {
   public let id: UUID
   public let entryID: BufferEntryID
+  private let openedRevision: UInt64
   public fileprivate(set) var saved: BufferTextDraft
   public fileprivate(set) var text: String
   public var selection = BufferTextRange(location: 0)
@@ -16,11 +17,13 @@ public final class BufferEditingSession: Identifiable {
   init(id: UUID, entryID: BufferEntryID, draft: BufferTextDraft) {
     self.id = id
     self.entryID = entryID
+    openedRevision = draft.revision
     saved = draft
     text = draft.text
   }
 
   public var hasUnsavedChanges: Bool { text != saved.text }
+  fileprivate var needsListingRefresh: Bool { hasUnsavedChanges || openedRevision != saved.revision }
   private(set) var summary: BufferDraftSummary?
 
   func updateSummary() async {
@@ -43,15 +46,18 @@ struct BufferDraftSummary: Sendable, Equatable {
 }
 
 struct BufferDraftListing: Sendable {
-  typealias Groups = [RecordBufferID: [BufferItemSummary]]
   let id = UUID()
   let items: [BufferItemSummary]
-  let groups: Groups
+  let displayItems: [BufferItemSummary]
   private let positions: [BufferEntryID: Int]
 
-  init(_ items: [BufferItemSummary] = []) {
+  init(_ items: [BufferItemSummary] = [], buffers: [RecordBuffer] = []) {
     self.items = items
-    groups = Dictionary(grouping: items, by: { $0.id.bufferID })
+    let groups = Dictionary(grouping: items, by: { $0.id.bufferID })
+    displayItems = buffers.flatMap { buffer -> [BufferItemSummary] in
+      guard let entries = groups[buffer.id] else { return [] }
+      return buffer.policy == .stack ? entries.reversed() : entries
+    }
     positions = Dictionary(uniqueKeysWithValues: items.indices.map { (items[$0].id, $0) })
   }
 
@@ -60,8 +66,15 @@ struct BufferDraftListing: Sendable {
   }
 
   @concurrent
-  static func prepare(_ items: [BufferItemSummary]) async -> Self {
-    Self(items)
+  static func prepare(_ items: [BufferItemSummary], buffers: [RecordBuffer]) async -> Self {
+    Self(items, buffers: buffers)
+  }
+}
+
+extension BufferItemSummary {
+  func draftTitle(livePreview: String?, emptyTitle: String) -> String {
+    let title = livePreview ?? preview
+    return title.isEmpty ? emptyTitle : title
   }
 }
 
@@ -69,26 +82,32 @@ struct BufferDraftFilter: Sendable, Equatable {
   let listingID: UUID
   let query: String
   let editingID: BufferEntryID?
-  let livePreview: String?
+  let editingMatches: Bool?
   let emptyTitle: String
 
-  func title(for item: BufferItemSummary) -> String {
-    let preview = item.id == editingID ? livePreview ?? item.preview : item.preview
-    return preview.isEmpty ? emptyTitle : preview
+  init(listingID: UUID, query: String, editingID: BufferEntryID?, livePreview: String?, emptyTitle: String) {
+    self.listingID = listingID
+    self.query = query
+    self.editingID = query.isEmpty ? nil : editingID
+    self.emptyTitle = emptyTitle
+    // A new preview only changes the result when the edited row enters or leaves it.
+    editingMatches =
+      query.isEmpty
+      ? nil
+      : livePreview.map {
+        ($0.isEmpty ? emptyTitle : $0).localizedStandardContains(query)
+      }
   }
 
   @concurrent
-  func matches(in listing: BufferDraftListing) async throws -> BufferDraftListing.Groups {
+  func matches(in listing: BufferDraftListing) async throws -> [BufferItemSummary] {
     try Task.checkCancellation()
-    guard !query.isEmpty else { return listing.groups }
-    var groups: BufferDraftListing.Groups = [:]
-    for item in listing.items {
+    guard !query.isEmpty else { return listing.displayItems }
+    return try listing.displayItems.filter { item in
       try Task.checkCancellation()
-      if title(for: item).localizedStandardContains(query) {
-        groups[item.id.bufferID, default: []].append(item)
-      }
+      if item.id == editingID, let editingMatches { return editingMatches }
+      return item.draftTitle(livePreview: nil, emptyTitle: emptyTitle).localizedStandardContains(query)
     }
-    return groups
   }
 }
 
@@ -134,8 +153,8 @@ public final class RecordBufferDraftModel {
         do {
           for await snapshot in try await store.bufferStream() {
             guard !Task.isCancelled, let self else { break }
+            let reloadItems = self.listingRevision != snapshot.listingRevision || self.buffers != snapshot.buffers
             self.buffers = snapshot.buffers
-            let reloadItems = self.listingRevision != snapshot.listingRevision
             self.listingRevision = snapshot.listingRevision
             await self.refresh(reloadItems: reloadItems)
           }
@@ -175,7 +194,9 @@ public final class RecordBufferDraftModel {
 
   public func select(_ id: BufferEntryID) {
     guard (selectedID != id || session == nil), session?.hasMarkedText != true else { return }
-    perform {
+    // Saves to the active draft can leave its listing preview unchanged until
+    // selection moves. A read-only visit needs no catalog reload.
+    perform(reloadItems: listing[id] == nil || session?.needsListingRefresh == true) {
       try await self.flush()
       if let old = self.session { await self.store.closeBufferEditingSession(old.id) }
       self.selectedID = id
@@ -339,7 +360,7 @@ public final class RecordBufferDraftModel {
     guard !session.hasUnsavedChanges, !session.hasMarkedText else { throw BufferDraftError.changed }
   }
 
-  private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+  private func perform(reloadItems: Bool = true, _ operation: @escaping @MainActor () async throws -> Void) {
     guard !isBusy, !isClosed else { return }
     isBusy = true
     let precedingClose = closeTask
@@ -353,7 +374,7 @@ public final class RecordBufferDraftModel {
       }
       isBusy = false
       commandTask = nil
-      await refresh()
+      await refresh(reloadItems: reloadItems)
     }
   }
 
@@ -363,12 +384,15 @@ public final class RecordBufferDraftModel {
       if reloadItems {
         listingRequest &+= 1
         let request = listingRequest
-        let updated = await BufferDraftListing.prepare(try await store.bufferItems())
-        // A newer refresh may still be waiting for its read. Only a result
-        // already published (or a panel close) can supersede this one.
-        guard !isClosed, isVisible, request > appliedListingRequest else { return }
-        appliedListingRequest = request
-        listing = updated
+        let items = try await store.bufferItems()
+        let updated = await BufferDraftListing.prepare(items, buffers: buffers.map(\.buffer))
+        guard !isClosed, isVisible, !Task.isCancelled else { return }
+        // A newer listing may already be visible while its editor read is
+        // still pending. Finish this refresh against the latest listing too.
+        if request > appliedListingRequest {
+          appliedListingRequest = request
+          listing = updated
+        }
       }
       guard let session else {
         if let selectedID, !isBusy, let item = listing[selectedID], item.state == .ready, item.kind == .text {
@@ -387,7 +411,8 @@ public final class RecordBufferDraftModel {
       }
       guard !isBusy, saveTask == nil, !session.hasUnsavedChanges, !session.hasMarkedText,
         let draft = try await store.bufferDraft(for: session.entryID),
-        self.session === session, !isBusy, saveTask == nil,
+        !isClosed, isVisible, self.session === session, !isBusy, saveTask == nil,
+        draft.id != session.saved.id || draft.revision >= session.saved.revision,
         !session.hasUnsavedChanges, !session.hasMarkedText
       else { return }
       adopt(draft, in: session)
