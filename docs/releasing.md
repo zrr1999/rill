@@ -137,7 +137,7 @@ gh workflow run cd-release.yml --ref main -f tag=v1.2.3
 
 每天北京时间 02:47 检查 `main`。如果当前提交已经在更新清单中，跳过构建。否则将最近已合入的最高正式版补丁号加一，生成 `vX.Y.Z-nightly.YYYYMMDD.RUN_ID`（UTC 日期）。通过同样的测试、签名、公证和 DMG 检查后才推送该提交的标签，自动公开为 GitHub 预发布。正式版仍走 `release-publish` 人工审批。手动演练不会创建远端标签或更新清单。
 
-发布成功后，CD 将每条渠道的最新项目合并到 `updates` 分支的 `appcast.xml`。稳定版项目不带渠道，选择每夜版时 Sparkle 同时考虑标记为 `nightly` 的项目。构建号采用提交计数的两倍，正式版再加一，确保同一提交的正式版能覆盖每夜版。发布失败时可重跑原发布作业，已有的远端附件必须与原件一致。若版本已公开但清单写入失败，在干净的 `main` 检出中核验原始附件及其摘要，再用 `python3 -I scripts/sparkle_feed.py publish /path/to/appcast.xml` 补发清单。
+发布成功后，CD 将每条渠道的最新项目合并到 `updates` 分支的 `appcast.xml`。稳定版项目不带渠道，选择每日版时 Sparkle 同时考虑标记为 `nightly` 的项目。构建号采用提交计数的两倍，正式版再加一，确保同一提交的正式版能覆盖每日版。发布失败时可重跑原发布作业，已有的远端附件必须与原件一致。若版本已公开但清单写入失败，在干净的 `main` 检出中核验原始附件及其摘要，再用 `python3 -I scripts/sparkle_feed.py publish /path/to/appcast.xml` 补发清单。
 
 ### 维护者本机准备草稿
 
