@@ -1297,10 +1297,8 @@ private enum AppContainerFactory {
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
       privacyRunGate: privacyRunGate,
-      workflowProvider: {
-        await MainActor.run {
-          bridge.enabledWorkflows(for: .hotkey)
-        }
+      workflowProvider: { () async throws(RecordingStartFailure) in
+        try await bridge.recordingWorkflows()
       },
       privacyContextProvider: {
         await platform.contextProvider.capturePrivacyContext()
@@ -2600,6 +2598,11 @@ enum CloudPrivacyConfirmationCopy {
 @MainActor
 final class WorkflowSelectionBridge {
   weak var model: AppModel?
+
+  func recordingWorkflows() throws(RecordingStartFailure) -> [WorkflowDefinition] {
+    guard let model else { throw .workflowUnavailable }
+    return try model.recordingWorkflows()
+  }
 
   func enabledWorkflows(for trigger: TriggerBinding) -> [WorkflowDefinition] {
     model?.executionWorkflows(for: trigger) ?? []

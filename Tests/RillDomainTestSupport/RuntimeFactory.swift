@@ -64,7 +64,7 @@ public func makeTestRecordingSessionManager(
   eventBus: EventBus,
   diagnostics: DiagnosticsRecorder? = nil,
   privacyRunGate: PrivacyRunGate? = nil,
-  workflowProvider: @escaping @Sendable () async -> [WorkflowDefinition],
+  workflowProvider: @escaping @Sendable () async throws(RecordingStartFailure) -> [WorkflowDefinition],
   privacyContextProvider: (@Sendable () async -> ContextSnapshot)? = nil,
   authorizedContextProvider: (@Sendable (PrivacyPolicyDecision) async -> ContextSnapshot)? = nil,
   focusIdentitySampleProvider: @escaping @Sendable () async -> FocusPrivacyIdentitySample = {

@@ -75,13 +75,36 @@ public struct LiveSubtitleOverlay: View {
 
   private var surface: some View {
     Group {
-      if expandedLayout {
+      if let reason = snapshot.startFailure {
+        recordingStartFailure(reason)
+      } else if expandedLayout {
         expandedBody
       } else {
         compactBody
       }
     }
     .rillGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+  }
+
+  private func recordingStartFailure(_ reason: RecordingStartFailure) -> some View {
+    let title = L10n.overlayText(.recordingStartFailureTitle, language: language)
+    let detail = L10n.recordingStartFailure(reason).string(for: language)
+    return HStack(alignment: .top, spacing: 10) {
+      Image(systemName: RillSystemSymbol.exclamationmarkCircleFill.rawValue)
+        .font(.title2)
+        .foregroundStyle(.red)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.headline)
+        Text(detail).font(.callout)
+      }
+    }
+    .padding(.horizontal, 16)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+    .onChange(of: snapshot.runID, initial: true) {
+      AccessibilityNotification.Announcement("\(title). \(detail)").post()
+    }
   }
 
   private var compactBody: some View {
@@ -428,7 +451,8 @@ public enum LiveSubtitlePresentationPolicy {
   static let standardLiveTextPreservesLatestContent = true
 
   public static func usesExpandedLayout(_ snapshot: LiveSubtitleSnapshot) -> Bool {
-    snapshot.livePreviewPlacement == .overlay
+    if snapshot.startFailure != nil { return true }
+    return snapshot.livePreviewPlacement == .overlay
       && isAudioCaptureActive(phase: snapshot.phase)
       && !snapshot.displayText.isEmpty
   }

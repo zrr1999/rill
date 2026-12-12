@@ -441,6 +441,15 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for language in AppLanguage.allCases {
       for dark in [false, true] {
+        for reason in [RecordingStartFailure.missingAPIKey, .inaccessibleAPIKey] {
+          let snapshot = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: reason)
+          try await render(
+            LiveSubtitleOverlay(snapshot: snapshot, language: language, includesShadow: false),
+            size: NSSize(
+              width: LiveSubtitleOverlayMetrics.expandedSurfaceWidth, height: LiveSubtitleOverlayMetrics.expandedSurfaceHeight),
+            dark: dark, language: language, floating: true,
+            to: output.appendingPathComponent("recording-\(reason.rawValue)-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+        }
         let snapshots = [8.0, 360_000, 52, 58].map { elapsed in
           LiveSubtitleSnapshot(
             runID: UUID(), phase: .recording,
@@ -770,6 +779,10 @@ final class UIRenderEvidenceTests: XCTestCase {
     if expectsSheet {
       try await Task.sleep(for: .milliseconds(450))
       XCTAssertNotNil(window.attachedSheet)
+    } else if floating && environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+      // Let the borderless panel register with WindowServer and finish its
+      // glass entrance before asking ScreenCaptureKit for that window.
+      try await Task.sleep(for: .milliseconds(450))
     }
     window.layoutIfNeeded()
     view.layoutSubtreeIfNeeded()

@@ -23,7 +23,8 @@ extension VoiceRunModel {
       return current != nil || snapshot != nil
     }
     return current.runID != snapshot.runID || current.workflow != snapshot.workflow
-      || current.phase != snapshot.phase || current.confirmedText != snapshot.confirmedText
+      || current.phase != snapshot.phase || current.startFailure != snapshot.startFailure
+      || current.confirmedText != snapshot.confirmedText
       || current.hypothesisText != snapshot.hypothesisText
       || current.statusText != snapshot.statusText || current.providerID != snapshot.providerID
       || current.networkUsage != snapshot.networkUsage
@@ -138,7 +139,9 @@ extension VoiceRunModel {
       if shouldUpdateLiveSubtitleSnapshot(snapshot) {
         applyCurrentCaptureLiveSubtitleSnapshot(snapshot)
         refreshLiveSubtitlePresentation()
-        if snapshot.phase == .failed {
+        if snapshot.startFailure != nil {
+          scheduleLiveSubtitleHide(after: .seconds(5))
+        } else if snapshot.phase == .failed {
           scheduleLiveSubtitleHide()
         } else if snapshot.phase == .preparing {
           scheduleLiveSubtitleHide(after: liveSubtitlePreparingHideDelay)
@@ -207,8 +210,11 @@ extension VoiceRunModel {
 extension VoiceRunModel {
   func scheduleLiveSubtitleHide(after delay: Duration = .seconds(1)) {
     guard !settings.hasBegunApplicationShutdown,
-      let runID = currentCaptureLiveSubtitleSnapshot?.runID
+      let snapshot = currentCaptureLiveSubtitleSnapshot,
+      // An older background run finishing must not shorten the reading time.
+      snapshot.startFailure == nil || pendingLiveSubtitleHideTask == nil
     else { return }
+    let runID = snapshot.runID
     cancelLiveSubtitleHide()
     let wait = waitForLiveSubtitleHide
     pendingLiveSubtitleHideTask = Task { @MainActor [weak self, wait] in

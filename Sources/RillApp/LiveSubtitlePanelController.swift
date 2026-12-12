@@ -348,6 +348,7 @@ final class LiveSubtitlePanelController {
 
     let isNewRun = visibleRunID != snapshot.runID || !panel.isVisible
     guard isNewRun || presentationDidChange else { return }
+    panel.ignoresMouseEvents = snapshot.startFailure != nil
     let visibleFrame = isNewRun ? visibleFrameResolver() : currentVisibleFrame
     let surfaceSize = LiveSubtitlePanelGeometry.constrainedSurfaceSize(
       LiveSubtitlePanelGeometry.preferredSurfaceSize(
