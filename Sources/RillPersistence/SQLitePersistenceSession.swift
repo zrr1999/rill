@@ -276,13 +276,6 @@ struct SQLitePersistenceSession {
         }
         return .legacyClipboard(metadata: metadata, imageBlobs: [])
       }
-    } catch let error as SQLitePersistenceError {
-      switch error {
-      case .clipboardPersistenceUnavailable:
-        throw error
-      default:
-        throw SQLitePersistenceError.clipboardPersistenceUnavailable
-      }
     } catch {
       throw SQLitePersistenceError.clipboardPersistenceUnavailable
     }
