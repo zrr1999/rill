@@ -19,6 +19,7 @@ public final class RimeSyncReplica: ICloudSyncReplica {
 
   private let exchange: RimeDictionaryExchange
   private let helper: URL
+  var waitForExport: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(100)) }
   private nonisolated static let suffix = ".userdb.txt"
   private nonisolated static let limit = 64 * 1_024 * 1_024
   private var snapshots: [String: (URL, String)] = [:]
@@ -37,7 +38,6 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   public func finish() async throws {
     guard exchange.hasRequest else { return }
     try await refresh()
-    if exchange.hasRequest { throw ICloudSyncError.waitingForInputMethod }
   }
 
   @concurrent
@@ -62,6 +62,20 @@ public final class RimeSyncReplica: ICloudSyncReplica {
         guard process.terminationStatus == 0 else { throw ICloudSyncError.notReady }
       }
     }
+    try await Self.waitForRefresh(exchange, pause: waitForExport)
+  }
+
+  // Posting the notification does not finish the export. The input method removes
+  // the request after the dictionary is ready. Avoid racing its nonblocking lock.
+  @concurrent
+  private static func waitForRefresh(_ exchange: RimeDictionaryExchange, pause: @Sendable () async throws -> Void) async throws {
+    for _ in 0..<50 {
+      try Task.checkCancellation()
+      guard exchange.hasRequest else { return }
+      try await pause()
+    }
+    try Task.checkCancellation()
+    if exchange.hasRequest { throw ICloudSyncError.waitingForInputMethod }
   }
 
   public func index() async throws -> [String: String] {
