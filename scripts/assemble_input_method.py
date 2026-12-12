@@ -146,7 +146,8 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleIdentifier": identifier, "CFBundleName": "Rill", "CFBundleDisplayName": "Rill",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
-        "CFBundleVersion": "3", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        # Increment for input method updates independently of the host application's build.
+        "CFBundleVersion": "4", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",

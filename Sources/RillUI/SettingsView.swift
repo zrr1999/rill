@@ -180,7 +180,13 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
-          if let input = model.inputMethod { InputMethodSettingsView(input: input, language: model.settings.language) }
+          if let input = model.inputMethod {
+            InputMethodSettingsView(
+              input: input, language: model.settings.language,
+              keyboardFocus: $focusedSettingsSection, accessibilityFocus: $accessibilityFocusedSettingsSection
+            )
+            .id(SettingsSection.inputMethod)
+          }
         case .models:
           Section { speechEngineSection }
           Section { decisionProviderSettingsSection }

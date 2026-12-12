@@ -8929,6 +8929,57 @@
         }
       }
     },
+    "inputMethod.changes.dictionarySync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync the words Rime learns and how often you use them across Macs with iCloud."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 iCloud 在多台 Mac 间同步 Rime 学到的词和词频。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes Rime 1.18.0 for typing and OpenCC 1.4.2 for Chinese character conversion."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入引擎升级至 Rime 1.18.0，繁简转换使用 OpenCC 1.4.2。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshes the Rill icon in the macOS input menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新了 macOS 输入法菜单中的 Rill 图标。"
+          }
+        }
+      }
+    },
     "inputMethod.chooseApps": {
       "extractionState": "manual",
       "localizations": {
@@ -9587,6 +9638,108 @@
         }
       }
     },
+    "inputMethod.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Component"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新组件"
+          }
+        }
+      }
+    },
+    "inputMethod.updateCompleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input method updated. Your settings and dictionary were preserved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法组件已更新，配置与词库已保留。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your settings and dictionary will be kept. If the input method is running, switch input sources and quit RillInputMethod in Activity Monitor."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新会保留配置和词库。若输入法正在运行，请先切换输入源，再到活动监视器退出 RillInputMethod。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateLater": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind Me Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后提醒"
+          }
+        }
+      }
+    },
+    "inputMethod.updateNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Method Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法有更新"
+          }
+        }
+      }
+    },
+    "inputMethod.updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新…"
+          }
+        }
+      }
+    },
     "inputMethodAppearance.title": {
       "extractionState": "manual",
       "localizations": {
@@ -9974,6 +10127,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "组件已安装，等待系统识别；请注销并重新登录。"
+          }
+        }
+      }
+    },
+    "inputMethodState.updateAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new input method component is available. Updating keeps your settings and dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新版输入法组件可用。更新会保留现有配置与词库。"
           }
         }
       }

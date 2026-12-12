@@ -10,6 +10,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
   case input
   case voiceAssistant
   case recordPanel
+  case inputMethod
   case vocabulary
   case language
   case privacy
@@ -29,6 +30,8 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
       L10n.text(.settingsLanguage, language: language)
     case .recordPanel:
       L10n.text(.settingsRecordPanel, language: language)
+    case .inputMethod:
+      L10n.inputMethod(.sectionTitle, language: language)
     case .permissions:
       L10n.text(.permissions, language: language)
     case .privacy:
@@ -58,6 +61,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case .diagnostics: RillSystemSymbol.stethoscope.rawValue
     case .language: RillSystemSymbol.globe.rawValue
     case .recordPanel: RillSystemSymbol.docOnClipboard.rawValue
+    case .inputMethod: RillSystemSymbol.arrowClockwiseCircle.rawValue
     case .permissions: RillSystemSymbol.lockShield.rawValue
     case .privacy: RillSystemSymbol.handRaised.rawValue
     case .storage: RillSystemSymbol.externaldrive.rawValue
@@ -84,6 +88,8 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
       "language interface locale 语言 界面 中文 english"
     case .recordPanel:
       "clipboard capture history panel shortcut hotkey double command 剪贴板 剪切板 捕获 历史 面板 快捷键 双击 开启 关闭"
+    case .inputMethod:
+      "rime input method ime update component 输入法 更新组件 词库"
     case .permissions:
       "permissions microphone accessibility privacy system 权限 麦克风 辅助功能"
     case .privacy:
@@ -114,7 +120,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
   var sections: [SettingsSection] {
     switch self {
     case .general: [.language]
-    case .input: [.input, .voiceAssistant, .recordPanel]
+    case .input: [.input, .voiceAssistant, .recordPanel, .inputMethod]
     case .models: [.speech, .decision, .llm, .tts]
     case .vocabulary: [.vocabulary, .contextMemory]
     case .privacy: [.permissions, .privacy]
@@ -138,7 +144,7 @@ extension SettingsSection {
   var pane: SettingsPane {
     switch self {
     case .language: .general
-    case .input, .recordPanel, .voiceAssistant: .input
+    case .input, .recordPanel, .voiceAssistant, .inputMethod: .input
     case .speech, .decision, .llm, .tts: .models
     case .vocabulary, .contextMemory: .vocabulary
     case .permissions, .privacy: .privacy

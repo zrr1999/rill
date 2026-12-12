@@ -3,9 +3,70 @@ import Carbon
 import RillCore
 import SwiftUI
 
+struct InputMethodUpdateButton: View {
+  let model: AppModel
+  let open: () -> Void
+
+  var body: some View {
+    if model.inputMethod?.hasComponentUpdate == true && !model.isApplicationShuttingDown {
+      Button(action: open) {
+        Label(L10n.inputMethod(.updateNotice, language: model.settings.language), systemImage: RillSystemSymbol.arrowClockwiseCircle.rawValue)
+      }
+      .accessibilityIdentifier("input-method-update-notice")
+    }
+  }
+}
+
+struct InputMethodUpdatePrompt: View {
+  let input: InputMethodFeatureModel
+  let language: AppLanguage
+  let showProgress: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: RillSpacing.panel) {
+      Label(L10n.inputMethod(.updateNotice, language: language), systemImage: RillSystemSymbol.arrowClockwiseCircle.rawValue)
+        .font(.title2.weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+      if case .updateAvailable(let installed, let bundled) = input.installationState {
+        ForEach(L10n.inputMethodChanges(from: installed, through: bundled, language: language), id: \.self) { change in
+          Label(change, systemImage: RillSystemSymbol.checkmarkCircle.rawValue)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      Text(L10n.inputMethod(.updateHelp, language: language))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack {
+        Spacer()
+        Button(L10n.inputMethod(.updateLater, language: language)) {
+          input.remindOnNextLaunch()
+        }
+        .keyboardShortcut(.cancelAction)
+        .accessibilityIdentifier("input-method-update-later")
+        Button(L10n.inputMethod(.update, language: language)) {
+          input.remindOnNextLaunch()
+          showProgress()
+          Task {
+            guard input.hasComponentUpdate else { return }
+            await input.installInputMethod()
+          }
+        }
+        .keyboardShortcut(.defaultAction)
+        .accessibilityIdentifier("input-method-update-now")
+      }
+    }
+    .padding(RillSpacing.section)
+    .frame(width: 424)
+    .fixedSize(horizontal: false, vertical: true)
+    .accessibilityIdentifier("input-method-update-prompt")
+  }
+}
+
 struct InputMethodSettingsView: View {
   @Bindable var input: InputMethodFeatureModel
   var language: AppLanguage
+  let keyboardFocus: FocusState<SettingsSection?>.Binding
+  let accessibilityFocus: AccessibilityFocusState<SettingsSection?>.Binding
 
   private func applicationName(_ identifier: String) -> String {
     NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)?.deletingPathExtension()
@@ -18,14 +79,13 @@ struct InputMethodSettingsView: View {
         .font(.caption).foregroundStyle(.secondary)
       Text(L10n.inputMethodState(input.installationState, language: language))
         .accessibilityIdentifier("input-method-installation-state")
-      Button(
-        L10n.inputMethod(
-          input.isInstalling
-            ? .installing : (input.installationState == .notInstalled ? .install : .repair),
-          language: language)
-      ) {
+      Button(L10n.inputMethod(input.installationAction, language: language)) {
         Task { await input.installInputMethod() }
-      }.disabled(input.isInstalling)
+      }
+      .disabled(input.isInstalling)
+      .focused(keyboardFocus, equals: .inputMethod)
+      .accessibilityFocused(accessibilityFocus, equals: .inputMethod)
+      .accessibilityIdentifier("input-method-install")
       if input.installationState == .notInstalled {
         Button(L10n.inputMethod(.importProfile, language: language)) {
           let panel = NSOpenPanel()

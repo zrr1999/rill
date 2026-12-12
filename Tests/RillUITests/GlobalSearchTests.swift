@@ -19,6 +19,7 @@ final class GlobalSearchIndexTests: XCTestCase {
         .input,
         .voiceAssistant,
         .recordPanel,
+        .inputMethod,
         .vocabulary,
         .language,
         .privacy,

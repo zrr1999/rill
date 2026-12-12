@@ -4,6 +4,7 @@ import RillInputMethodContracts
 
 enum InputMethodText: CaseIterable {
   case description, install, repair, installing, importProfile, importNotice, importPanel
+  case update, updating, updateNotice, updateLater, updateHelp
   case activationHelp, openSettings, sectionTitle, learnFromTyping, learnNotice, chooseApps
   case remove, confirm, ignore, confirmed, revokeVocabulary, deleteSuggestion, clearPending
 }
@@ -42,6 +43,11 @@ extension L10n {
     switch key {
     case .description: return catalogString("inputMethod.description", language: language)
     case .install: return catalogString("inputMethod.install", language: language)
+    case .update: return catalogString("inputMethod.update", language: language)
+    case .updating: return catalogString("inputMethod.updating", language: language)
+    case .updateNotice: return catalogString("inputMethod.updateNotice", language: language)
+    case .updateLater: return catalogString("inputMethod.updateLater", language: language)
+    case .updateHelp: return catalogString("inputMethod.updateHelp", language: language)
     case .repair: return catalogString("inputMethod.repair", language: language)
     case .installing: return catalogString("inputMethod.installing", language: language)
     case .importProfile: return catalogString("inputMethod.importProfile", language: language)
@@ -63,6 +69,18 @@ extension L10n {
     }
   }
 
+  static func inputMethodChanges(from installed: UInt, through bundled: UInt, language: AppLanguage) -> [String] {
+    let changes: [(build: UInt, key: String)] = [
+      (4, "inputMethod.changes.dictionarySync"),
+      (4, "inputMethod.changes.engine"),
+      (3, "inputMethod.changes.icon"),
+    ]
+    return changes.compactMap { change in
+      guard installed < change.build, change.build <= bundled else { return nil }
+      return catalogString(change.key, language: language)
+    }
+  }
+
   public static func inputMethodSuggestionDetail(
     count: Int, applications: String, language: AppLanguage
   ) -> String {
@@ -75,6 +93,7 @@ extension L10n {
     switch state {
     case .notInstalled: return catalogString("inputMethodState.notInstalled", language: language)
     case .needsRepair: return catalogString("inputMethodState.needsRepair", language: language)
+    case .updateAvailable: return catalogString("inputMethodState.updateAvailable", language: language)
     case .registrationPending: return catalogString("inputMethodState.registrationPending", language: language)
     case .registered: return catalogString("inputMethodState.registered", language: language)
     case .enabled: return catalogString("inputMethodState.enabled", language: language)

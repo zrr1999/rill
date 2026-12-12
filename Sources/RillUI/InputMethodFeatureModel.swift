@@ -15,6 +15,27 @@ public final class InputMethodFeatureModel {
   public private(set) var isReady = false
   public private(set) var isInstalling = false
   public private(set) var installationState: InputMethodInstallationState = .notInstalled
+  private var deferredUpdate: InputMethodInstallationState?
+  var hasComponentUpdate: Bool {
+    if case .updateAvailable = installationState { return true }
+    return false
+  }
+
+  var shouldPromptForUpdate: Bool {
+    hasComponentUpdate && !isInstalling && !stopped && deferredUpdate != installationState
+  }
+
+  func remindOnNextLaunch() {
+    if hasComponentUpdate { deferredUpdate = installationState }
+  }
+
+  var installationAction: InputMethodText {
+    switch installationState {
+    case .notInstalled: isInstalling ? .installing : .install
+    case .updateAvailable: isInstalling ? .updating : .update
+    default: isInstalling ? .installing : .repair
+    }
+  }
   public private(set) var status: LocalizedStringResource?
   public private(set) var error: LocalizedStringResource?
   private let settings: any SettingsStore
@@ -188,6 +209,13 @@ public final class InputMethodFeatureModel {
 
   public func installInputMethod(importing directory: URL? = nil) async {
     guard !isInstalling, !stopped else { return }
+    let updating = hasComponentUpdate
+    if updating {
+      let offered = installationState
+      refreshInstallationState()
+      guard installationState == offered else { return }
+      remindOnNextLaunch()
+    }
     isInstalling = true
     status = nil
     error = nil
@@ -198,7 +226,7 @@ public final class InputMethodFeatureModel {
     }
     do {
       try await install(directory)
-      status = L10n.resource("inputMethod.installationCompleted")
+      status = updating ? L10n.resource("inputMethod.updateCompleted") : L10n.resource("inputMethod.installationCompleted")
     } catch { self.error = L10n.inputMethodInstallationError(error) }
   }
 

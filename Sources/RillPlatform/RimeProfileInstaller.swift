@@ -25,13 +25,23 @@ public struct RimeProfileInstaller: Sendable {
     let hasProfile = files.fileExists(atPath: dataDirectory.path)
     let hasApplication = files.fileExists(atPath: application.path)
     guard hasProfile || hasApplication else { return .notInstalled }
-    guard hasProfile, hasApplication,
-      let data = try? Data(contentsOf: application.appendingPathComponent("Contents/Info.plist")),
+    guard hasProfile, hasApplication, let installed = componentBuild(at: application) else { return .needsRepair }
+    if let bundled = componentBuild(at: helperBundle), bundled > installed {
+      return .updateAvailable(installed: installed, bundled: bundled)
+    }
+    return InputMethodRegistration.state()
+  }
+
+  // Read the current file after an atomic replacement. Bundle can cache the previous Info.plist.
+  private func componentBuild(at bundle: URL) -> UInt? {
+    guard FileManager.default.isExecutableFile(atPath: bundle.appendingPathComponent("Contents/MacOS/RillInputMethod").path),
+      let data = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist")),
       let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
         as? [String: Any],
-      info["CFBundleIdentifier"] as? String == InputMethodPaths.bundleIdentifier
-    else { return .needsRepair }
-    return InputMethodRegistration.state()
+      info["CFBundleIdentifier"] as? String == InputMethodPaths.bundleIdentifier,
+      let build = info["CFBundleVersion"] as? String
+    else { return nil }
+    return UInt(build)
   }
 
   @MainActor

@@ -6,6 +6,8 @@ Rill uses a separate InputMethodKit app with the pinned Rime 1.18.0 engine, Lua,
 
 ## Build and package
 
+The installed input method has its own integer `CFBundleVersion`. When a component change needs to reach existing installations, increment it in [the assembly script](../scripts/assemble_input_method.py) and add its localized changes to `L10n.inputMethodChanges` and the string catalog. The update sheet includes changes after the installed build through the bundled build. A host version change alone never triggers the sheet.
+
 Run `mise run package:smoke` to validate the complete package, or use the local assembly commands in [CONTRIBUTING.md](../CONTRIBUTING.md). The assembled Rill app contains `Contents/Helpers/RillInputMethod.app`; signing covers nested libraries and helpers before the outer app. Ad-hoc builds cannot validate an authorized learning connection.
 
 The bundle identifier is `dev.zrr.inputmethod.Rill`; the literal `.inputmethod.` segment is required for macOS discovery. The selectable mode is the same identifier with `.Hans` appended. Keep the packaged plist, IMK server and IPC signature identity aligned through `InputMethodPaths`. The old `dev.zrr.Rill.InputMethod` identifier is only used to detect a running legacy component before repair.

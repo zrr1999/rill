@@ -146,6 +146,46 @@ struct RimeProfileInstallerTests {
     #expect(!FileManager.default.fileExists(atPath: fixture.application.path))
   }
 
+  @MainActor
+  @Test func updateDetectionRereadsTheReplacedComponentAndPreservesUserData() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let installer = RimeProfileInstaller(
+      helperBundle: fixture.helper, dataDirectory: fixture.destination, application: fixture.application)
+    func component(_ url: URL, _ build: String) throws {
+      let contents = url.appendingPathComponent("Contents")
+      let binary = contents.appendingPathComponent("MacOS/RillInputMethod")
+      try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data().write(to: binary)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+      let info = ["CFBundleVersion": build, "CFBundleShortVersionString": "0.1.0", "CFBundleIdentifier": InputMethodPaths.bundleIdentifier]
+      try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+    }
+
+    try component(fixture.helper, "10")
+    #expect(installer.installationState() == .notInstalled)
+    try component(fixture.application, "9")
+    #expect(installer.installationState() == .needsRepair)
+    try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+    try fixture.databaseBytes.write(to: fixture.destination.appendingPathComponent("personal.userdb"))
+    let before = try RimeProfileInstaller.fingerprints(fixture.destination)
+    #expect(installer.installationState() == .updateAvailable(installed: 9, bundled: 10))
+    #expect(throws: InputMethodRegistrationError.self) {
+      try InputMethodRegistration.register(
+        fixture.application, registerSource: { _ in 0 }, queryState: { installer.installationState() })
+    }
+    try await installer.prepareInstallation(
+      importing: nil, to: fixture.destination, application: fixture.application,
+      inputMethodIsStopped: { true })
+    #expect(try RimeProfileInstaller.fingerprints(fixture.destination) == before)
+    #expect(installer.installationState() == InputMethodRegistration.state())
+
+    try component(fixture.application, "11")
+    #expect(installer.installationState() == InputMethodRegistration.state())
+    try component(fixture.application, "invalid")
+    #expect(installer.installationState() == .needsRepair)
+  }
+
   @Test func repairReplacesOnlyTheComponentWhileSquirrelIsRunning() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
