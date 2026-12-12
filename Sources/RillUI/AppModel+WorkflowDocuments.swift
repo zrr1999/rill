@@ -138,17 +138,13 @@ extension AppModel {
   }
 
   public func importWorkflowFile(from url: URL) async -> URL? {
-    guard let workflowFileStore else { return nil }
+    guard let workflowFileStore, !hasBegunApplicationShutdown, !Task.isCancelled else { return nil }
     do {
-      let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-      guard properties.isRegularFile == true, properties.isSymbolicLink != true
-      else {
-        throw WorkflowFileStoreError.unsupportedFile
-      }
-      guard properties.fileSize ?? 0 <= 1_048_576 else { throw WorkflowFileStoreError.fileTooLarge }
-      let document = try workflowFileStore.decodeDocument(String(contentsOf: url, encoding: .utf8))
-      return await workflowFileForEditing(document.workflow, duplicate: true)
+      let workflow = try await workflowFileStore.readWorkflowForImport(from: url)
+      guard !Task.isCancelled else { return nil }
+      return await workflowFileForEditing(workflow, duplicate: true)
     } catch {
+      guard !hasBegunApplicationShutdown, !Task.isCancelled else { return nil }
       self.workflowLibrary.workflowLibraryErrorPresentation = { language in
         return L10n.workflowFileFailureDetail(error, language: language)
       }
@@ -183,5 +179,17 @@ extension AppModel {
         self.lastFailureResource = L10n.modelServiceFailure(error) ?? L10n.resource("surface.theWorkflowCouldNotFinish")
       }
     }
+  }
+}
+
+private extension WorkflowFileStore {
+  @concurrent
+  func readWorkflowForImport(from url: URL) async throws -> WorkflowDefinition {
+    let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+    guard properties.isRegularFile == true, properties.isSymbolicLink != true else { throw WorkflowFileStoreError.unsupportedFile }
+    guard properties.fileSize ?? 0 <= 1_048_576 else { throw WorkflowFileStoreError.fileTooLarge }
+    let source = try String(contentsOf: url, encoding: .utf8)
+    try Task.checkCancellation()
+    return try decodeDocument(source).workflow
   }
 }

@@ -8,6 +8,39 @@ import Testing
 @MainActor
 struct WorkflowTextFileTests {
   @Test(arguments: [false, true])
+  func importingDecodesOffTheMainThreadAndHonorsCancellationBeforeSaving(cancel: Bool) async throws {
+    let store = UITestWorkflowFileStore(onDecode: {
+      #expect(!Thread.isMainThread)
+      if cancel { withUnsafeCurrentTask { $0?.cancel() } }
+    })
+    let model = makeHarness(settingsStore: UITestSettingsStore(), workflowFileStore: store).model
+    await model.waitForInitialVoiceConfiguration()
+    let originalURL = try #require(await model.newWorkflowFile())
+    let source = try await store.readSource(at: originalURL)
+    let original = try WorkflowDocumentCodec().decode(source)
+    let external = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".toml")
+    defer { try? FileManager.default.removeItem(at: external) }
+    try source.write(to: external, atomically: true, encoding: .utf8)
+    let task = Task { await model.importWorkflowFile(from: external) }
+    let destination = await task.value
+    let records = await store.records()
+    if cancel {
+      #expect(task.isCancelled)
+      #expect(destination == nil)
+      #expect(records.count == 1)
+      #expect(model.workflowLibrary.workflowLibraryError == nil)
+    } else {
+      let copy = try #require(records.first { $0.fileURL == destination })
+      #expect(copy.workflow.id != original.workflow.id)
+      #expect(copy.workflow.plan == original.workflow.plan)
+      #expect(!copy.isEnabled)
+    }
+    #expect(try String(contentsOf: external, encoding: .utf8) == source)
+    await model.stopSettingsReadTasksForApplicationShutdown()
+    await model.flushPendingPersistenceWrites()
+  }
+
+  @Test(arguments: [false, true])
   func workflowSelectionSurvivesRestart(fileBackedCleanup: Bool) async throws {
     let workflows = try BuiltinWorkflowCatalog().manifest().workflows
     let cleanup = try #require(workflows.first { $0.titleKey == .smartCleanup })
