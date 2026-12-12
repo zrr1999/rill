@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-10-11
+Last updated: 2026-12-12
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -9,6 +9,8 @@ This notice describes the data behavior of the current Rill build. It is a techn
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
+
+After these checks, passive capture inspects new clipboard text on this Mac for common API key, access token and private key formats. A match skips the entire copy for history and pending output, leaving the system clipboard unchanged. Detection sends no data over the network and logs no matched text. It can miss secrets or skip ordinary text. It does not inspect image pixels, file contents, existing records or text explicitly submitted to a workflow.
 
 Global-search and quick-panel keyword, pinyin, and approximate text matching run locally on stored records. Folded text and pinyin stay in a capacity-bounded memory cache; this fast path adds no persistent index, downloads no model, and sends no queries or records to an external service.
 
@@ -91,7 +93,7 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 
 # Rill 技术隐私与数据流说明
 
-更新日期：2026-09-25
+更新日期：2026-12-12
 
 本文说明当前 Rill 构建的数据行为，是面向产品的技术披露；它不替代未来分发渠道可能要求的正式法律隐私政策。
 
@@ -100,6 +102,8 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认关闭；开启后，本地麦克风、VAD 和 ASR 路径会持续工作，直到用户停止监听。仅预加载模型不会占用麦克风。根据工作流和隐私设置，它还可能处理选中文本、已保存的剪贴板条目、作用域词汇、工作流配置、投递结果，以及不含正文的诊断与运行收据元数据。
 
 剪贴板监听可捕获策略允许的文本、图片和复制文件引用。遇到 Secure Input、未知焦点边界、已配置的敏感 App、受保护的粘贴板类型或明确的捕获排除标签时，Rill 会采用 fail-closed 策略跳过捕获。
+
+通过上述检查后，自动采集会在本机检查新复制的文本。发现常见的 API 密钥、访问令牌或私钥格式时，整条复制都不会进入历史和待发区，系统剪贴板保持不变。检测过程不联网，也不把匹配到的正文写入日志。格式检测可能漏判或误判，检查范围不包括图片内容、文件正文、已有记录和主动提交给工作流的文本。
 
 快捷面板在本机对已保存记录执行关键词、拼音和近似文字匹配。规范化正文与拼音数据只在有容量上限的内存缓存中保留；这条快速检索路径不新增持久化搜索索引、不下载搜索模型，也不向外部服务发送查询或记录。
 

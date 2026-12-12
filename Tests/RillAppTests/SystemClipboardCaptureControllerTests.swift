@@ -290,6 +290,56 @@ struct ClipboardCaptureLatencyTests {
   }
 
   @Test
+  func skipsUnmarkedCredentialsWithoutChangingThePasteboardOrSavingThem() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("history.sqlite")
+    let protector = try AESGCMDataProtector(key: Data(repeating: 0x39, count: AESGCMDataProtector.keyByteCount))
+    let store = RecordStore(persistence: try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector))
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let controller = makeController(pasteboard: SystemClipboardPort(pasteboard: pasteboard), store: store)
+    await controller.start(initialClipboardCaptureEnabled: true)
+    await controller.testingStopExternalClipboardMonitor()
+
+    let text = "备注\nexport OPENAI_API_KEY=sk-proj-" + String(repeating: "a7", count: 20)
+    pasteboard.clearContents()
+    #expect(pasteboard.setString(text, forType: .string))
+    let copied = pasteboard.changeCount
+    await controller.testingPollExternalClipboardIfNeeded()
+    #expect(pasteboard.changeCount == copied)
+    #expect(pasteboard.string(forType: .string) == text)
+    #expect(try await store.catalogSnapshot().records.isEmpty)
+
+    pasteboard.clearContents()
+    #expect(pasteboard.setString("next copy", forType: .string))
+    await controller.testingPollExternalClipboardIfNeeded()
+    await controller.stop()
+
+    let reopened = RecordStore(persistence: try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector))
+    #expect(try await reopened.snapshot().records.map(\.record.payload) == [.text("next copy")])
+    let entries = try await reopened.entries(in: RecordBuffer.clipboardID)
+    #expect(entries.count == 1)
+    #expect(try await reopened.beginBufferOutput().record.payload == .text("next copy"))
+  }
+
+  @Test
+  func discardsTheWholeCopyWhenARetryRevealsASecret() async throws {
+    let (controller, pasteboard, store) = await makeHarness()
+    pasteboard.failedReadsRemaining = 1
+    let text = "Bearer " + String(repeating: "a7", count: 16)
+    pasteboard.replaceExternally(with: .init(plainText: text, imagePNGData: Data([1, 2, 3]), changeCount: 2))
+    let start = ContinuousClock.now
+    for offset in [0, 50, 1_000] {
+      await controller.testingPollExternalClipboardIfNeeded(at: start + .milliseconds(offset))
+    }
+    await controller.stop()
+    #expect(pasteboard.payloadReadCount == 2)
+    #expect(try await store.catalogSnapshot().records.isEmpty)
+    #expect(try await store.entries(in: RecordBuffer.clipboardID).isEmpty)
+  }
+
+  @Test
   func idlePollingAvoidsRepeatedDescriptorsAndPayloadReads() async throws {
     let (controller, pasteboard, _) = await makeHarness()
     let tick = ContinuousClock.now

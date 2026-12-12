@@ -732,6 +732,8 @@ extension SystemClipboardCaptureController {
       return
     }
 
+    guard !SystemClipboardSecretDetector.containsSecret(in: snapshot.plainText) else { return }
+
     let byteCount =
       snapshot.plainText.utf8.count + (snapshot.imagePNGData?.count ?? 0)
       + snapshot.fileURLs.reduce(0) { $0 + $1.absoluteString.utf8.count }
