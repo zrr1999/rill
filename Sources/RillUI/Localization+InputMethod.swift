@@ -71,6 +71,7 @@ extension L10n {
 
   static func inputMethodChanges(from installed: UInt, through bundled: UInt, language: AppLanguage) -> [String] {
     let changes: [(build: UInt, key: String)] = [
+      (5, "inputMethod.changes.correction"),
       (4, "inputMethod.changes.dictionarySync"),
       (4, "inputMethod.changes.engine"),
       (3, "inputMethod.changes.icon"),
