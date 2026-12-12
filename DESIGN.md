@@ -227,6 +227,8 @@ Record bodies and Copy lead the detail view; collection membership and metadata 
 
 ### Recording overlay
 
+The foreground startup sheet owns the first microphone request for Fn dictation. If permission is missing when the shortcut is pressed, the overlay points to Rill’s Privacy settings without opening a dialog over the target app.
+
 Preserve the incumbent compact/expanded composition, measured waveform, streaming text, network disclosure, monospaced timer, Esc hint, and near-limit continue action. It remains an active-recording surface, not the Drafts editor. The waveform stays neutral until measured levels arrive; its environment-resolved semantic color follows the current appearance. See [LiveSubtitleOverlay](Sources/RillUI/LiveSubtitleOverlay.swift), [VoiceActivityIndicator](Sources/RillUI/VoiceActivityIndicator.swift), and [LiveSubtitlePanelController](Sources/RillApp/LiveSubtitlePanelController.swift).
 
 When the recording shortcut has no runnable workflow, reuse the expanded surface for a five-second notice. A failure symbol, headline and localized recovery hint replace the recording controls. The notice passes clicks through, leaves keyboard focus with the target and yields immediately to the next recording.

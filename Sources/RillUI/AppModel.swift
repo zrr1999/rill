@@ -40,10 +40,14 @@ public final class AppModel {
   public var selectedSettingsPane: SettingsPane = .general
   public var voiceSetupPresentation: VoiceSetupPresentation = .waiting {
     didSet {
-      if voiceSetupPresentation != .presented { voiceSetupPractice = VoiceSetupPractice() }
+      if voiceSetupPresentation != .presented {
+        voiceSetupPractice = VoiceSetupPractice()
+        initialMicrophoneRequestPending = false
+      }
     }
   }
   var didFinishVoiceSetup = false
+  var initialMicrophoneRequestPending = false
   var voiceSetupPractice = VoiceSetupPractice()
   /// Settings replaces the main sidebar until the user returns or navigates elsewhere.
   public internal(set) var isShowingSettings = false

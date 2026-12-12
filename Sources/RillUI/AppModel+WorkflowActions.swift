@@ -218,9 +218,12 @@ extension AppModel {
 
   /// Keep passive workflow queries silent. Only a recording request needs
   /// the reason the configured shortcut could not yield an execution plan.
-  public func recordingWorkflows() throws(RecordingStartFailure) -> [WorkflowDefinition] {
+  public func recordingWorkflows(microphone: PermissionState) throws(RecordingStartFailure) -> [WorkflowDefinition] {
     let resolved = executionWorkflows(for: .hotkey)
-    guard resolved.isEmpty else { return resolved }
+    if !resolved.isEmpty {
+      guard microphone == .granted else { throw .microphonePermissionRequired }
+      return resolved
+    }
 
     let bindings = workflowLibrary.workflows.filter { $0.trigger == .hotkey }
     guard let workflow = bindings.first(where: { isWorkflowEnabled($0) }) else {

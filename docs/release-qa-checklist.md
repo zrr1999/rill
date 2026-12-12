@@ -110,8 +110,14 @@ Run these checks on macOS 26.0 and the current supported macOS with the exact in
 
 ## Clean-account first run
 
-- [ ] The App does not request Input Monitoring, microphone, or Accessibility permission before the
-      user initiates the corresponding setup action.
+- [ ] With Fn recording enabled and microphone access undecided, the first
+      foreground setup sheet requests microphone access once. Background
+      launch, a disabled Fn workflow, or reopening deferred setup must not
+      initiate a request. Input Monitoring and Accessibility still require
+      their respective setup actions.
+- [ ] Deny microphone access, then press Fn. Check the recording notice
+      points to Privacy settings without a system alert, start cue, or
+      microphone activity. Grant access and verify a new press can record.
 - [ ] Denying each permission produces an actionable state and does not loop.
 - [ ] Granting each permission recovers without deleting user settings.
 - [ ] The Activity page remains incomplete when Input Monitoring preflight passes but

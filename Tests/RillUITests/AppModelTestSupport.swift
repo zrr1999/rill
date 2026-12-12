@@ -641,6 +641,7 @@ func makeHarness(
   permissionSnapshot: PermissionSnapshot = PermissionSnapshot(
     accessibility: .granted, microphone: .unknown),
   globalInputCapability: GlobalInputCapability = .available,
+  requestMicrophoneAction: @escaping () -> Void = {},
   prepareLocalSpeechAction:
     @escaping @Sendable (
       LocalSpeechSettings,
@@ -797,7 +798,7 @@ func makeHarness(
     permissionSnapshot: permissionSnapshot,
     refreshPermissionsAction: {},
     requestAccessibilityAction: {},
-    requestMicrophoneAction: {},
+    requestMicrophoneAction: requestMicrophoneAction,
     openAccessibilitySettingsAction: {},
     openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {},
     voiceResourceServices: voiceResourceServices,

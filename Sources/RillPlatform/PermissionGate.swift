@@ -10,6 +10,7 @@ import RillCore
 public final class PermissionGate: @unchecked Sendable {
   public private(set) var accessibility: PermissionState = .unknown
   public private(set) var microphone: PermissionState = .unknown
+  @ObservationIgnored private var isRequestingMicrophoneAccess = false
 
   public init() {
     refresh()
@@ -17,15 +18,18 @@ public final class PermissionGate: @unchecked Sendable {
 
   public func refresh() {
     accessibility = AXIsProcessTrusted() ? .granted : .denied
-    switch AVCaptureDevice.authorizationStatus(for: .audio) {
-    case .authorized:
-      microphone = .granted
-    case .denied, .restricted:
-      microphone = .denied
-    case .notDetermined:
-      microphone = .unknown
-    @unknown default:
-      microphone = .unknown
+    microphone = Self.microphonePermission()
+  }
+
+  /// A fresh, non-prompting check for both shortcut admission and device startup.
+  public nonisolated static func microphonePermission(
+    for status: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+  ) -> PermissionState {
+    switch status {
+    case .authorized: .granted
+    case .notDetermined: .unknown
+    case .denied, .restricted: .denied
+    @unknown default: .denied
     }
   }
 
@@ -44,9 +48,17 @@ public final class PermissionGate: @unchecked Sendable {
   }
 
   public func requestMicrophoneAccess(onUpdate: @escaping @MainActor (PermissionSnapshot) -> Void = { _ in }) {
+    guard !isRequestingMicrophoneAccess else { return }
+    refresh()
+    guard microphone == .unknown else {
+      onUpdate(snapshot)
+      return
+    }
+    isRequestingMicrophoneAccess = true
     AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
       Task { @MainActor [weak self] in
         guard let self else { return }
+        self.isRequestingMicrophoneAccess = false
         self.refresh()
         onUpdate(self.snapshot)
       }
