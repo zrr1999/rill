@@ -10,15 +10,36 @@ import RillCore
 public final class PermissionGate: @unchecked Sendable {
   public private(set) var accessibility: PermissionState = .unknown
   public private(set) var microphone: PermissionState = .unknown
+  private let readPermissions: () -> PermissionSnapshot
+  private let promptForMicrophone: (@escaping @MainActor () -> Void) -> Void
   @ObservationIgnored private var isRequestingMicrophoneAccess = false
 
-  public init() {
+  public convenience init() {
+    self.init(
+      readPermissions: {
+        PermissionSnapshot(accessibility: AXIsProcessTrusted() ? .granted : .denied, microphone: Self.microphonePermission())
+      },
+      promptForMicrophone: { completion in
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+          Task { @MainActor in completion() }
+        }
+      }
+    )
+  }
+
+  init(
+    readPermissions: @escaping () -> PermissionSnapshot,
+    promptForMicrophone: @escaping (@escaping @MainActor () -> Void) -> Void
+  ) {
+    self.readPermissions = readPermissions
+    self.promptForMicrophone = promptForMicrophone
     refresh()
   }
 
   public func refresh() {
-    accessibility = AXIsProcessTrusted() ? .granted : .denied
-    microphone = Self.microphonePermission()
+    let permissions = readPermissions()
+    accessibility = permissions.accessibility
+    microphone = permissions.microphone
   }
 
   /// A fresh, non-prompting check for both shortcut admission and device startup.
@@ -55,13 +76,11 @@ public final class PermissionGate: @unchecked Sendable {
       return
     }
     isRequestingMicrophoneAccess = true
-    AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
-      Task { @MainActor [weak self] in
-        guard let self else { return }
-        self.isRequestingMicrophoneAccess = false
-        self.refresh()
-        onUpdate(self.snapshot)
-      }
+    promptForMicrophone { [weak self] in
+      guard let self else { return }
+      self.isRequestingMicrophoneAccess = false
+      self.refresh()
+      onUpdate(self.snapshot)
     }
   }
 

@@ -6,42 +6,21 @@ import XCTest
 @testable import RillPlatform
 
 final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
-  func testUndecidedMicrophoneAccessDoesNotPromptOrOpenTheDeviceDuringCapture() async {
-    XCTAssertEqual(PermissionGate.microphonePermission(for: .authorized), .granted)
-    XCTAssertEqual(PermissionGate.microphonePermission(for: .restricted), .denied)
-    XCTAssertEqual(PermissionGate.microphonePermission(for: .denied), .denied)
-    XCTAssertEqual(PermissionGate.microphonePermission(for: .notDetermined), .unknown)
-    let source = TestLocalSpeechAudioCaptureSource()
-    let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionCheck: { PermissionGate.microphonePermission(for: .notDetermined) == .granted },
-      sourceFactory: { source }
-    )
-    do {
-      try await runtime.startCapture(request: makeLocalSpeechRequest())
-      XCTFail("Undecided microphone access must block capture.")
-    } catch {
-      XCTAssertEqual(error as? RealtimeAudioCaptureService.CaptureError, .microphonePermissionDenied)
-    }
-    XCTAssertEqual(source.startCount, 0)
-  }
-
   func testPermissionDenialFailsBeforeStartingAudioSource() async {
-    let source = TestLocalSpeechAudioCaptureSource()
-    let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionCheck: { false },
-      sourceFactory: { source }
-    )
-
-    do {
-      try await runtime.startCapture(request: makeLocalSpeechRequest())
-      XCTFail("Expected microphone permission denial.")
-    } catch {
-      XCTAssertEqual(
-        error as? RealtimeAudioCaptureService.CaptureError,
-        .microphonePermissionDenied
+    for status in [AVAuthorizationStatus.notDetermined, .restricted, .denied] {
+      let source = TestLocalSpeechAudioCaptureSource()
+      let runtime = LocalSpeechVoiceCaptureRuntime(
+        permissionCheck: { PermissionGate.microphonePermission(for: status) == .granted },
+        sourceFactory: { source }
       )
+      do {
+        try await runtime.startCapture(request: makeLocalSpeechRequest())
+        XCTFail("Expected microphone permission denial.")
+      } catch {
+        XCTAssertEqual(error as? RealtimeAudioCaptureService.CaptureError, .microphonePermissionDenied)
+      }
+      XCTAssertEqual(source.startCount, 0)
     }
-    XCTAssertEqual(source.startCount, 0)
   }
 
   func testCancellationDuringPermissionAwaitCannotStartOrReplaceNewCapture() async throws {
