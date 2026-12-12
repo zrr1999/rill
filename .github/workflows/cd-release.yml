@@ -1,6 +1,8 @@
 name: "CD - Release"
 
 on:
+  schedule:
+    - cron: "47 18 * * *"  # 02:47 Asia/Shanghai
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -38,10 +40,11 @@ jobs:
 
   inspect-tag:
     name: Verify release tag
-    if: github.repository == 'zrr1999/rill' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.repository == 'zrr1999/rill' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      tag: ${{ steps.tag.outputs.version && format('v{0}', steps.tag.outputs.version) || inputs.tag }}
       commit: ${{ steps.tag.outputs.commit }}
       object: ${{ steps.tag.outputs.object }}
     steps:
@@ -56,11 +59,17 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           PUSHED_TAG_SHA: ${{ inputs.tag_sha }}
-        run: bash scripts/resolve_release_tag.sh "$RELEASE_TAG" "$PUSHED_TAG_SHA" >> "$GITHUB_OUTPUT"
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 -I scripts/sparkle_feed.py nightly >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/resolve_release_tag.sh "$RELEASE_TAG" "$PUSHED_TAG_SHA" >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     name: Sign and notarize the CloudKit DMG
     needs: inspect-tag
+    if: needs.inspect-tag.outputs.commit != ''
     runs-on: xcode-27
     timeout-minutes: 120
     environment: release
@@ -73,12 +82,12 @@ jobs:
 
       - name: Verify source and tag before loading credentials
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ needs.inspect-tag.outputs.tag }}
           EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           EXPECTED_OBJECT: ${{ needs.inspect-tag.outputs.object }}
         run: |
           set -o pipefail
-          cp scripts/verify_release_dmg.sh scripts/configure_icloud_signing.py scripts/cloudkit_schema.py "$RUNNER_TEMP/"
+          cp scripts/verify_release_dmg.sh scripts/configure_icloud_signing.py scripts/cloudkit_schema.py scripts/sign_update.swift "$RUNNER_TEMP/"
           git checkout --detach "$EXPECTED_COMMIT"
           remote="$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f 1)"
           [[ "$remote" == "$EXPECTED_OBJECT" ]]
@@ -143,13 +152,23 @@ jobs:
 
       - name: Build, notarize, and verify the packaged app
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          RELEASE_TAG: ${{ needs.inspect-tag.outputs.tag }}
           EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           SIGN_IDENTITY: Developer ID Application
           NOTARY_PROFILE: Rill
         run: |
+          : "${SPARKLE_PUBLIC_KEY:?Missing Rill update verification key}"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then export RILL_NIGHTLY_TAG="$RELEASE_TAG"; fi
           RELEASE_OUTPUT_DIR="$RUNNER_TEMP/dist" bash scripts/release.sh --notarize
-          bash "$RUNNER_TEMP/verify_release_dmg.sh" "$RUNNER_TEMP/dist/Rill.dmg" "$RELEASE_TAG" "$EXPECTED_COMMIT"
+          bash "$RUNNER_TEMP/verify_release_dmg.sh" "$RUNNER_TEMP/dist/Rill.dmg" "$RELEASE_TAG" "$EXPECTED_COMMIT" "$RUNNER_TEMP/verified.plist"
+
+      - name: Sign the stapled DMG for Sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          : "${SPARKLE_PRIVATE_KEY:?Missing Rill update signing key}"
+          xcrun swift -swift-version 6 "$RUNNER_TEMP/sign_update.swift" "$RUNNER_TEMP/dist/Rill.dmg" "$RUNNER_TEMP/verified.plist" > "$RUNNER_TEMP/dist/appcast.xml"
 
       - name: Remove temporary signing keychain
         if: always()
@@ -162,16 +181,17 @@ jobs:
       - name: Save the verified DMG and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Rill-${{ inputs.tag }}
+          name: Rill-${{ needs.inspect-tag.outputs.tag }}
           path: |
             ${{ runner.temp }}/dist/Rill.dmg
             ${{ runner.temp }}/dist/Rill.dmg.sha256
+            ${{ runner.temp }}/dist/appcast.xml
           if-no-files-found: error
           overwrite: true
 
   draft:
     name: Verify and upload tagged artifacts
-    if: inputs.tag_sha != ''
+    if: inputs.tag_sha != '' || github.event_name == 'schedule'
     needs: [inspect-tag, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -186,21 +206,38 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Rill-${{ inputs.tag }}
+          name: Rill-${{ needs.inspect-tag.outputs.tag }}
           path: dist
       - name: Verify draft assets against the signed candidate
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ needs.inspect-tag.outputs.tag }}
           EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
-        run: python3 -I scripts/publish_release.py draft "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            gh auth setup-git --hostname github.com
+            python3 -I scripts/sparkle_feed.py tag "$RELEASE_TAG" "$EXPECTED_COMMIT"
+            TAG_OBJECT="$EXPECTED_COMMIT"
+          fi
+          python3 -I scripts/publish_release.py draft "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 -I scripts/publish_release.py publish "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+            python3 -I scripts/sparkle_feed.py publish dist/appcast.xml
+          fi
+      - name: Recover the feed after an already published Stable release
+        if: github.event_name != 'schedule' && steps.draft.outputs.pending == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+          python3 -I scripts/sparkle_feed.py publish dist/appcast.xml
 
   publish:
     name: Publish the accepted DMG
     needs: [inspect-tag, draft]
-    if: needs.draft.outputs.pending == 'true'
+    if: github.event_name != 'schedule' && needs.draft.outputs.pending == 'true'
     environment:
       name: release-publish
       url: ${{ needs.draft.outputs.url }}
@@ -214,12 +251,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Rill-${{ inputs.tag }}
+          name: Rill-${{ needs.inspect-tag.outputs.tag }}
           path: dist
       - name: Recheck the reviewed assets and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ needs.inspect-tag.outputs.tag }}
           EXPECTED_COMMIT: ${{ needs.inspect-tag.outputs.commit }}
           TAG_OBJECT: ${{ needs.inspect-tag.outputs.object }}
-        run: python3 -I scripts/publish_release.py publish "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+        run: |
+          python3 -I scripts/publish_release.py publish "$RELEASE_TAG" "$EXPECTED_COMMIT" "$TAG_OBJECT" dist
+          gh auth setup-git --hostname github.com
+          python3 -I scripts/sparkle_feed.py publish dist/appcast.xml

@@ -12,6 +12,28 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderUpdateSettings() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    for channel in UpdateChannel.allCases {
+      let updates = UpdateSettings(
+        channel: channel, automaticallyDownloads: true, changeChannel: { _ in },
+        changeDownloads: { _ in }, checkForUpdates: {})
+      for language in AppLanguage.allCases {
+        model.setInterfaceLanguage(language)
+        try await render(
+          SettingsView(model: model).environment(updates), size: NSSize(width: 620, height: 510),
+          dark: channel == .nightly, language: language,
+          to: output.appendingPathComponent("updates-\(language.rawValue)-\(channel.rawValue).png"))
+      }
+    }
+  }
+
   func testRenderVoiceSetup() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

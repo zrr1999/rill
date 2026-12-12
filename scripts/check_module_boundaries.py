@@ -27,7 +27,7 @@ DEPENDENCIES = {
     "RillPlatform": {"RillCore", "RillInputMethodContracts", "TOML"},
     "RillProviders": {"OpenAI", "RillCore", "RillSpeech", "RillSpeechContracts"},
     "RillUI": {"RillCore", "RillInputMethodContracts", "RillInputMethodIPC", "RillKnowledge", "RillRecords", "RillWorkflows"},
-    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows"},
+    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows", "Sparkle"},
     "RillMLXRuntime": {"HuggingFace", "MLX", "MLXAudioCore", "MLXAudioSTT", "MLXAudioTTS", "MLXAudioVAD", "MLXEmbedders", "MLXHuggingFace", "MLXLMCommon", "MLXNN", "RillCore", "RillSpeechContracts", "Tokenizers"},
     "RillSpeechWorker": {"RillMLXRuntime", "RillSpeechContracts"},
     "RillTestSupport": {"RillCore", "RillKnowledge", "RillRecords", "RillSpeech", "RillUI", "RillWorkflows"},

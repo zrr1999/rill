@@ -62,6 +62,8 @@ run_script_tests() {
   uv run --no-build --script "$test_dir/smoke_launch_test.py"
   echo 'Testing GitHub Release drafts...'
   bash "$test_dir/github_release_test.sh"
+  uv run --no-build --script "$test_dir/sparkle_feed_test.py"
+  bash "$test_dir/sign_update_test.sh"
   echo 'Testing input method cache integrity...'
   uv run --no-build --script "$test_dir/input_method_test.py"
 }

@@ -122,6 +122,7 @@ struct SettingsPermissionPresentation: Equatable {
 }
 
 public struct SettingsView: View {
+  @Environment(UpdateSettings.self) private var updates: UpdateSettings?
   @Bindable var model: AppModel
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
   let privacyNoticeDocument: PrivacyNoticeDocument?
@@ -173,6 +174,7 @@ public struct SettingsView: View {
         switch pane {
         case .general:
           Section { languageSection }
+          if let updates { UpdateSettingsSection(updates: updates, language: model.settings.language) }
         case .input:
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
