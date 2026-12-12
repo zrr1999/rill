@@ -1370,7 +1370,7 @@ public actor RecordStore {
           }
         }
         _ = try await ingestInitialized(draft, into: destinations, recoveredFact: fact)
-      } catch RecordStoreError.recordLimitReached, RecordStoreError.totalPayloadLimitReached,
+      } catch RecordStoreError.recordLimitReached, RecordStoreError.payloadLimitReached, RecordStoreError.totalPayloadLimitReached,
         RecordStoreError.membershipLimitReached, BufferDraftError.suggestionLimit
       {
         // Keep the pending fact; the catalog must remain accessible so space can be freed.
@@ -1982,9 +1982,11 @@ extension RecordStore {
       if let rollbackState {
         restoreCommittedGraphState(rollbackState)
       }
-      if error as? VoiceUtteranceFactError == .tooLarge { throw RecordStoreError.payloadLimitReached }
-      if error as? VoiceUtteranceFactError == .storageFull { throw VoiceUtteranceFactError.storageFull }
-      throw RecordStoreError.persistenceUnavailable
+      switch error {
+      case RecordStoreError.payloadLimitReached, VoiceUtteranceFactError.tooLarge: throw RecordStoreError.payloadLimitReached
+      case VoiceUtteranceFactError.storageFull: throw VoiceUtteranceFactError.storageFull
+      default: throw RecordStoreError.persistenceUnavailable
+      }
     }
   }
 

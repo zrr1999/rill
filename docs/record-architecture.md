@@ -14,7 +14,9 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 - A spoken utterance's audio and recognition text are an immutable fact,
   committed in their own transaction before the catalog transaction. The same
   run keeps the first audio and text. If the process dies before the catalog
-  commit, the next open appends that fact into the catalog once. A failed
+  commit, the next open restores that fact into the catalog once. If a draft
+  cannot fit its suggestion, the fact stays pending and the catalog remains
+  usable. Recovery retries on the next open after space is freed. A failed
   insertion does not remove the fact or a payload that already committed.
 - An editable pending draft belongs to a buffer entry, not the Record. Sending
   commits a derived Record and replaces that exact entry without changing its

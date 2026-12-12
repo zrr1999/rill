@@ -205,6 +205,42 @@ final class VoiceUtteranceFactTests: XCTestCase {
     try await checkDraftRecovery(deleteTarget: true)
   }
 
+  func testFullDraftKeepsCatalogAccessibleUntilPendingDictationFits() async throws {
+    let fixture = try makeFixture()
+    let store = RecordStore(persistence: fixture.store)
+    // The entry stores both the original and current text. Only the suggestion exceeds the node limit.
+    let text = String(repeating: "a", count: RecordCatalogNode.maximumValueByteCount / 2 - 1_024)
+    let entry = try await store.createBufferDraft(text: text)
+    let loaded = try await store.bufferDraft(for: entry)
+    let draft = try XCTUnwrap(loaded)
+    let intent = BufferDraftInputIntent(
+      entryID: entry, draftID: draft.id, revision: draft.revision, selection: .init(location: 0), editingSessionID: UUID())
+    let run = UUID()
+    let spoken = voiceDraft(runID: run, text: String(repeating: "b", count: 2_048))
+    do {
+      _ = try await store.ingestBufferDictation(spoken, recognitionText: "raw", for: intent, voiceCapture: shortCapture())
+      XCTFail("The suggestion cannot fit in the draft")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .payloadLimitReached)
+    }
+
+    let reopened = RecordStore(persistence: try reopen(fixture))
+    let catalog = try await reopened.catalogSnapshot()
+    XCTAssertTrue(catalog.records.isEmpty)
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertEqual(pending, [run])
+    _ = try await reopened.saveBufferDraft(entry, draftID: draft.id, expectedRevision: draft.revision, text: "shorter")
+
+    let recovered = RecordStore(persistence: try reopen(fixture))
+    let updated = try await recovered.bufferDraft(for: entry)
+    XCTAssertEqual(updated?.text, "shorter")
+    XCTAssertEqual(updated?.suggestions.map(\.id), [run])
+    let restored = try await recovered.catalogSnapshot()
+    XCTAssertEqual(restored.records.map { $0.header.provenance.workflowRunID }, [run])
+    let remaining = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(remaining.isEmpty)
+  }
+
   private func checkDraftRecovery(deleteTarget: Bool) async throws {
     let fixture = try makeFixture()
     let seed = RecordStore(persistence: fixture.store)
