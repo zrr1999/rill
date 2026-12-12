@@ -1484,6 +1484,13 @@ extension AppModel {
     applyPrivacyPolicySettings(policy)
   }
 
+  func setClipboardSecretHandling(_ handling: SystemClipboardSecretHandling) {
+    guard privacySettingsAreEditable, settings.privacyPolicySettings.clipboardSecretHandling != handling else { return }
+    var policy = settings.privacyPolicySettings
+    policy.clipboardSecretHandling = handling
+    applyPrivacyPolicySettings(policy)
+  }
+
   func setPrivacySecureInputConservativeMode(_ isEnabled: Bool) {
     guard privacySettingsAreEditable else { return }
     var policy = self.settings.privacyPolicySettings
@@ -1621,13 +1628,7 @@ extension AppModel {
     self.settings.isLoadingPrivacySettings = true
     workflowLibraryChangedAction()
     let settingsStore = self.settingsStore
-    let settingKeys: [AppSettingKey] = [
-      .privacySensitiveAppRules,
-      .privacyCloudConfirmationRequired,
-      .privacyCloudProcessingAuthorizations,
-      .privacyHistoryPreviewMode,
-      .privacySecureInputConservativeMode,
-    ]
+    let settingKeys = Array(AppSettingsCodec.privacySettingKeys)
     let slot = AppModelSettingsReadTaskSlot.privacySettingsRetry
     let taskID = UUID()
     let taskOwner = self.settings.settingsReadTaskOwner

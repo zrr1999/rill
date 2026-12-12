@@ -147,6 +147,20 @@ extension SettingsView {
         )
       }
 
+      SystemClipboardSecretSettingsView(
+        language: model.settings.language,
+        selection: Binding(
+          get: { model.settings.privacyPolicySettings.clipboardSecretHandling },
+          set: { model.setClipboardSecretHandling($0) }
+        ),
+        disabled: privacySettingsControlsDisabled,
+        vaultAvailable: model.recordInteractions.makeVaultSession != nil
+      ) {
+        if let session = model.recordInteractions.makeVaultSession?() {
+          presentedSheet = .clipboardVault(session)
+        }
+      }
+
       Toggle(
         L10n.privacyText(
           PrivacySettingsTextKey.secureInputConservativeMode, language: model.settings.language),

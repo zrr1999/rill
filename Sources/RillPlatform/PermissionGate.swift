@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
+import LocalAuthentication
 import Observation
 import RillCore
 
@@ -30,6 +31,10 @@ public final class PermissionGate: @unchecked Sendable {
 
   public var snapshot: PermissionSnapshot {
     PermissionSnapshot(accessibility: accessibility, microphone: microphone)
+  }
+
+  public func authenticateDeviceOwner(reason: String) async throws -> Bool {
+    try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
   }
 
   public func requestAccessibilityAccess() {

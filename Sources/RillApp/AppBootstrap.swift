@@ -1259,6 +1259,7 @@ private enum AppContainerFactory {
       hotkeyTap: platform.hotkeyTap,
       pasteboard: platform.pasteboard,
       recordStore: core.recordStore,
+      vault: core.persistence.clipboardVault,
       delivery: coordinator,
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
@@ -1722,9 +1723,20 @@ private enum AppContainerFactory {
 @MainActor
 private enum AppModelFactory {
   private static func makeRecordInteractionServices(
-    platform: PlatformServices, runtime: RuntimeServices, isolated: Bool
+    platform: PlatformServices, runtime: RuntimeServices, isolated: Bool, vault: (any SystemClipboardVault)?
   ) -> RecordInteractionServices {
     RecordInteractionServices(
+      makeVaultSession: vault.map { store in
+        {
+          SystemClipboardVaultSession(
+            store: store,
+            authenticate: platform.permissionGate.authenticateDeviceOwner(reason:),
+            copyText: { text in
+              NSApp.isActive && platform.pasteboard.copyVaultText(text)
+            }
+          )
+        }
+      },
       copy: { subject in
         await runtime.systemClipboardCaptureController.recordDelivery.reuseRecord(subject, copyOnly: true)
       },
@@ -2114,7 +2126,9 @@ private enum AppModelFactory {
         Task { await runtime.wakeWordCoordinator?.reconcile() }
       },
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
-      recordInteractionServices: makeRecordInteractionServices(platform: platform, runtime: runtime, isolated: isolated)
+      recordInteractionServices: makeRecordInteractionServices(
+        platform: platform, runtime: runtime, isolated: isolated, vault: isolated ? nil : core.persistence.clipboardVault
+      )
     )
     model = resolvedModel
     if let wakeWordTriggerSource = providers.wakeWordTriggerSource {
@@ -2265,6 +2279,7 @@ private enum AppPersistence {
         runHistoryBrowser: store,
         runReceiptRepository: store,
         settingsStore: store,
+        clipboardVault: store,
         recordGraphPersistenceStore: store,
         residuePurger: RillStorageResiduePurger(
           rawStoragePurger: store,
@@ -2317,6 +2332,7 @@ private enum AppPersistence {
       runHistoryBrowser: UnavailableRunHistoryBrowser(),
       runReceiptRepository: nil,
       settingsStore: nil,
+      clipboardVault: nil,
       recordGraphPersistenceStore: nil,
       residuePurger: nil,
       temporaryFileCleanupService: temporaryFileCleanupService,

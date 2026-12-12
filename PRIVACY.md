@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-10-11
+Last updated: 2026-12-12
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -9,6 +9,10 @@ This notice describes the data behavior of the current Rill build. It is a techn
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
+
+In Settings → Privacy, choose how passive capture handles common API key, access token and private key formats. **Vault** (default) saves only the full text of a matching copy in a separate local vault, excluding alternate images and file references. **Regular history** allows ordinary capture, including search, pending output and eligible workflows. **Never save** skips the entire matching copy. All three respect the exclusions above and leave the system clipboard unchanged.
+
+Detection runs locally and logs no matched text. It can miss secrets or flag ordinary text. It does not inspect image pixels, file contents, existing records or text explicitly submitted to a workflow.
 
 Global-search and quick-panel keyword, pinyin, and approximate text matching run locally on stored records. Folded text and pinyin stay in a capacity-bounded memory cache; this fast path adds no persistent index, downloads no model, and sends no queries or records to an external service.
 
@@ -40,6 +44,8 @@ Rill does not operate an analytics or advertising endpoint in this build. Saniti
 Third-party services and user-created automations apply their own retention, account, and privacy terms after data reaches them. Rill's local history controls cannot delete data held by those destinations.
 
 ## Local storage and retention
+
+The clipboard vault retains the most recent 50 matching texts, source app names and timestamps separately from regular history, search, workflows and iCloud. It uses Rill’s local encryption key. Unavailable vault storage causes a skipped save. Opening it requires macOS authentication. The vault locks on close, app switch or after one minute. You can delete individual entries or copy the full text to the local clipboard, where other apps can read it. Changing modes or clearing regular history leaves vault entries intact.
 
 Editable pending drafts store their initial text, available raw recognition text, current edits and unapplied speech suggestions in the existing encrypted Record catalog. Closing the panel retains drafts; removing a pending item deletes its draft, while immutable Records and workflow history follow their own deletion and retention rules. Drafts do not expire automatically. Difference comparison runs locally, adds no cloud request and does not automatically learn vocabulary. Dictation uses the enabled voice workflow and its existing cloud authorization; the editor does not add the surrounding draft text to those requests.
 
@@ -93,7 +99,7 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 
 # Rill 技术隐私与数据流说明
 
-更新日期：2026-09-25
+更新日期：2026-12-12
 
 本文说明当前 Rill 构建的数据行为，是面向产品的技术披露；它不替代未来分发渠道可能要求的正式法律隐私政策。
 
@@ -102,6 +108,10 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认关闭；开启后，本地麦克风、VAD 和 ASR 路径会持续工作，直到用户停止监听。仅预加载模型不会占用麦克风。根据工作流和隐私设置，它还可能处理选中文本、已保存的剪贴板条目、作用域词汇、工作流配置、投递结果，以及不含正文的诊断与运行收据元数据。
 
 剪贴板监听可捕获策略允许的文本、图片和复制文件引用。遇到 Secure Input、未知焦点边界、已配置的敏感 App、受保护的粘贴板类型或明确的捕获排除标签时，Rill 会采用 fail-closed 策略跳过捕获。
+
+在“设置 → 隐私”中，可以为常见的 API 密钥、访问令牌和私钥格式选择处理方式。默认的“保险柜”只在本机单独保存本次复制中包含密钥的完整文本，不保存附带的图片和文件引用。“普通记录”允许照常采集，内容可能出现在搜索、待发区和工作流中。“完全不记录”跳过整条复制。三种方式都遵守上述排除规则，采集过程不改写系统剪贴板。
+
+检测在本机进行，不把匹配到的正文写入日志。格式检测可能漏判或误判，检查范围不包括图片内容、文件正文、已有记录和主动提交给工作流的文本。
 
 快捷面板在本机对已保存记录执行关键词、拼音和近似文字匹配。规范化正文与拼音数据只在有容量上限的内存缓存中保留；这条快速检索路径不新增持久化搜索索引、不下载搜索模型，也不向外部服务发送查询或记录。
 
@@ -133,6 +143,8 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 数据到达第三方服务或用户自动化后，适用其自身的留存、账户与隐私条款。Rill 的本地历史控制无法删除这些目的地持有的数据。
 
 ## 本地存储与留存
+
+剪贴板保险柜沿用 Rill 的本地加密密钥，单独保留最近 50 条命中的文本、来源应用名和时间，不进入普通历史、搜索、工作流或 iCloud。保险柜不可用时跳过保存。打开保险柜需通过 macOS 身份验证，关闭、切换应用或满 1 分钟后自动锁定。可以逐条删除，也可以将全文复制到本机剪贴板，其他应用可读取复制出的内容。更改处理方式或清理普通历史不会移除保险柜条目。
 
 待发草稿的初始文字、可用的识别原文、当前修改和未应用语音建议保存在现有加密 Record 目录中。关闭面板会保留草稿；移除待发项会删除对应草稿，原始记录与工作流历史沿用各自的删除、留存规则。草稿不自动过期。差异比较只在本机运行，不新增云端请求，也不自动学习词汇。听写沿用已启用语音工作流及其现有云端授权；编辑器不会把草稿上下文额外附加到请求中。
 

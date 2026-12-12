@@ -15809,6 +15809,125 @@
         }
       }
     },
+    "privacy.clipboardIgnore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全不记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardIgnoreDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip the entire copy when a key or token is detected. You can still paste it normally."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出密钥或令牌时，跳过整条复制。仍可正常粘贴。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormalDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected keys and tokens can appear in history, search, pending output and workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌会进入普通记录，可能出现在搜索、待发区和工作流中。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardSecrets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到剪贴板密钥时"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save detected keys and tokens as encrypted text on this Mac. Opening the vault requires authentication."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌仅以加密文本保存在这台 Mac 上。打开保险柜需要验证身份。"
+          }
+        }
+      }
+    },
     "privacy.cloudAlwaysAllowed": {
       "extractionState": "manual",
       "localizations": {
@@ -16451,6 +16570,159 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私与敏感 App"
+          }
+        }
+      }
+    },
+    "privacy.vaultAuthenticate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open your clipboard vault."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开剪贴板保险柜。"
+          }
+        }
+      }
+    },
+    "privacy.vaultDelete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this copy from the vault?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从保险柜删除这条记录？"
+          }
+        }
+      }
+    },
+    "privacy.vaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault keeps the last 50 copies on this Mac. It locks after one minute or when you switch apps. Copy puts the full text on the clipboard."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜仅在本机保留最近 50 条，1 分钟后或切换应用时自动锁定。点击“复制”会将完整文本放回剪贴板。"
+          }
+        }
+      }
+    },
+    "privacy.vaultEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜为空"
+          }
+        }
+      }
+    },
+    "privacy.vaultFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t complete this action. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作未完成，请重试。"
+          }
+        }
+      }
+    },
+    "privacy.vaultLocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault is locked. Authenticate to open it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜已锁定，请验证身份后打开。"
+          }
+        }
+      }
+    },
+    "privacy.vaultOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Vault…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开保险柜…"
+          }
+        }
+      }
+    },
+    "privacy.vaultTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板保险柜"
+          }
+        }
+      }
+    },
+    "privacy.vaultUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault storage is unavailable. Detected secrets won’t be saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜暂不可用，识别出的密钥不会保存。"
           }
         }
       }

@@ -39,13 +39,26 @@ public actor SystemClipboardCaptureController {
   private struct InitialClipboardPrivacyEvaluation: Sendable {
     var context: ContextSnapshot
     var decision: PrivacyPolicyDecision
+    var secretHandling: SystemClipboardSecretHandling
 
     var allowsClipboardCapture: Bool {
       decision.allowsClipboardCapture
     }
   }
 
-  private struct PendingClipboardCapture: Sendable {
+  private enum PendingClipboardCapture: Sendable {
+    case history(PendingClipboardRecord)
+    case vault(String, SystemClipboardVaultEntry)
+
+    var byteCount: Int {
+      switch self {
+      case .history(let record): record.byteCount
+      case .vault(let text, _): text.utf8.count
+      }
+    }
+  }
+
+  private struct PendingClipboardRecord: Sendable {
     var snapshot: SystemClipboardSnapshot
     var sourceApplication: FocusedApplicationIdentity
     var privacy: InitialClipboardPrivacyEvaluation
@@ -63,6 +76,7 @@ public actor SystemClipboardCaptureController {
   private let hotkeyTap: HotkeyEventTap
   private let pasteboard: any SystemClipboardAccess
   private let recordStore: any SystemClipboardRecordCapturing
+  private let vault: (any SystemClipboardVaultWriting)?
   public nonisolated let recordDelivery: RecordInteractionController
   private let eventBus: any RillEventPublishing
   private let diagnostics: (any DiagnosticRecording)?
@@ -94,8 +108,8 @@ public actor SystemClipboardCaptureController {
   private var observedBufferInput: (changeCount: Int, reservation: BufferInputReservation)?
   private var clipboardReadRetry:
     (
-      changeCount: Int, focus: FocusPrivacyIdentitySample, attempts: Int,
-      nextAttempt: ContinuousClock.Instant?
+      changeCount: Int, focus: FocusPrivacyIdentitySample, secretHandling: SystemClipboardSecretHandling,
+      attempts: Int, nextAttempt: ContinuousClock.Instant?
     )?
   private var pendingClipboardCaptures: [PendingClipboardCapture] = []
   private var pendingClipboardByteCount = 0
@@ -105,6 +119,7 @@ public actor SystemClipboardCaptureController {
     hotkeyTap: HotkeyEventTap,
     pasteboard: SystemClipboardPort,
     recordStore: any SystemClipboardRecordCapturing,
+    vault: (any SystemClipboardVaultWriting)? = nil,
     delivery: any RecordDeliveryPerforming,
     eventBus: any RillEventPublishing,
     diagnostics: (any DiagnosticRecording)? = nil,
@@ -121,6 +136,7 @@ public actor SystemClipboardCaptureController {
       hotkeyTap: hotkeyTap,
       pasteboard: pasteboard as any SystemClipboardAccess,
       recordStore: recordStore,
+      vault: vault,
       delivery: delivery,
       eventBus: eventBus,
       diagnostics: diagnostics,
@@ -136,6 +152,7 @@ public actor SystemClipboardCaptureController {
     hotkeyTap: HotkeyEventTap,
     pasteboard: any SystemClipboardAccess,
     recordStore: any SystemClipboardRecordCapturing,
+    vault: (any SystemClipboardVaultWriting)? = nil,
     delivery: any RecordDeliveryPerforming,
     eventBus: any RillEventPublishing,
     diagnostics: (any DiagnosticRecording)? = nil,
@@ -151,6 +168,7 @@ public actor SystemClipboardCaptureController {
     self.hotkeyTap = hotkeyTap
     self.pasteboard = pasteboard
     self.recordStore = recordStore
+    self.vault = vault
     self.eventBus = eventBus
     self.diagnostics = diagnostics
     self.privacySettingsProvider = privacySettingsProvider
@@ -526,7 +544,9 @@ extension SystemClipboardCaptureController {
       lastObservedFocusIdentitySample.map {
         !focusSample.hasSamePrivacyIdentity(as: $0)
       } ?? false
-    if let retry = clipboardReadRetry, !retry.focus.hasSamePrivacyIdentity(as: focusSample) {
+    if let retry = clipboardReadRetry,
+      !retry.focus.hasSamePrivacyIdentity(as: focusSample) || retry.secretHandling != evaluation.secretHandling
+    {
       clipboardReadRetry = nil
       abandonObservedBufferInput()
     }
@@ -581,7 +601,7 @@ extension SystemClipboardCaptureController {
             return
           }
         }
-        retryClipboardReadIfNeeded(changeCount: descriptor.changeCount, focus: focusSample, at: now)
+        retryClipboardReadIfNeeded(for: evaluation, focus: focusSample, at: now)
       }
       if clipboardReadRetry?.nextAttempt == nil { abandonObservedBufferInput() }
       return
@@ -624,9 +644,9 @@ extension SystemClipboardCaptureController {
     defer { finishCaptureOperation(captureOperation.id) }
 
     let bufferReservation = try? await self.bufferReservation(for: descriptor.changeCount)
-    var acceptedBufferInput = false
+    var reservationHandled = false
     defer {
-      if !acceptedBufferInput,
+      if !reservationHandled,
         clipboardReadRetry?.changeCount != descriptor.changeCount || clipboardReadRetry?.nextAttempt == nil
       {
         abandonObservedBufferInput()
@@ -655,6 +675,7 @@ extension SystemClipboardCaptureController {
       focusBeforePayloadRead.hasSamePrivacyIdentity(as: focusSample),
       focusAfterPreReadPolicy.hasSamePrivacyIdentity(as: focusBeforePayloadRead),
       evaluationBeforePayloadRead.decision == evaluation.decision,
+      evaluationBeforePayloadRead.secretHandling == evaluation.secretHandling,
       evaluationBeforePayloadRead.allowsClipboardCapture
     else {
       lastObservedFocusIdentitySample = focusAfterPreReadPolicy
@@ -682,7 +703,7 @@ extension SystemClipboardCaptureController {
       )
     else {
       guard isCaptureOperationCurrent(captureOperation) else { return }
-      retryClipboardReadIfNeeded(changeCount: descriptor.changeCount, focus: focusSample, at: now)
+      retryClipboardReadIfNeeded(for: evaluation, focus: focusSample, at: now)
       await recordClipboardReadRace(context: evaluation.context)
       return
     }
@@ -705,6 +726,7 @@ extension SystemClipboardCaptureController {
       focusAfterPayloadRead.hasSamePrivacyIdentity(as: focusSample),
       focusAfterPostReadPolicy.hasSamePrivacyIdentity(as: focusAfterPayloadRead),
       evaluationAfterPayloadRead.decision == evaluation.decision,
+      evaluationAfterPayloadRead.secretHandling == evaluation.secretHandling,
       evaluationAfterPayloadRead.allowsClipboardCapture
     else {
       lastObservedFocusIdentitySample = focusAfterPostReadPolicy
@@ -727,28 +749,44 @@ extension SystemClipboardCaptureController {
 
     guard snapshot.hasTransferableContent else {
       if snapshot.captureStorageRejection == nil {
-        retryClipboardReadIfNeeded(changeCount: descriptor.changeCount, focus: focusSample, at: now)
+        retryClipboardReadIfNeeded(for: evaluation, focus: focusSample, at: now)
       }
+      return
+    }
+
+    if evaluation.secretHandling != .normal,
+      SystemClipboardSecretDetector.containsSecret(in: snapshot.plainText)
+    {
+      guard evaluation.secretHandling == .vault else { return }
+      // Release the content-free buffer reservation before waiting on any queued writes.
+      reservationHandled = true
+      abandonObservedBufferInput()
+      let entry = SystemClipboardVaultEntry(applicationName: focusSample.focus.applicationName)
+      await enqueueClipboardCapture(.vault(snapshot.plainText, entry))
       return
     }
 
     let byteCount =
       snapshot.plainText.utf8.count + (snapshot.imagePNGData?.count ?? 0)
       + snapshot.fileURLs.reduce(0) { $0 + $1.absoluteString.utf8.count }
+    reservationHandled = true
+    observedBufferInput = nil
+    await enqueueClipboardCapture(
+      .history(
+        PendingClipboardRecord(
+          snapshot: snapshot,
+          sourceApplication: focusedApplicationIdentity(routeContext),
+          privacy: evaluation,
+          byteCount: byteCount,
+          bufferReservation: bufferReservation
+        )))
+  }
+
+  private func enqueueClipboardCapture(_ capture: PendingClipboardCapture) async {
     // Accepted snapshots survive a newer copy; disk latency must not delay polling.
     // Backpressure bounds both the number of captures and retained rich payloads.
-    pendingClipboardCaptures.append(
-      PendingClipboardCapture(
-        snapshot: snapshot,
-        sourceApplication: focusedApplicationIdentity(routeContext),
-        privacy: evaluation,
-        byteCount: byteCount,
-        bufferReservation: bufferReservation
-      )
-    )
-    acceptedBufferInput = true
-    observedBufferInput = nil
-    pendingClipboardByteCount += byteCount
+    pendingClipboardCaptures.append(capture)
+    pendingClipboardByteCount += capture.byteCount
     if clipboardPersistenceTask == nil {
       clipboardPersistenceTask = Task { await self.persistPendingClipboardCaptures() }
     }
@@ -759,57 +797,76 @@ extension SystemClipboardCaptureController {
 
   private func persistPendingClipboardCaptures() async {
     while let capture = pendingClipboardCaptures.first {
-      var attempts = 0
-      while true {
+      switch capture {
+      case .history(let record):
+        await persistClipboardRecord(record)
+      case .vault(let text, let entry):
         do {
-          var bufferEntryID: BufferEntryID?
-          if let reservation = capture.bufferReservation {
-            if case .success = await reservation.committed.result {
-              bufferEntryID = reservation.id
-            }
-          }
-          let record = try await recordStore.captureSystemClipboard(
-            snapshot: capture.snapshot,
-            sourceApplication: capture.sourceApplication,
-            allowsWorkflowCapture: capture.privacy.decision.allowsWorkflowCapture,
-            bufferEntryID: bufferEntryID
-          )
-          if bufferEntryID == nil {
-            await eventBus.publish(.recordBufferInputFailed(recordID: record.id))
-          }
-          if !capture.privacy.decision.allowsWorkflowCapture {
-            await recordCaptureDecision(
-              capture.privacy.decision,
-              context: capture.privacy.context,
-              event: .clipboardCaptureWorkflowSkipped,
-              message: "Saved clipboard history without emitting a workflow event."
-            )
-          }
-          break
+          guard let vault else { throw RecordStoreError.persistenceUnavailable }
+          try await vault.saveClipboardSecret(text, entry: entry)
         } catch {
-          if error as? RecordStoreError == .persistenceUnavailable, attempts < 2 {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(50 * attempts))
-            continue
-          }
           await diagnostics?.record(
             DiagnosticEvent(
-              subsystem: .systemClipboard,
-              level: .warning,
-              event: .clipboardStatePersistFailed,
-              message: "Could not save the external clipboard to record history."
+              subsystem: .systemClipboard, level: .warning, event: .clipboardStatePersistFailed,
+              message: "Could not save clipboard text to the local vault."
             )
           )
-          break
         }
-      }
-      if let reservation = capture.bufferReservation {
-        await cancelBufferInputWithRetry(reservation.id)
       }
       pendingClipboardCaptures.removeFirst()
       pendingClipboardByteCount -= capture.byteCount
     }
     clipboardPersistenceTask = nil
+  }
+
+  private func persistClipboardRecord(_ capture: PendingClipboardRecord) async {
+    var attempts = 0
+    while true {
+      do {
+        var bufferEntryID: BufferEntryID?
+        if let reservation = capture.bufferReservation {
+          if case .success = await reservation.committed.result {
+            bufferEntryID = reservation.id
+          }
+        }
+        let record = try await recordStore.captureSystemClipboard(
+          snapshot: capture.snapshot,
+          sourceApplication: capture.sourceApplication,
+          allowsWorkflowCapture: capture.privacy.decision.allowsWorkflowCapture,
+          bufferEntryID: bufferEntryID
+        )
+        if bufferEntryID == nil {
+          await eventBus.publish(.recordBufferInputFailed(recordID: record.id))
+        }
+        if !capture.privacy.decision.allowsWorkflowCapture {
+          await recordCaptureDecision(
+            capture.privacy.decision,
+            context: capture.privacy.context,
+            event: .clipboardCaptureWorkflowSkipped,
+            message: "Saved clipboard history without emitting a workflow event."
+          )
+        }
+        break
+      } catch {
+        if error as? RecordStoreError == .persistenceUnavailable, attempts < 2 {
+          attempts += 1
+          try? await Task.sleep(for: .milliseconds(50 * attempts))
+          continue
+        }
+        await diagnostics?.record(
+          DiagnosticEvent(
+            subsystem: .systemClipboard,
+            level: .warning,
+            event: .clipboardStatePersistFailed,
+            message: "Could not save the external clipboard to record history."
+          )
+        )
+        break
+      }
+    }
+    if let reservation = capture.bufferReservation {
+      await cancelBufferInputWithRetry(reservation.id)
+    }
   }
 
   private func bufferReservation(for changeCount: Int) async throws -> BufferInputReservation {
@@ -855,17 +912,18 @@ extension SystemClipboardCaptureController {
   }
 
   private func retryClipboardReadIfNeeded(
-    changeCount: Int, focus: FocusPrivacyIdentitySample, at now: ContinuousClock.Instant
+    for evaluation: InitialClipboardPrivacyEvaluation, focus: FocusPrivacyIdentitySample, at now: ContinuousClock.Instant
   ) {
+    let changeCount = evaluation.context.clipboard.changeCount
     guard lastObservedPasteboardChangeCount == changeCount else { return }
     if clipboardReadRetry?.changeCount != changeCount {
-      clipboardReadRetry = (changeCount, focus, 0, nil)
+      clipboardReadRetry = (changeCount, focus, evaluation.secretHandling, 0, nil)
     }
     guard let retry = clipboardReadRetry,
       retry.attempts < Self.clipboardReadRetryDelays.count
     else { return }
     clipboardReadRetry = (
-      changeCount, focus, retry.attempts + 1, now + Self.clipboardReadRetryDelays[retry.attempts]
+      changeCount, focus, retry.secretHandling, retry.attempts + 1, now + Self.clipboardReadRetryDelays[retry.attempts]
     )
   }
 
@@ -877,8 +935,33 @@ extension SystemClipboardCaptureController {
       focus: focus,
       clipboard: descriptor.policySnapshot
     )
-    let decision = await capturePrivacyDecision(for: context)
-    return InitialClipboardPrivacyEvaluation(context: context, decision: decision)
+    do {
+      let settings = try await privacySettingsProvider()
+      return InitialClipboardPrivacyEvaluation(
+        context: context,
+        decision: PrivacyPolicy.evaluate(context: context, settings: settings),
+        secretHandling: settings.clipboardSecretHandling
+      )
+    } catch {
+      let decision = PrivacyPolicyDecision(
+        decisions: [.skipClipboardCapture, .skipWorkflowCapture],
+        reasons: [.privacySettingsUnavailable],
+        redactedContext: ContextSnapshot(
+          focus: context.focus,
+          clipboard: SystemClipboardSnapshot(
+            plainText: "",
+            changeCount: context.clipboard.changeCount,
+            captureTags: context.clipboard.captureTags,
+            protections: context.clipboard.protections
+          )
+        ),
+        redactedPromptVariables: [.clipboard],
+        // The closed reason above is sufficient for diagnostics and receipts;
+        // do not carry the settings backend's free-form error or app identity.
+        metadata: [:]
+      )
+      return InitialClipboardPrivacyEvaluation(context: context, decision: decision, secretHandling: .ignore)
+    }
   }
 
   private func recordInitialClipboardPrivacyIfNeeded(
@@ -1009,33 +1092,6 @@ extension SystemClipboardCaptureController {
         ]
       )
     )
-  }
-
-  fileprivate func capturePrivacyDecision(for context: ContextSnapshot) async
-    -> PrivacyPolicyDecision
-  {
-    do {
-      let settings = try await privacySettingsProvider()
-      return PrivacyPolicy.evaluate(context: context, settings: settings)
-    } catch {
-      return PrivacyPolicyDecision(
-        decisions: [.skipClipboardCapture, .skipWorkflowCapture],
-        reasons: [.privacySettingsUnavailable],
-        redactedContext: ContextSnapshot(
-          focus: context.focus,
-          clipboard: SystemClipboardSnapshot(
-            plainText: "",
-            changeCount: context.clipboard.changeCount,
-            captureTags: context.clipboard.captureTags,
-            protections: context.clipboard.protections
-          )
-        ),
-        redactedPromptVariables: [.clipboard],
-        // The closed reason above is sufficient for diagnostics and receipts;
-        // do not carry the settings backend's free-form error or app identity.
-        metadata: [:]
-      )
-    }
   }
 
   fileprivate func recordCaptureDecision(

@@ -55,7 +55,7 @@ SYSTEM_IMPORTS = {
     "RillPersistence": FOUNDATION_IMPORTS | {"OSLog", "SQLite3"},
     "RillProviders": FOUNDATION_IMPORTS | {"OSLog"},
     "RillPlatform": FOUNDATION_IMPORTS | {"AVFoundation", "AudioToolbox", "OSLog", "AppKit", "ApplicationServices",
-        "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "Observation", "ScreenCaptureKit", "Security",
+        "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "LocalAuthentication", "Observation", "ScreenCaptureKit", "Security",
         "UniformTypeIdentifiers"},
     "RillUI": FOUNDATION_IMPORTS | {"AppKit", "Carbon", "ImageIO", "Observation", "Quartz",
         "QuartzCore", "QuickLookThumbnailing", "SwiftUI", "UniformTypeIdentifiers"},

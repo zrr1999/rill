@@ -338,25 +338,34 @@ public extension SensitiveAppRule {
   }
 }
 
+public enum SystemClipboardSecretHandling: String, Codable, CaseIterable, Sendable {
+  case normal
+  case vault
+  case ignore
+}
+
 public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
   public var sensitiveAppRules: [SensitiveAppRule]
   public var cloudConfirmationRequired: Bool
   public var cloudProcessingAuthorizations: [CloudProcessingAuthorization]
   public var historyPreviewMode: PrivacyHistoryPreviewMode
   public var secureInputConservativeMode: Bool
+  public var clipboardSecretHandling: SystemClipboardSecretHandling
 
   public init(
     sensitiveAppRules: [SensitiveAppRule] = SensitiveAppRule.recommendedDefaults,
     cloudConfirmationRequired: Bool = true,
     cloudProcessingAuthorizations: [CloudProcessingAuthorization] = [],
     historyPreviewMode: PrivacyHistoryPreviewMode = .restricted,
-    secureInputConservativeMode: Bool = true
+    secureInputConservativeMode: Bool = true,
+    clipboardSecretHandling: SystemClipboardSecretHandling = .vault
   ) {
     self.sensitiveAppRules = sensitiveAppRules
     self.cloudConfirmationRequired = cloudConfirmationRequired
     self.cloudProcessingAuthorizations = cloudProcessingAuthorizations
     self.historyPreviewMode = historyPreviewMode
     self.secureInputConservativeMode = secureInputConservativeMode
+    self.clipboardSecretHandling = clipboardSecretHandling
   }
 
   public static let defaults = PrivacyPolicySettings()
@@ -367,6 +376,7 @@ public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
     case cloudProcessingAuthorizations
     case historyPreviewMode
     case secureInputConservativeMode
+    case clipboardSecretHandling
   }
 
   public init(from decoder: any Decoder) throws {
@@ -389,6 +399,10 @@ public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
       Bool.self,
       forKey: .secureInputConservativeMode
     )
+    clipboardSecretHandling =
+      try container.decodeIfPresent(
+        SystemClipboardSecretHandling.self, forKey: .clipboardSecretHandling
+      ) ?? .vault
   }
 }
 

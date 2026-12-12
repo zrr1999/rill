@@ -64,6 +64,7 @@ private final class RecordCaptureTestPasteboard: SystemClipboardAccess {
   private var ownedChangeCounts: Set<Int> = []
   private var preservedSnapshots: [Int: SystemClipboardSnapshot] = [:]
   var failedReadsRemaining = 0
+  var onRead: (() -> Void)?
   var advertisesTextBeforeData = false
   private(set) var payloadReadCount = 0
   private(set) var descriptorReadCount = 0
@@ -93,6 +94,7 @@ private final class RecordCaptureTestPasteboard: SystemClipboardAccess {
 
   func readClipboardSnapshot(ifChangeCountIs expected: Int) async -> SystemClipboardSnapshot? {
     payloadReadCount += 1
+    onRead?()
     if failedReadsRemaining > 0 {
       failedReadsRemaining -= 1
       return nil
@@ -287,6 +289,127 @@ struct ClipboardCaptureLatencyTests {
     #expect(try await store.snapshot().records.isEmpty)
     #expect(pasteboard.payloadReadCount == 1)
     await controller.stop()
+  }
+
+  @Test
+  func vaultIsTheDefaultAndStaysSeparateAcrossRestartsAndExplicitCopies() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("history.sqlite")
+    let protector = try AESGCMDataProtector(key: Data(repeating: 0x39, count: AESGCMDataProtector.keyByteCount))
+    let persistence = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let store = RecordStore(persistence: persistence)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let port = SystemClipboardPort(pasteboard: pasteboard)
+    let controller = makeController(pasteboard: port, store: store, vault: persistence)
+    await controller.start(initialClipboardCaptureEnabled: true)
+    await controller.testingStopExternalClipboardMonitor()
+
+    let text = "备注\nexport OPENAI_API_KEY=sk-proj-" + String(repeating: "a7", count: 20)
+    pasteboard.clearContents()
+    #expect(pasteboard.setString(text, forType: .string))
+    let copied = pasteboard.changeCount
+    await controller.testingPollExternalClipboardIfNeeded()
+    #expect(pasteboard.changeCount == copied)
+    #expect(pasteboard.string(forType: .string) == text)
+    #expect(try await store.catalogSnapshot().records.isEmpty)
+    let saved = try await persistence.clipboardVaultEntries()
+    #expect(saved.count == 1)
+    let entry = try #require(saved.first)
+    #expect(entry.applicationName == "Editor")
+    #expect(port.copyVaultText(try await persistence.clipboardSecret(id: entry.id)))
+    #expect(port.isOwnedChangeCount(pasteboard.changeCount))
+    #expect(port.currentDescriptor().protections.contains(.concealed))
+    #expect(pasteboard.string(forType: .string) == text)
+    await controller.testingPollExternalClipboardIfNeeded()
+
+    pasteboard.clearContents()
+    #expect(pasteboard.setString("next copy", forType: .string))
+    await controller.testingPollExternalClipboardIfNeeded()
+    await controller.stop()
+
+    let reopenedPersistence = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let reopened = RecordStore(persistence: reopenedPersistence)
+    #expect(try await reopenedPersistence.clipboardVaultEntries() == saved)
+    #expect(try await reopenedPersistence.clipboardSecret(id: entry.id) == text)
+    #expect(try await reopened.snapshot().records.map(\.record.payload) == [.text("next copy")])
+    let entries = try await reopened.entries(in: RecordBuffer.clipboardID)
+    #expect(entries.count == 1)
+    #expect(try await reopened.beginBufferOutput().record.payload == .text("next copy"))
+  }
+
+  @Test(arguments: SystemClipboardSecretHandling.allCases)
+  func appliesTheSelectedModeToMixedContentAfterRetry(_ handling: SystemClipboardSecretHandling) async throws {
+    let vault = VaultWriteProbe()
+    let (controller, pasteboard, store) = await makeHarness(
+      vault: vault, privacy: { .init(clipboardSecretHandling: handling) })
+    pasteboard.failedReadsRemaining = 1
+    let text = "Bearer " + String(repeating: "a7", count: 16)
+    pasteboard.replaceExternally(with: .init(plainText: text, imagePNGData: Data([1, 2, 3]), changeCount: 2))
+    let start = ContinuousClock.now
+    for offset in [0, 50, 1_000] {
+      await controller.testingPollExternalClipboardIfNeeded(at: start + .milliseconds(offset))
+    }
+    await controller.stop()
+    #expect(pasteboard.payloadReadCount == 2)
+    #expect(await vault.values == (handling == .vault ? [text] : []))
+    #expect(try await store.catalogSnapshot().records.isEmpty == (handling != .normal))
+    #expect(try await store.entries(in: RecordBuffer.clipboardID).isEmpty == (handling != .normal))
+  }
+
+  @Test
+  func protectedCopiesAndChangesOfModeDuringReadNeverEnterEitherDestination() async throws {
+    let source = PrivacyPolicySettingsSource(initialSettings: .init(clipboardSecretHandling: .normal))
+    let vault = VaultWriteProbe()
+    let (controller, pasteboard, store) = await makeHarness(vault: vault, privacy: { try source.currentSettings() })
+    let text = "Bearer " + String(repeating: "a7", count: 16)
+    pasteboard.replaceExternally(with: .init(plainText: text, changeCount: 2, protections: [.concealed]))
+    await controller.testingPollExternalClipboardIfNeeded()
+    #expect(pasteboard.payloadReadCount == 0)
+    pasteboard.onRead = { source.update(.init(clipboardSecretHandling: .ignore)) }
+    pasteboard.replaceExternally(with: .init(plainText: text, changeCount: 3))
+    await controller.testingPollExternalClipboardIfNeeded()
+    await controller.stop()
+    #expect(pasteboard.payloadReadCount == 1)
+    #expect(await vault.values.isEmpty)
+    #expect(try await store.catalogSnapshot().records.isEmpty)
+  }
+
+  @Test
+  func looseningTheModeDoesNotReplayAnEarlierUnreadableSecret() async throws {
+    let source = PrivacyPolicySettingsSource(initialSettings: .defaults)
+    let vault = VaultWriteProbe()
+    let (controller, pasteboard, store) = await makeHarness(vault: vault, privacy: { try source.currentSettings() })
+    let text = "Bearer " + String(repeating: "a7", count: 16)
+    pasteboard.failedReadsRemaining = 1
+    pasteboard.replaceExternally(with: .init(plainText: text, changeCount: 2))
+    let start = ContinuousClock.now
+    await controller.testingPollExternalClipboardIfNeeded(at: start)
+    source.update(.init(clipboardSecretHandling: .normal))
+    await controller.testingPollExternalClipboardIfNeeded(at: start + .seconds(1))
+    #expect(pasteboard.payloadReadCount == 1)
+    #expect(try await store.catalogSnapshot().records.isEmpty)
+    pasteboard.replaceExternally(with: .init(plainText: text, changeCount: 3))
+    await controller.testingPollExternalClipboardIfNeeded(at: start + .seconds(2))
+    await controller.stop()
+    #expect(await vault.values.isEmpty)
+    #expect(try await store.beginBufferOutput().record.payload == .text(text))
+  }
+
+  @Test
+  func failedVaultWritesDoNotFallBackToRecordsOrBlockNewCopies() async throws {
+    let vault = VaultWriteProbe(fail: true)
+    let (controller, pasteboard, store) = await makeHarness(vault: vault)
+    let text = "Bearer " + String(repeating: "a7", count: 16)
+    pasteboard.replaceExternally(with: .init(plainText: text, changeCount: 2))
+    await controller.testingPollExternalClipboardIfNeeded(waitForPersistence: false)
+    pasteboard.replaceExternally(with: .init(plainText: "ordinary", changeCount: 3))
+    await controller.testingPollExternalClipboardIfNeeded()
+    await controller.stop()
+    #expect(await vault.values == [text])
+    #expect(try await store.snapshot().records.map(\.record.payload) == [.text("ordinary")])
+    #expect(try await store.beginBufferOutput().record.payload == .text("ordinary"))
   }
 
   @Test
@@ -638,12 +761,14 @@ struct ClipboardCaptureLatencyTests {
 
   private func makeHarness(
     store: RecordStore = RecordStore(), focus: ClipboardFocusProbe? = nil,
-    eventBus: EventBus = EventBus()
+    eventBus: EventBus = EventBus(), vault: (any SystemClipboardVaultWriting)? = nil,
+    privacy: @escaping @Sendable () async throws -> PrivacyPolicySettings = { .defaults }
   ) async
     -> (SystemClipboardCaptureController, RecordCaptureTestPasteboard, RecordStore)
   {
     let pasteboard = RecordCaptureTestPasteboard(snapshot: .init(plainText: "initial", changeCount: 1))
-    let controller = makeController(pasteboard: pasteboard, store: store, focus: focus, eventBus: eventBus)
+    let controller = makeController(
+      pasteboard: pasteboard, store: store, focus: focus, eventBus: eventBus, vault: vault, privacy: privacy)
     await controller.start(initialClipboardCaptureEnabled: true)
     await controller.testingStopExternalClipboardMonitor()
     return (controller, pasteboard, store)
@@ -651,7 +776,8 @@ struct ClipboardCaptureLatencyTests {
 
   private func makeController(
     pasteboard: any SystemClipboardAccess, store: RecordStore, focus: ClipboardFocusProbe? = nil,
-    eventBus: EventBus = EventBus()
+    eventBus: EventBus = EventBus(), vault: (any SystemClipboardVaultWriting)? = nil,
+    privacy: @escaping @Sendable () async throws -> PrivacyPolicySettings = { .defaults }
   )
     -> SystemClipboardCaptureController
   {
@@ -665,8 +791,8 @@ struct ClipboardCaptureLatencyTests {
       eventBus: eventBus)
     return SystemClipboardCaptureController(
       hotkeyTap: HotkeyEventTap(), pasteboard: pasteboard,
-      recordStore: store, delivery: coordinator, eventBus: eventBus,
-      privacySettingsProvider: { .defaults },
+      recordStore: store, vault: vault, delivery: coordinator, eventBus: eventBus,
+      privacySettingsProvider: privacy,
       focusSnapshotProvider: {
         if let focus { return await focus.snapshot }
         return .init(
@@ -682,6 +808,16 @@ private final class ClipboardFocusProbe {
   var snapshot = FocusSnapshot(
     applicationName: "Editor", bundleIdentifier: "com.example.Editor", processIdentifier: 42,
     focusedRole: nil, selectedText: "", secureInput: false)
+}
+
+private actor VaultWriteProbe: SystemClipboardVaultWriting {
+  private let fail: Bool
+  private(set) var values: [String] = []
+  init(fail: Bool = false) { self.fail = fail }
+  func saveClipboardSecret(_ text: String, entry: SystemClipboardVaultEntry) throws {
+    values.append(text)
+    if fail { throw RecordStoreError.persistenceUnavailable }
+  }
 }
 
 private struct ClipboardLatencyTimeout: Error {}
