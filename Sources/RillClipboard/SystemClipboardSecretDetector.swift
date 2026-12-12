@@ -1,6 +1,6 @@
 import Foundation
 
-/// Only used for passive capture. A match rejects the whole copy, including alternate representations.
+/// Only used for passive capture. Classify the entire copy before it can reach record ingestion.
 enum SystemClipboardSecretDetector {
   static func containsSecret(in text: String) -> Bool {
     guard !text.isEmpty else { return false }

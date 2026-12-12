@@ -50,6 +50,10 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 
 Native copy, cut, and paste remain owned by the foreground application. Rill asynchronously reads clipboard changes and records permitted content. Collection previews, capture controls, privacy changes, and shutdown never write back to the clipboard. The capture port exposes reads only; the global input tap has no native paste interception or replay path.
 
+After the existing capture exclusions, a local format check routes suspected secrets before Record ingestion. Regular history uses the unchanged Record path. Never save discards the whole copy. Vault (the default) releases the provisional buffer reservation and queues only text and source metadata. No Record, collection membership, workflow event, search document or sync item is created. A handling-mode change across the payload read discards the capture.
+
+The vault uses a private key namespace in the encrypted SQLite key/value store, outside the settings codec. Its encrypted metadata index, independently sealed text and eviction beyond 50 entries commit in one transaction. Opening the vault requires macOS authentication. The UI fetches a body only on explicit copy and publishes one concealed, host-only pasteboard item. The session ends on close, application deactivation or after one minute. A vault failure never falls back to Record ingestion.
+
 Command-Shift-V uses independent buffers and clipboard-free text or native drag output; see [continuous output](continuous-output.md) for its confirmation, reservation, and migration contracts.
 
 Other explicitly requested output uses the shared delivery workflow. The conditional clipboard transaction restores every saved representation unless the clipboard changed after the temporary write. If the original clipboard is protected or cannot be archived, Rill attempts text insertion by keyboard with the same target checks and leaves the clipboard alone. Images and files require a clipboard transaction. Pausing history capture does not disable explicit output.

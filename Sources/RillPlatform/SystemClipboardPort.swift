@@ -262,6 +262,20 @@ public final class SystemClipboardPort: Sendable {
     )
   }
 
+  /// Publish the text and its protection together so no observer can see an unmarked intermediate copy.
+  public func copyVaultText(_ text: String) -> Bool {
+    let item = NSPasteboardItem()
+    let metadata = Self.encodedMetadata(for: [], writerInstanceID: writerInstanceID, limits: temporaryPreservationLimits)
+    guard item.setData(Data(), forType: Self.concealedType),
+      item.setData(metadata, forType: Self.metadataType),
+      item.setString(text, forType: .string)
+    else { return false }
+    pasteboard.prepareForNewContents(with: .currentHostOnly)
+    guard pasteboard.writeObjects([item]) else { return false }
+    markOwnedChangeCount(pasteboard.changeCount)
+    return true
+  }
+
   @discardableResult
   public func writeSnapshot(
     _ snapshot: SystemClipboardSnapshot,

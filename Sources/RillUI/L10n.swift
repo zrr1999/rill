@@ -289,6 +289,8 @@ enum PrivacySettingsTextKey: String, CaseIterable, Sendable {
   case addRule, applicationNameOptional, bundleIdentifier, cancelEdit
   case cloudAlwaysAllowed, cloudAlwaysAllowedDescription, cloudConfirmation
   case cloudConfirmationDescription, deleteRule, description
+  case clipboardSecrets, clipboardNormal, clipboardVault, clipboardIgnore
+  case clipboardNormalDetail, clipboardVaultDetail, clipboardIgnoreDetail
   case duplicateBundleIdentifier, editRule, historyPreviewDescription, historyPreviewHidden
   case historyPreviewMode, invalidBundleIdentifier, loading, missingBundleIdentifier
   case recommendedRule, recommendedRuleCannotBeEdited, resetSafeDefaults, restoreRecommended
@@ -298,6 +300,8 @@ enum PrivacySettingsTextKey: String, CaseIterable, Sendable {
     secureInputConservativeMode
   case sensitiveApps, sensitiveAppsDescription, technicalNotice, technicalNoticeDescription
   case technicalNoticeUnavailable, title
+  case vaultOpen, vaultTitle, vaultAuthenticate, vaultLocked, vaultFailed, vaultUnavailable
+  case vaultDetail, vaultEmpty, vaultDelete
 }
 
 enum HistorySettingsTextKey: String, CaseIterable, Sendable {

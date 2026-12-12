@@ -53,6 +53,41 @@ final class UIRenderEvidenceTests: XCTestCase {
     }
   }
 
+  func testRenderClipboardVault() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        let suffix = "\(language.rawValue)-\(dark ? "dark" : "light").png"
+        for mode in SystemClipboardSecretHandling.allCases {
+          let content = Form {
+            SystemClipboardSecretSettingsView(
+              language: language, selection: .constant(mode), disabled: false, vaultAvailable: true, openVault: {})
+          }.formStyle(.grouped)
+          try await render(
+            content, size: NSSize(width: 480, height: 156), dark: dark, language: language,
+            to: output.appendingPathComponent("secrets-\(mode.rawValue)-\(suffix)"))
+        }
+        let items = ["TextEdit", "Safari", "Terminal"].enumerated().map { index, title in
+          SystemClipboardVaultEntry(
+            capturedAt: Date(timeIntervalSince1970: 1_797_020_000 - Double(index * 350)), applicationName: title)
+        }
+        for allowed in [true, false] {
+          let session = SystemClipboardVaultSession(
+            store: TestClipboardVault(items), authenticate: { _ in allowed }, copyText: { _ in false })
+          await session.unlock(reason: "Test")
+          try await render(
+            SystemClipboardVaultSheet(session: session, language: language),
+            size: NSSize(width: 480, height: 350), dark: dark, language: language,
+            to: output.appendingPathComponent("vault-\(allowed ? "open" : "locked")-\(suffix)"))
+        }
+      }
+    }
+  }
+
   func testRenderICloudSettings() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

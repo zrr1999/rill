@@ -7,17 +7,20 @@ import XCTest
 
 private final class RecordingLocalDataProtector: LocalDataProtector, @unchecked Sendable {
   private let wrapped: AESGCMDataProtector
+  private let rejectedRecordID: String?
   private let lock = NSLock()
   private var contexts: [LocalDataProtectionContext] = []
 
-  init(byte: UInt8) throws {
+  init(byte: UInt8, rejectedRecordID: String? = nil) throws {
+    self.rejectedRecordID = rejectedRecordID
     wrapped = try AESGCMDataProtector(
       key: Data(repeating: byte, count: AESGCMDataProtector.keyByteCount)
     )
   }
 
   func seal(_ plaintext: Data, context: LocalDataProtectionContext) throws -> String {
-    try wrapped.seal(plaintext, context: context)
+    if context.recordID == rejectedRecordID { throw LocalDataProtectionError.encryptionFailed }
+    return try wrapped.seal(plaintext, context: context)
   }
 
   func open(_ envelope: String, context: LocalDataProtectionContext) throws -> Data {
@@ -67,6 +70,76 @@ private struct DowngradedV4LogicalSnapshot: Equatable {
 }
 
 final class SQLitePersistenceStoreTests: XCTestCase {
+  func testClipboardVaultIndexFailureRollsBackBodyWritesAndDeletions() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("vault.sqlite")
+    let store = try SQLitePersistenceStore(databaseURL: url, localDataProtector: testProtector(byte: 0x75))
+    let kept = SystemClipboardVaultEntry(applicationName: nil)
+    let rejected = SystemClipboardVaultEntry(applicationName: nil)
+    try await store.saveClipboardSecret("kept", entry: kept)
+    let protector = try RecordingLocalDataProtector(byte: 0x75, rejectedRecordID: "clipboard.vault.index")
+    let failing = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    do {
+      try await failing.saveClipboardSecret("rejected", entry: rejected)
+      XCTFail("Expected index sealing failure")
+    } catch SQLitePersistenceError.protectingLocalData {}
+    do {
+      try await failing.deleteClipboardSecret(id: kept.id)
+      XCTFail("Expected index sealing failure")
+    } catch SQLitePersistenceError.protectingLocalData {}
+    let entries = try await store.clipboardVaultEntries()
+    XCTAssertEqual(entries, [kept])
+    let stored = try await store.clipboardSecret(id: kept.id)
+    XCTAssertEqual(stored, "kept")
+    do {
+      _ = try await store.clipboardSecret(id: rejected.id)
+      XCTFail("A rejected write left a readable body")
+    } catch SQLitePersistenceError.decodingRow {}
+  }
+
+  func testClipboardVaultEncryptsBothIndexAndBodiesAndOnlyOpensRequestedData() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("vault.sqlite")
+    let protector = try RecordingLocalDataProtector(byte: 0x75)
+    let store = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let source = "Vault source " + UUID().uuidString
+    let text = "Vault content " + UUID().uuidString
+    let first = SystemClipboardVaultEntry(applicationName: source)
+    try await store.saveClipboardSecret(text, entry: first)
+    for path in [url.path, url.path + "-wal"] where FileManager.default.fileExists(atPath: path) {
+      let data = try Data(contentsOf: URL(fileURLWithPath: path))
+      XCTAssertNil(data.range(of: Data(text.utf8)))
+      XCTAssertNil(data.range(of: Data(source.utf8)))
+    }
+    protector.resetOpenedContexts()
+    let entries = try await store.clipboardVaultEntries()
+    XCTAssertEqual(entries, [first])
+    XCTAssertEqual(protector.openedContexts().count, 1)
+    let saved = try await store.clipboardSecret(id: first.id)
+    XCTAssertEqual(saved, text)
+    XCTAssertEqual(Set(protector.openedContexts()).count, 2)
+
+    for _ in 0..<50 {
+      try await store.saveClipboardSecret(text, entry: SystemClipboardVaultEntry(applicationName: source))
+    }
+    let recent = try await store.clipboardVaultEntries()
+    XCTAssertEqual(recent.count, 50)
+    XCTAssertFalse(recent.contains(first))
+    let deleted = try XCTUnwrap(recent.first)
+    try await store.deleteClipboardSecret(id: deleted.id)
+    let reopened = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let remaining = try await reopened.clipboardVaultEntries()
+    XCTAssertEqual(remaining, Array(recent.dropFirst()))
+    for removed in [first, deleted] {
+      do {
+        _ = try await reopened.clipboardSecret(id: removed.id)
+        XCTFail("Removed vault text must not be readable")
+      } catch SQLitePersistenceError.decodingRow {}
+    }
+  }
+
   func testTerminalBodyAndReceiptCommitTogetherAndRetryIdempotently() async throws {
     let store = try makeStore()
     let runID = UUID()
