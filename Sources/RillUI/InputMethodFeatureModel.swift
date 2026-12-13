@@ -14,6 +14,16 @@ public final class InputMethodFeatureModel {
   public private(set) var state = TypingVocabularyState()
   public private(set) var isReady = false
   public private(set) var isInstalling = false
+  private let update: (@MainActor (InputMethodUpdate) async throws -> Void)?
+  private var updateTask: Task<Void, Error>?
+  private(set) var updatePhase: InputMethodUpdatePhase?
+  var showsUpdateCompletion = false
+
+  func cancelUpdate() {
+    guard updatePhase != .replacing else { return }
+    updateTask?.cancel()
+  }
+
   public private(set) var installationState: InputMethodInstallationState = .notInstalled
   private var deferredUpdate: InputMethodInstallationState?
   var hasComponentUpdate: Bool {
@@ -67,6 +77,7 @@ public final class InputMethodFeatureModel {
     confirmRule: @escaping (String, UUID) async throws -> (UUID, Bool),
     revokeRule: @escaping (UUID) async throws -> Void,
     install: @escaping (URL?) async throws -> Void,
+    update: (@MainActor (InputMethodUpdate) async throws -> Void)? = nil,
     inspectInstallation: @escaping () -> InputMethodInstallationState = { .notInstalled },
     ownedRuleIDs: @escaping () async throws -> Set<UUID> = { [] },
     secureInputEnabled: @escaping () -> Bool = { IsSecureEventInputEnabled() },
@@ -78,6 +89,7 @@ public final class InputMethodFeatureModel {
     self.confirmRule = confirmRule
     self.revokeRule = revokeRule
     self.install = install
+    self.update = update
     self.inspectInstallation = inspectInstallation
     self.installationState = inspectInstallation()
     self.ownedRuleIDs = ownedRuleIDs
@@ -216,17 +228,41 @@ public final class InputMethodFeatureModel {
       guard installationState == offered else { return }
       remindOnNextLaunch()
     }
+    showsUpdateCompletion = false
     isInstalling = true
     status = nil
     error = nil
     defer {
+      updatePhase = nil
+      updateTask = nil
       isInstalling = false
       installationState = inspectInstallation()
       resumeMutationWaiters()
     }
     do {
-      try await install(directory)
+      if updating, let update {
+        guard directory == nil else { throw RimeProfileImportError.alreadyImported }
+        updatePhase = .preparing
+        let request = InputMethodUpdate(
+          offer: installationState,
+          requestExit: { [weak self] pid in self?.channel?.requestExitIfIdle(processID: pid) == true },
+          progress: { [weak self] phase in
+            if self?.updatePhase != phase { self?.updatePhase = phase }
+          })
+        let task = Task { try await update(request) }
+        updateTask = task
+        try await withTaskCancellationHandler {
+          try await task.value
+        } onCancel: {
+          task.cancel()
+        }
+        showsUpdateCompletion = !stopped
+      } else {
+        try await install(directory)
+      }
       status = updating ? L10n.resource("inputMethod.updateCompleted") : L10n.resource("inputMethod.installationCompleted")
+    } catch is CancellationError {
+      return
     } catch { self.error = L10n.inputMethodInstallationError(error) }
   }
 
@@ -271,7 +307,7 @@ public final class InputMethodFeatureModel {
     let policy = policy()
     switch message.payload {
     case .hello: channel?.send(InputMethodMessage(.policy(policy)), to: sender)
-    case .policy: break
+    case .policy, .quitIfIdle: break
     case .commit(let commit):
       guard commit.isValid, commit.policyRevision == policy.revision,
         policy.permits(commit.application), abs(commit.timestamp.timeIntervalSinceNow) < 5,
@@ -351,6 +387,7 @@ public final class InputMethodFeatureModel {
 
   public func shutdown() async {
     stopped = true
+    cancelUpdate()
     invalidatePolicy()
     channel?.shutdown()
     channel = nil

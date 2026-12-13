@@ -1,11 +1,23 @@
 import Darwin
 import Foundation
 import RillInputMethodContracts
+import RillInputMethodKit
 @testable import RillInputMethodIPC
 import Testing
 
 @MainActor
 struct LocalInputMethodChannelTests {
+  @Test func startupLockContentionIsBoundedAndDoesNotOpenAnotherEngine() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lock = try RimeEngineLock.startup.acquire(in: directory)
+    defer { close(lock) }
+    await #expect(throws: RimeProfileImportError.installationBusy) {
+      _ = try await RimeEngine.startInputMethod(library: directory, directory: directory, timeout: .zero)
+    }
+  }
+
   @Test func authenticatedStreamsBoundPayloadsAndSurvivePeerExit() async throws {
     let directory = "/tmp/rill-test-\(UUID().uuidString.prefix(8))"
     let host = try LocalInputMethodChannel(host: true, directory: directory, authenticate: { _, _ in true })
@@ -23,6 +35,15 @@ struct LocalInputMethodChannelTests {
     #expect(!client.send(InputMethodMessage(.hello), to: host.path))
     for _ in 0..<100 where !received { try await Task.sleep(for: .milliseconds(10)) }
     #expect(received)
+    var exits = 0
+    client.receive = { message, _ in
+      if case .quitIfIdle(let expires) = message.payload, expires > Date() { exits += 1 }
+    }
+    #expect(!host.requestExitIfIdle(processID: getpid() + 1))
+    #expect(!client.requestExitIfIdle(processID: getpid()))
+    #expect(host.requestExitIfIdle(processID: getpid()))
+    for _ in 0..<100 where exits == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(exits == 1)
     let large = InputMethodCommit(
       policyRevision: UUID(), application: "editor", text: String(repeating: "x", count: 9_000))
     #expect(!client.send(InputMethodMessage(.commit(large)), to: host.path))

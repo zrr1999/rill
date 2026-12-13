@@ -14,6 +14,12 @@ The bundle identifier is `dev.zrr.inputmethod.Rill`; the literal `.inputmethod.`
 
 Registration must verify that TIS enumerates the selectable mode even when `TISRegisterInputSource` returns `noErr`. Repair atomically replaces the component. On first launch with a different librime version, the helper holds the profile lock while Rime recompiles the existing schemas and dictionaries. It records the new version after deployment succeeds so the next launch can retry a failed build. A complete component whose sources are not yet enumerated is pending system registration, not a broken installation. Adding and selecting the source happens in System Settings. On the tested macOS 27 session, `TISEnableInputSource` returned `noErr` without enabling the parent or adding Rill to System Settings; do not offer a programmatic activation button. A mode's default-enabled flag alone does not mean its parent is enabled. Settings project the current filesystem/TIS state and explain the logout/login step when a newly installed source is absent from System Settings.
 
+## Component updates
+
+A confirmed update runs in the main window and opens input settings only if intervention is needed. Finish composing and switch sources before continuing. Builds before 6 require a manual quit once. The host resumes automatically once the component has exited. Build 6 and later accept a short-lived request over the authenticated local connection, even with learning disabled. Only the installed instance receives it. The input method rechecks the source and refuses to quit with any active session. The host waits up to five seconds for a requested exit and never forces it.
+
+The host pauses new dictionary refreshes while updating. It verifies the replacement, takes the installation, startup and engine locks, then checks for a new writer before exchanging the bundles. It does not import or replace the profile. A failed registration attempts to restore the previous bundle under the same locks. If another instance appeared, retain the backup instead of swapping underneath it. Pending enumeration leaves the new component in place.
+
 ## Wanxiang spelling
 
 For an imported `wanxiang` schema with `lua_processor@*typo_corrector`, CRime replaces the input-rewriting processor with a bundled [candidate translator](../Resources/rill_correction.lua) in the live Rime configuration. Keep the schema handle open across sessions. The compiled schema, Lua files and spelling table on disk stay unchanged. The lightweight profile does not use this adapter.

@@ -147,9 +147,15 @@ public final class InputMethodLearningClient {
   public init() throws {
     channel = try LocalInputMethodChannel(host: false)
     channel.receive = { [weak self] message, sender in
-      guard sender == LocalInputMethodChannel.hostPath, case .policy(let policy) = message.payload
-      else { return }
-      self?.policy = policy
+      guard let self, sender == LocalInputMethodChannel.hostPath else { return }
+      switch message.payload {
+      case .policy(let policy): self.policy = policy
+      case .quitIfIdle(let expires):
+        // Never defer a quit request across a composition or an unavailable host.
+        guard expires > Date(), RimeEngine.activeSessions == 0, InputMethodUpdate.isSwitchedAway else { return }
+        NSApplication.shared.terminate(nil)
+      case .hello, .commit: break
+      }
     }
     channel.didConnect = { [weak self] _ in self?.hello() }
     channel.didDisconnect = { [weak self] _ in self?.policy = nil }

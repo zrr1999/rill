@@ -228,6 +228,11 @@ Complete the pass in both App languages.
       leaves record, collection, page, workflow, and settings results usable.
       Record results come first, Show More retains selection, and a deleted record
       reports that it is unavailable rather than selecting a different item.
+- [ ] Confirm an input method update both while composing and after switching
+      sources. Verify cancellation, legacy manual exit, idle cooperative exit,
+      and retry after refusal. Confirm that no unrelated input method quits,
+      the original dictionary reopens, and failed registration leaves a
+      recoverable component.
 - [ ] Global-search arrow selection moves VoiceOver focus to exactly one current
       result; Return opens the announced result, and refreshed results never
       leave focus on an item that disappeared.

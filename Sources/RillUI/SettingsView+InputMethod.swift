@@ -55,6 +55,32 @@ struct InputMethodUpdatePrompt: View {
   }
 }
 
+struct InputMethodUpdateProgress: View {
+  let input: InputMethodFeatureModel
+  let language: AppLanguage
+
+  var body: some View {
+    HStack(spacing: RillSpacing.row) {
+      if let phase = input.updatePhase {
+        ProgressView().controlSize(.small)
+        Text(L10n.inputMethodProgress(phase, language: language))
+        Spacer()
+        if phase != .replacing {
+          Button(L10n.recordText(.cancel, language: language)) { input.cancelUpdate() }
+            .accessibilityIdentifier("input-method-update-cancel")
+        }
+      } else if let status = input.status {
+        Text(status.string(for: language))
+        Spacer()
+        Button(L10n.workspace(.done, language: language)) { input.showsUpdateCompletion = false }
+      }
+    }
+    .padding(RillSpacing.dense)
+    .background(.bar)
+    .accessibilityIdentifier("input-method-update-progress")
+  }
+}
+
 struct InputMethodSettingsView: View {
   @Bindable var input: InputMethodFeatureModel
   var language: AppLanguage

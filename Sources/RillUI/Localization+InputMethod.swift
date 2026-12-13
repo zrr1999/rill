@@ -69,8 +69,18 @@ extension L10n {
     }
   }
 
+  static func inputMethodProgress(_ phase: InputMethodUpdatePhase, language: AppLanguage) -> String {
+    switch phase {
+    case .preparing, .replacing: inputMethod(.updating, language: language)
+    case .switchSource: catalogString("inputMethod.switchSource", language: language)
+    case .manualExit: catalogString("inputMethod.manualExit", language: language)
+    case .waitingForExit: catalogString("inputMethod.waitingForExit", language: language)
+    }
+  }
+
   static func inputMethodChanges(from installed: UInt, through bundled: UInt, language: AppLanguage) -> [String] {
     let changes: [(build: UInt, key: String)] = [
+      (6, "inputMethod.changes.idleUpdate"),
       (5, "inputMethod.changes.correction"),
       (4, "inputMethod.changes.dictionarySync"),
       (4, "inputMethod.changes.engine"),

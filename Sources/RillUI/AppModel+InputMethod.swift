@@ -12,6 +12,7 @@ extension AppModel {
   public func installInputMethodFeature(
     privacy: @escaping () throws -> PrivacyPolicySettings,
     install: @escaping (URL?) async throws -> Void,
+    update: (@MainActor (InputMethodUpdate) async throws -> Void)? = nil,
     inspectInstallation: @escaping () -> InputMethodInstallationState = { .notInstalled },
     bridgeDirectory: String = LocalInputMethodChannel.directory
   ) {
@@ -52,7 +53,7 @@ extension AppModel {
             VocabularyLibraryDocument.self, from: Data(encoded.utf8)),
           !document.collections.contains(where: { $0.entries.contains(where: { $0.id == id }) })
         else { throw CocoaError(.fileWriteUnknown) }
-      }, install: install, inspectInstallation: inspectInstallation,
+      }, install: install, update: update, inspectInstallation: inspectInstallation,
       ownedRuleIDs: {
         guard let encoded = try await settingsStore.string(forKey: .vocabularyLibrary) else {
           return []
