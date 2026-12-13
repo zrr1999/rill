@@ -6,6 +6,7 @@ import Foundation
 import RillInputMethodContracts
 
 public struct RimeProfileInstaller: Sendable {
+  private let deployer = RimeHelper()
   public let helperBundle: URL
   public let dataDirectory: URL
   public let application: URL
@@ -110,11 +111,8 @@ public struct RimeProfileInstaller: Sendable {
       throw RimeProfileImportError.incompleteSource
     }
     let staging = parent.appendingPathComponent("InputMethod-import-\(UUID().uuidString)")
-    try files.createDirectory(
-      at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-    defer {
-      try? files.removeItem(at: staging)
-    }
+    let directory = try RimeHelper.StagingDirectory(staging)
+    defer { withExtendedLifetime(directory) {} }
     let excluded: Set<String> = [
       ".git", ".DS_Store", "build", "sync", "installation.yaml", "sync_rime.sh", "engine.lock",
     ]
@@ -148,18 +146,11 @@ public struct RimeProfileInstaller: Sendable {
       """
     try (installation + "\n").write(
       to: staging.appendingPathComponent("installation.yaml"), atomically: true, encoding: .utf8)
-    let deploy = Process()
-    deploy.executableURL = helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer")
-    deploy.arguments = [
-      "--build", staging.path, staging.path, staging.appendingPathComponent("build").path,
-    ]
-    deploy.currentDirectoryURL = staging
-    // Rime diagnostics can contain user phrases. Do not forward them to the app log.
-    deploy.standardOutput = FileHandle.nullDevice
-    deploy.standardError = FileHandle.nullDevice
-    try deploy.run()
-    deploy.waitUntilExit()
-    guard deploy.terminationStatus == 0,
+    let deployed = try await deployer.run(
+      helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer"),
+      arguments: ["--build", staging.path, staging.path, staging.appendingPathComponent("build").path],
+      directory: directory, timeout: .seconds(120))
+    guard deployed,
       files.fileExists(
         atPath: staging.appendingPathComponent("build/\(schemaID).schema.yaml").path),
       files.fileExists(
@@ -173,6 +164,7 @@ public struct RimeProfileInstaller: Sendable {
     try await checkWriters()
     try JSONEncoder().encode(expected).write(
       to: staging.appendingPathComponent("import-fingerprints.json"), options: .atomic)
+    try Task.checkCancellation()
     try files.moveItem(at: staging, to: destination)
     do {
       try await replaceApplication(at: application, inputMethodIsStopped: inputMethodIsStopped)
