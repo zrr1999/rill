@@ -1,8 +1,81 @@
-import Foundation
+import AppKit
 import RillInputMethodContracts
+import SwiftUI
 import Testing
+import XCTest
 
 @testable import RillUI
+
+@MainActor
+final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
+  func testOnlyConfirmedUpdateOpensSettingsAfterDismissalAndAllowsRetry() async throws {
+    _ = NSApplication.shared
+    if !NSApp.isRunning {
+      NSApp.setActivationPolicy(.accessory)
+      NSApp.finishLaunching()
+    }
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
+    let language = model.settings.language
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
+      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.setAccessibilityIdentifier("update-\(UUID().uuidString)")
+    var attempts = 0
+    var actual = InputMethodInstallationState.updateAvailable(installed: 2, bundled: 3)
+    let input = InputMethodFeatureModel(
+      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { [weak window] source in
+        XCTAssertNil(source)
+        XCTAssertNil(window?.attachedSheet)
+        attempts += 1
+        if attempts == 1 { throw RimeProfileImportError.inputMethodRunning }
+        actual = .enabled
+      }, inspectInstallation: { actual })
+    model.inputMethod = input
+    window.contentView = NSHostingView(rootView: MainShellView(model: model))
+    window.orderFront(nil)
+    addTeardownBlock { @MainActor in
+      window.close()
+      await input.shutdown()
+      await model.recordWorkspace.shutdown()
+    }
+
+    let later = L10n.inputMethod(.updateLater, language: language)
+    await wait(window) { window.attachedSheet != nil && self.button(later, in: window) != nil }
+    XCTAssertTrue(press(try XCTUnwrap(button(later, in: window))))
+    await wait(window) { window.attachedSheet == nil }
+    XCTAssertFalse(model.isShowingSettings)
+    XCTAssertEqual(attempts, 0)
+
+    actual = .updateAvailable(installed: 3, bundled: 4)
+    input.refreshInstallationState()
+    let title = L10n.inputMethod(.update, language: language)
+    await wait(window) { window.attachedSheet != nil && self.button(title, in: window) != nil }
+    let update = try XCTUnwrap(button(title, in: window))
+    withObservationTracking {
+      _ = model.isShowingSettings
+    } onChange: {
+      MainActor.assumeIsolated {
+        XCTAssertNil(window.attachedSheet, "Settings must not rebuild the window under the update sheet")
+      }
+    }
+    XCTAssertTrue(press(update))
+    await wait(window) { window.attachedSheet == nil && input.error != nil && model.settingsNavigationRequest == nil }
+    XCTAssertTrue(model.isShowingSettings)
+    XCTAssertEqual(model.selectedSettingsPane, .input)
+    XCTAssertEqual(attempts, 1)
+    XCTAssertTrue(accessibilityText(window).contains("RillInputMethod"))
+    XCTAssertTrue(press(try XCTUnwrap(button(title, in: window))))
+    await wait(window) { input.installationState == .enabled }
+    XCTAssertEqual(attempts, 2)
+    XCTAssertNil(input.error)
+    XCTAssertNil(window.attachedSheet)
+  }
+}
 
 @MainActor
 struct InputMethodInstallationTests {
