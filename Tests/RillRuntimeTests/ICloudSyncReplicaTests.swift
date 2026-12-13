@@ -4,7 +4,7 @@ import RillCore
 import RillDomainTestSupport
 import RillInputMethodContracts
 import RillPersistence
-import RillPlatform
+@testable import RillPlatform
 import RillRecords
 import Testing
 
@@ -93,10 +93,16 @@ struct ICloudSyncReplicaTests {
     #expect(try await second.index().count == 1)
     let exchange = RimeDictionaryExchange(profile: destination)
     #expect(exchange.hasRequest)
+    second.waitForExport = {}
     await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await second.finish() }
     #expect(throws: CocoaError.self) { try exchange.handleRequest { false } }
     #expect(exchange.hasRequest)
-    try exchange.handleRequest { true }
+    second.waitForExport = { throw CancellationError() }
+    await #expect(throws: CancellationError.self) { try await second.prepare() }
+    #expect(exchange.hasRequest)
+    second.waitForExport = { try exchange.handleRequest { true } }
+    try await second.prepare()
+    #expect(!exchange.hasRequest)
     try await second.finish()
     #expect(!exchange.hasRequest)
     let wrong = source.appendingPathComponent("sync/rill-" + firstID.uuidString.lowercased() + "/pinyin_simp.userdb.txt")

@@ -146,6 +146,36 @@ struct RimeProfileInstallerTests {
     #expect(!FileManager.default.fileExists(atPath: fixture.application.path))
   }
 
+  @MainActor
+  @Test func updateDetectionRereadsTheReplacedComponentAndPreservesUserData() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let installer = RimeProfileInstaller(
+      helperBundle: fixture.helper, dataDirectory: fixture.destination, application: fixture.application)
+    try component(fixture.helper, "10")
+    #expect(installer.installationState() == .notInstalled)
+    try component(fixture.application, "9")
+    #expect(installer.installationState() == .needsRepair)
+    try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+    try fixture.databaseBytes.write(to: fixture.destination.appendingPathComponent("personal.userdb"))
+    let before = try RimeProfileInstaller.fingerprints(fixture.destination)
+    #expect(installer.installationState() == .updateAvailable(installed: 9, bundled: 10))
+    #expect(throws: InputMethodRegistrationError.self) {
+      try InputMethodRegistration.register(
+        fixture.application, registerSource: { _ in 0 }, queryState: { installer.installationState() })
+    }
+    try await installer.prepareInstallation(
+      importing: nil, to: fixture.destination, application: fixture.application,
+      inputMethodIsStopped: { true })
+    #expect(try RimeProfileInstaller.fingerprints(fixture.destination) == before)
+    #expect(installer.installationState() == InputMethodRegistration.state())
+
+    try component(fixture.application, "11")
+    #expect(installer.installationState() == InputMethodRegistration.state())
+    try component(fixture.application, "invalid")
+    #expect(installer.installationState() == .needsRepair)
+  }
+
   @Test func repairReplacesOnlyTheComponentWhileSquirrelIsRunning() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
@@ -211,6 +241,151 @@ struct RimeProfileInstallerTests {
         })
     }
     #expect(try RimeProfileInstaller.fingerprints(fixture.application) == before)
+  }
+
+  func component(_ url: URL, _ build: String) throws {
+    let contents = url.appendingPathComponent("Contents")
+    let binary = contents.appendingPathComponent("MacOS/RillInputMethod")
+    try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: binary)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+    let info = ["CFBundleVersion": build, "CFBundleShortVersionString": "0.1.0", "CFBundleIdentifier": InputMethodPaths.bundleIdentifier]
+    try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+  }
+
+  @Test func requiresPositiveEvidenceOfAnotherInputSource() {
+    for source in [
+      nil, "", InputMethodPaths.bundleIdentifier, InputMethodPaths.inputSourceIdentifier,
+      InputMethodPaths.legacyBundleIdentifier + ".Hans",
+    ] {
+      #expect(!InputMethodUpdate.isSwitchedAway(sourceID: source, bundleID: nil))
+    }
+    #expect(!InputMethodUpdate.isSwitchedAway(sourceID: "unknown-mode", bundleID: InputMethodPaths.bundleIdentifier))
+    #expect(InputMethodUpdate.isSwitchedAway(sourceID: "com.apple.keylayout.ABC", bundleID: nil))
+  }
+
+  @Test @MainActor func staleOrUnsignedUpdateNeverAsksAWriterToQuit() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try component(fixture.helper, "7")
+    try component(fixture.application, "6")
+    try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+    let installer = RimeProfileInstaller(
+      helperBundle: fixture.helper, dataDirectory: fixture.destination, application: fixture.application)
+    let request = InputMethodUpdate(
+      offer: .updateAvailable(installed: 6, bundled: 7),
+      requestExit: { _ in
+        Issue.record("Refuse the invalid offer before contacting the writer")
+        return false
+      }, progress: { _ in Issue.record("Unexpected replacement") })
+    await #expect(throws: RimeProfileImportError.deploymentFailed) {
+      try await installer.update(request)
+    }
+    #expect(installer.componentBuild(at: fixture.application) == 6)
+    try component(fixture.helper, "8")
+    await #expect(throws: CancellationError.self) {
+      try await installer.update(request)
+    }
+    #expect(installer.componentBuild(at: fixture.application) == 6)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path).isEmpty)
+  }
+
+  @Test @MainActor func registrationFailureAfterRelaunchRetainsTheOldCopyWithoutASwapBack() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try component(fixture.helper, "7")
+    try component(fixture.application, "6")
+    try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+    let installer = RimeProfileInstaller(
+      helperBundle: fixture.helper, dataDirectory: fixture.destination, application: fixture.application)
+    let request = InputMethodUpdate(offer: .updateAvailable(installed: 6, bundled: 7), requestExit: { _ in false }, progress: { _ in })
+    var idle = true
+    await #expect(throws: RimeProfileImportError.inputMethodRunning) {
+      try await installer.exchangeUpdate(request, canSwap: { idle }, validate: { _, _ in }) { _ in
+        idle = false
+        throw InputMethodRegistrationError.registrationFailed(-1)
+      }
+    }
+    #expect(installer.componentBuild(at: fixture.application) == 7)
+    let siblings = try FileManager.default.contentsOfDirectory(at: fixture.application.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+    let backup = try #require(siblings.first(where: { $0.lastPathComponent != fixture.application.lastPathComponent }))
+    #expect(installer.componentBuild(at: backup) == 6)
+  }
+
+  @Test @MainActor func updateWaitsForSwitchAndActualExitWithoutRetargeting() async throws {
+    var requested: [pid_t] = []
+    var phases: [InputMethodUpdatePhase] = []
+    for installed: UInt in [5, 6] {
+      let request = InputMethodUpdate(
+        offer: .updateAvailable(installed: installed, bundled: 7),
+        requestExit: {
+          requested.append($0)
+          return true
+        }, progress: { phases.append($0) })
+      var states: [RimeProfileInstaller.Writer] = [.selected, .running(123), .running(123), .stopped]
+      try await RimeProfileInstaller.waitForExit(request, writer: { states.removeFirst() }, pause: {})
+      #expect(states.isEmpty)
+      #expect(phases.first == .switchSource)
+      #expect(phases.last == (installed == 5 ? .manualExit : .waitingForExit))
+      #expect(requested == (installed == 5 ? [] : [123]))
+      phases.removeAll()
+    }
+    let update = InputMethodUpdate(
+      offer: .updateAvailable(installed: 6, bundled: 7),
+      requestExit: {
+        requested.append($0)
+        return true
+      }, progress: { _ in })
+    var writers: [RimeProfileInstaller.Writer] = [.running(456), .running(789)]
+    await #expect(throws: RimeProfileImportError.inputMethodRunning) {
+      try await RimeProfileInstaller.waitForExit(update, writer: { writers.removeFirst() }, pause: {})
+    }
+    await #expect(throws: RimeProfileImportError.inputMethodRunning) {
+      try await RimeProfileInstaller.waitForExit(update, writer: { .running(321) }, timeout: .zero, pause: {})
+    }
+    await #expect(throws: RimeProfileImportError.inputMethodRunning) {
+      try await RimeProfileInstaller.waitForExit(update, writer: { .unknown }, pause: {})
+    }
+    await #expect(throws: CancellationError.self) {
+      try await RimeProfileInstaller.waitForExit(update, writer: { .selected }, pause: { throw CancellationError() })
+    }
+    #expect(requested == [123, 456, 321])
+  }
+
+  @Test @MainActor func componentUpdateChecksEngineAndRegistrationBeforeDiscardingOldBundle() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try component(fixture.helper, "7")
+    try component(fixture.application, "6")
+    try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+    let data = fixture.destination.appendingPathComponent("personal.userdb")
+    try fixture.databaseBytes.write(to: data)
+    let installer = RimeProfileInstaller(helperBundle: fixture.helper, dataDirectory: fixture.destination, application: fixture.application)
+    let request = InputMethodUpdate(offer: .updateAvailable(installed: 6, bundled: 7), requestExit: { _ in false }, progress: { _ in })
+    let engine = try RimeEngineLock.engine.acquire(in: fixture.destination)
+    await #expect(throws: RimeProfileImportError.installationBusy) {
+      try await installer.exchangeUpdate(request, canSwap: { true }, validate: { _, _ in }, registration: { _ in Issue.record("Writer still active") })
+    }
+    close(engine)
+    await #expect(throws: RimeProfileImportError.inputMethodRunning) {
+      try await installer.exchangeUpdate(request, canSwap: { false }, validate: { _, _ in }, registration: { _ in Issue.record("Unexpected swap") })
+    }
+    var versions: [UInt] = []
+    await #expect(throws: RimeProfileImportError.deploymentFailed) {
+      try await installer.exchangeUpdate(request, canSwap: { true }, validate: { _, _ in }) { url in
+        versions.append(try #require(installer.componentBuild(at: url)))
+        if versions.count == 1 { throw InputMethodRegistrationError.registrationFailed(-1) }
+      }
+    }
+    #expect(versions == [7, 6])
+    #expect(installer.componentBuild(at: fixture.application) == 6)
+    await #expect(throws: InputMethodRegistrationError.unavailable) {
+      try await installer.exchangeUpdate(request, canSwap: { true }, validate: { _, _ in }) { _ in
+        throw InputMethodRegistrationError.unavailable
+      }
+    }
+    #expect(installer.componentBuild(at: fixture.application) == 7)
+    #expect(try Data(contentsOf: data) == fixture.databaseBytes)
   }
 
   private struct Fixture {

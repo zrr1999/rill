@@ -3,6 +3,7 @@ import SwiftUI
 import RillCore
 
 public struct VoiceSetupView: View {
+  @Environment(\.scenePhase) private var scenePhase
   @Bindable private var model: AppModel
   @State private var guide = VoiceSetupPermissionGuide()
 
@@ -35,6 +36,9 @@ public struct VoiceSetupView: View {
       if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
         guide.applicationActivated(app)
       }
+    }
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      model.requestInitialMicrophoneAccessIfNeeded(isActive: phase == .active)
     }
     .onChange(of: model.voiceSetupReadiness) { _, readiness in guide.update(readiness) }
     .onDisappear { guide.close() }

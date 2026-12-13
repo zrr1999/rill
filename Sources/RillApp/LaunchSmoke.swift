@@ -18,6 +18,7 @@ enum LaunchSmoke: String {
     let persistence = PersistenceBackends(
       localPersistenceStatus: .ready, diagnosticRepository: store, historyRepository: store,
       runHistoryBrowser: store, runReceiptRepository: store, settingsStore: store,
+      clipboardVault: store,
       recordGraphPersistenceStore: store, residuePurger: nil,
       temporaryFileCleanupService: RillTemporaryFileCleanupService(
         janitor: RillTemporaryFileJanitor(temporaryDirectory: directory)),

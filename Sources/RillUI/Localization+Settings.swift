@@ -59,7 +59,7 @@ extension L10n {
       case .decision: .settingsSummaryDecision
       case .llm: .settingsSummaryLLM
       case .tts: .settingsSummaryTTS
-      case .input: .settingsSummaryInput
+      case .input, .inputMethod: .settingsSummaryInput
       case .voiceAssistant: .settingsSummaryVoiceAssistant
       case .recordPanel: .settingsSummaryRecordPanel
       case .vocabulary: .settingsSummaryVocabulary

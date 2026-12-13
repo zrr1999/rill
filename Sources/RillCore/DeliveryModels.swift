@@ -25,6 +25,7 @@ public struct ActionContext: Sendable, Equatable {
   public var bufferEntryID: BufferEntryID?
   public var bufferDraftInput: BufferDraftInputIntent?
   public var sourceRecordSubject: RecordDeliverySubject?
+  public var capturedAudio: CapturedAudio?
   public var startedAt: Date
   public var finishedAt: Date
 
@@ -43,7 +44,8 @@ public struct ActionContext: Sendable, Equatable {
     bufferDraftInput: BufferDraftInputIntent? = nil,
     startedAt: Date,
     finishedAt: Date,
-    modelSnapshot: WorkflowModelSnapshot? = nil
+    modelSnapshot: WorkflowModelSnapshot? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) {
     self.modelSnapshot = modelSnapshot
     self.actionConfiguration = nil
@@ -55,6 +57,7 @@ public struct ActionContext: Sendable, Equatable {
     self.recognitionResult = recognitionResult
     self.finalText = finalText
     self.sourceRecordSubject = sourceRecordSubject
+    self.capturedAudio = capturedAudio
     self.startedAt = startedAt
     self.finishedAt = finishedAt
   }

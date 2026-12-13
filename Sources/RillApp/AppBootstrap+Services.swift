@@ -25,6 +25,7 @@ struct PersistenceBackends {
   /// not substitute an ephemeral repository and publish it as durable truth.
   let runReceiptRepository: (any WorkflowRunReceiptRepository & WorkflowRunReceiptMaintaining)?
   let settingsStore: (any SettingsStore)?
+  let clipboardVault: (any SystemClipboardVault)?
   let recordGraphPersistenceStore: (any RecordGraphPersistenceStore)?
   let residuePurger: (any StorageResiduePurging)?
   let temporaryFileCleanupService: RillTemporaryFileCleanupService

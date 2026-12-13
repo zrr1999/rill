@@ -10,6 +10,10 @@ Rill processes microphone audio during explicit voice capture. Wake-word listeni
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
 
+In Settings → Privacy, choose how passive capture handles common API key, access token and private key formats. **Vault** (default) saves only the full text of a matching copy in a separate local vault, excluding alternate images and file references. **Regular history** allows ordinary capture, including search, pending output and eligible workflows. **Never save** skips the entire matching copy. All three respect the exclusions above and leave the system clipboard unchanged.
+
+Detection runs locally and logs no matched text. It can miss secrets or flag ordinary text. It does not inspect image pixels, file contents, existing records or text explicitly submitted to a workflow.
+
 Global-search and quick-panel keyword, pinyin, and approximate text matching run locally on stored records. Folded text and pinyin stay in a capacity-bounded memory cache; this fast path adds no persistent index, downloads no model, and sends no queries or records to an external service.
 
 Optional **Search by meaning** downloads a fixed, verified Qwen3 embedding model only after the user chooses the download action. Hugging Face and its download infrastructure receive normal model-download network metadata, but no search query or record content. Queries, eligible text/file names, source identity, and tags are processed in a separate local helper. Derived vectors remain in a 128 MiB logical-content memory cache, are invalidated for changed tags/deleted records, and are cleared at shutdown; they are not persisted or uploaded. The helper releases its model after 30 idle seconds. Long records have bounded partial coverage; image contents and referenced-file contents are not read for semantic search.
@@ -42,6 +46,8 @@ Third-party services and user-created automations apply their own retention, acc
 
 ## Local storage and retention
 
+The clipboard vault retains the most recent 50 matching texts, source app names and timestamps separately from regular history, search, workflows and iCloud. It uses Rill’s local encryption key. Unavailable vault storage causes a skipped save. Opening it requires macOS authentication. The vault locks on close, app switch or after one minute. You can delete individual entries or copy the full text to the local clipboard, where other apps can read it. Changing modes or clearing regular history leaves vault entries intact.
+
 Editable pending drafts store their initial text, available raw recognition text, current edits and unapplied speech suggestions in the existing encrypted Record catalog. Closing the panel retains drafts; removing a pending item deletes its draft, while immutable Records and workflow history follow their own deletion and retention rules. Drafts do not expire automatically. Difference comparison runs locally, adds no cloud request and does not automatically learn vocabulary. Dictation uses the enabled voice workflow and its existing cloud authorization; the editor does not add the surrounding draft text to those requests.
 
 Rill stores settings, clipboard state, run history, run receipts, and sanitized diagnostics in the user's Application Support area. Sensitive stored payloads are protected with AES-256-GCM using a root key held in macOS Keychain. Each text role’s LLM credential is stored in Keychain rather than ordinary settings rows. Diagnostics record only allowlisted provider, stage, result category, duration, and coarse status-code metadata; they do not record the API key, request text, response text, prompt, or OpenAI error body.
@@ -49,6 +55,8 @@ Rill stores settings, clipboard state, run history, run receipts, and sanitized 
 Voice activity history also retains the recognized text and each executed text-processing result, including vocabulary replacement and LLM cleanup. Completed steps remain available when a later step fails. These snapshots use the same encrypted history storage and retention controls; they are not added to diagnostic exports. LLM steps also retain API-reported input, output, and total token counts when available; missing counts are not estimated. Selected recognition and text-processing steps retain measured milliseconds in encrypted history and content-free run receipts, including failures, cancellations, and transcript fallbacks. The workflow step option `record_duration` defaults to enabled for recognition and LLM calls and disabled for other steps. Receipts separately retain captured audio length and output-action elapsed milliseconds; this does not retain audio samples or recording start times. Timing covers the recognition executor or transformer call, including request preparation and response parsing, but excludes recording, queueing, candidate selection, and delivery. Candidate selection can record its own wait when explicitly enabled. Older entries cannot reconstruct intermediate results, token counts, or exact durations that were not recorded; text-only input has no recognition duration.
 
 Clipboard history and run/diagnostic history default to 30 days. The user can independently select 1 day, 1 week, 30 days, 1 year, or no automatic pruning. Automatic clipboard pruning preserves pinned items. Explicitly clearing clipboard history removes pinned history but preserves items that are still active in a Stack, Queue, or List so pending delivery is not silently destroyed.
+
+When persistent storage is available, a spoken run saved by the Record store keeps its encrypted audio, recognition text and output text locally. The audio is limited to 32 MiB per run; the fact table admits up to 10,000 runs and 512 MiB total. If saving the catalog is interrupted, the pending utterance can be recovered on the next launch. Deleting the Record also deletes the attached utterances, including repeated dictations with the same text. Removing one collection membership keeps the Record and its audio. These recordings stay on this Mac.
 
 Failed-audio recovery is off by default. If explicitly enabled, eligible pre-delivery failures can be stored encrypted for at most 24 hours, with a maximum of 3 entries, 16 MiB per entry, and 32 MiB total. Recovery controls allow individual deletion or clearing all retained failed recordings.
 
@@ -102,6 +110,10 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 
 剪贴板监听可捕获策略允许的文本、图片和复制文件引用。遇到 Secure Input、未知焦点边界、已配置的敏感 App、受保护的粘贴板类型或明确的捕获排除标签时，Rill 会采用 fail-closed 策略跳过捕获。
 
+在“设置 → 隐私”中，可以为常见的 API 密钥、访问令牌和私钥格式选择处理方式。默认的“保险柜”只在本机单独保存本次复制中包含密钥的完整文本，不保存附带的图片和文件引用。“普通记录”允许照常采集，内容可能出现在搜索、待发区和工作流中。“完全不记录”跳过整条复制。三种方式都遵守上述排除规则，采集过程不改写系统剪贴板。
+
+检测在本机进行，不把匹配到的正文写入日志。格式检测可能漏判或误判，检查范围不包括图片内容、文件正文、已有记录和主动提交给工作流的文本。
+
 快捷面板在本机对已保存记录执行关键词、拼音和近似文字匹配。规范化正文与拼音数据只在有容量上限的内存缓存中保留；这条快速检索路径不新增持久化搜索索引、不下载搜索模型，也不向外部服务发送查询或记录。
 
 “按含义补充”是可选功能，只有点击下载按钮后才获取固定版本、经校验的本地搜索模型（约 1.2 GB）。下载服务会收到普通网络连接元数据，但查询、记录正文、文件名、来源和标签均在本机的独立辅助进程中处理，不上传。向量只保存在限额为 128 MiB 逻辑内容的内存缓存中；标签变化、记录删除会使缓存失效，退出时清空，不新增持久化索引。模型在空闲 30 秒后释放。长记录仅搜索部分内容，不读取图片或文件引用指向的正文。权重存放于 `~/Library/Application Support/Rill/Models/record-search`，卸载 App 不会自动移除；下次主动下载会清理中断下载的临时文件。
@@ -134,6 +146,8 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 
 ## 本地存储与留存
 
+剪贴板保险柜沿用 Rill 的本地加密密钥，单独保留最近 50 条命中的文本、来源应用名和时间，不进入普通历史、搜索、工作流或 iCloud。保险柜不可用时跳过保存。打开保险柜需通过 macOS 身份验证，关闭、切换应用或满 1 分钟后自动锁定。可以逐条删除，也可以将全文复制到本机剪贴板，其他应用可读取复制出的内容。更改处理方式或清理普通历史不会移除保险柜条目。
+
 待发草稿的初始文字、可用的识别原文、当前修改和未应用语音建议保存在现有加密 Record 目录中。关闭面板会保留草稿；移除待发项会删除对应草稿，原始记录与工作流历史沿用各自的删除、留存规则。草稿不自动过期。差异比较只在本机运行，不新增云端请求，也不自动学习词汇。听写沿用已启用语音工作流及其现有云端授权；编辑器不会把草稿上下文额外附加到请求中。
 
 Rill 在用户的 Application Support 区域保存设置、剪贴板状态、运行历史、运行收据和净化后的诊断。敏感持久化正文使用 macOS Keychain 中的根密钥和 AES-256-GCM 保护；快速和智能两组模型的 API Key 保存在 Keychain，而不是普通设置行中。诊断只记录白名单内的 provider、阶段、结果分类、耗时和粗粒度状态码信息，不记录 API Key、请求正文、响应正文、prompt 或服务端错误正文。
@@ -141,6 +155,8 @@ Rill 在用户的 Application Support 区域保存设置、剪贴板状态、运
 语音活动历史还会保留识别文本及各个实际执行步骤的结果，包括词替换和大模型润色；后续步骤失败时，已完成步骤的文本仍可查看。这些快照沿用加密历史存储和留存控制，不进入诊断导出。大模型步骤同时保留接口实际返回的输入、输出和总 token 用量，不估算缺失的计数。选中的识别及文本处理步骤还会在加密历史和不含正文的运行收据中保存毫秒级耗时，包括失败、取消和转写回退。步骤选项 `record_duration` 对识别和大模型调用默认开启，其他步骤默认关闭；运行收据另行记录音频长度和输出动作耗时，不保存音频样本或录音开始时间。计时覆盖识别执行器或文本处理器调用中的请求准备、处理和响应解析，不包含录音、排队、候选选择和投递；候选选择可单独开启等待耗时记录。旧记录未保存的中间结果、token 用量或精确耗时无法补回；直接处理文本时不生成识别耗时。
 
 剪贴板历史和运行/诊断历史默认保留 30 天。用户可以分别选择 1 天、1 周、30 天、1 年或不自动清理。自动清理会保留已置顶条目；用户显式清除剪贴板历史时会删除已置顶历史，但仍保留 Stack、Queue 或 List 中等待投递的条目，避免静默破坏待投递内容。
+
+持久存储可用且语音工作流写入 Record 时，Rill 在本机加密保存该次录音、识别正文与输出正文。每条音频上限 32 MiB，总计上限为 10,000 条、512 MiB。目录提交中断时，下次启动可恢复待入库的语音。删除 Record 会一并删除关联录音，包括正文相同的多次听写；仅移除集合成员会保留 Record 和录音。这些录音只保存在本机。
 
 失败录音恢复默认关闭。明确开启后，符合条件的投递前失败录音可加密保留最多 24 小时，最多 3 条、单条 16 MiB、总计 32 MiB；用户可逐条删除或清空全部恢复录音。
 

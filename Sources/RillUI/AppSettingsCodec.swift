@@ -49,6 +49,7 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
     .recordRetentionPeriod,
     .legacyClipboardHistoryRetentionPeriod,
     .runHistoryRetentionPeriod,
@@ -66,6 +67,7 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
   ]
   static let openAIConfigurationSettingKeys: Set<AppSettingKey> = [
     .openAIBaseURL,
@@ -307,6 +309,7 @@ enum AppSettingsCodec {
       .privacyCloudProcessingAuthorizations,
       .privacyHistoryPreviewMode,
       .privacySecureInputConservativeMode,
+      .privacyClipboardSecretHandling,
       .recordRetentionPeriod,
       .runHistoryRetentionPeriod,
       .localHistoryMaintenanceState,
@@ -469,6 +472,7 @@ enum AppSettingsCodec {
       ),
       .privacyHistoryPreviewMode: policy.historyPreviewMode.rawValue,
       .privacySecureInputConservativeMode: policy.secureInputConservativeMode ? "true" : "false",
+      .privacyClipboardSecretHandling: policy.clipboardSecretHandling.rawValue,
     ]
   }
 
@@ -510,6 +514,12 @@ enum AppSettingsCodec {
       let historyPreviewMode = PrivacyHistoryPreviewMode(rawValue: rawHistoryPreviewMode)
     {
       policy.historyPreviewMode = historyPreviewMode
+    }
+    if let rawHandling = values[.privacyClipboardSecretHandling] {
+      guard let handling = SystemClipboardSecretHandling(rawValue: rawHandling) else {
+        throw PrivacyPolicySettingsSourceError.unavailable("Clipboard secret handling is invalid.")
+      }
+      policy.clipboardSecretHandling = handling
     }
     if let rawSecureInputMode = values[.privacySecureInputConservativeMode] {
       policy.secureInputConservativeMode = storedBoolean(

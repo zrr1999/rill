@@ -11,12 +11,15 @@ enum SettingsDestructiveConfirmation: Sendable {
 
 enum SettingsSheetDestination: Identifiable {
   case privacyNotice(PrivacyNoticeDocument)
+  case clipboardVault(SystemClipboardVaultSession)
   case corpusArchive
 
   var id: String {
     switch self {
     case .privacyNotice:
       return "privacy-notice"
+    case .clipboardVault:
+      return "clipboard-vault"
     case .corpusArchive:
       return "corpus-archive"
     }
@@ -179,7 +182,13 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
-          if let input = model.inputMethod { InputMethodSettingsView(input: input, language: model.settings.language) }
+          if let input = model.inputMethod {
+            InputMethodSettingsView(
+              input: input, language: model.settings.language,
+              keyboardFocus: $focusedSettingsSection, accessibilityFocus: $accessibilityFocusedSettingsSection
+            )
+            .id(SettingsSection.inputMethod)
+          }
         case .models:
           Section { speechEngineSection }
           Section { decisionProviderSettingsSection }
@@ -238,6 +247,8 @@ public struct SettingsView: View {
       switch destination {
       case .privacyNotice(let document):
         PrivacyNoticeSheet(document: document, language: model.settings.language)
+      case .clipboardVault(let session):
+        SystemClipboardVaultSheet(session: session, language: model.settings.language)
       case .corpusArchive:
         CorpusRecordingArchiveSheet(model: model.corpusArchive, language: model.settings.language)
       }

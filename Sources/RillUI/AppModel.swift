@@ -40,11 +40,18 @@ public final class AppModel {
   public var selectedSettingsPane: SettingsPane = .general
   public var voiceSetupPresentation: VoiceSetupPresentation = .waiting {
     didSet {
-      if voiceSetupPresentation != .presented { voiceSetupPractice = VoiceSetupPractice() }
+      if voiceSetupPresentation != .presented {
+        voiceSetupPractice = VoiceSetupPractice()
+        initialMicrophoneRequestPending = false
+      }
     }
   }
   var didFinishVoiceSetup = false
+  var initialMicrophoneRequestPending = false
   var voiceSetupPractice = VoiceSetupPractice()
+  @ObservationIgnored public var makeCloudTextConfirmation: (WorkflowDefinition) -> CloudTextConfirmation? = { _ in nil }
+  @ObservationIgnored var didConsiderStartupCloudConfirmation = false
+  var startupCloudConfirmation: CloudTextConfirmation?
   /// Settings replaces the main sidebar until the user returns or navigates elsewhere.
   public internal(set) var isShowingSettings = false
   /// Bumped only by `dismissSettings()`. Content navigation leaves settings without

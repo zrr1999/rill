@@ -56,6 +56,7 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case privacyCloudProcessingAuthorizations = "privacy.cloud-processing-authorizations"
   case privacyHistoryPreviewMode = "privacy.history-preview-mode"
   case privacySecureInputConservativeMode = "privacy.secure-input-conservative-mode"
+  case privacyClipboardSecretHandling = "privacy.clipboard-secret-handling"
   case recordRetentionPeriod = "record.history-retention-period"
   case legacyClipboardHistoryRetentionPeriod = "clipboard.history-retention-period"
   case runHistoryRetentionPeriod = "history.run-retention-period"

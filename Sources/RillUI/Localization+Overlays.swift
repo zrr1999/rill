@@ -16,6 +16,10 @@ extension L10n {
     overlayText(.liveSubtitlePanelTitle, language: language)
   }
 
+  static func recordingStartFailure(_ reason: RecordingStartFailure) -> LocalizedStringResource {
+    resource("overlay.recordingStartFailure.\(reason.rawValue)")
+  }
+
   static func liveSubtitleRemaining(_ remaining: String, language: AppLanguage) -> String {
     String(format: overlayText(.liveSubtitleRemainingFormat, language: language), remaining)
   }
@@ -38,6 +42,7 @@ enum OverlayTextKey: String, CaseIterable, Sendable {
   case liveSubtitleRecordedFormat
   case liveSubtitleRecordingJustStarted
   case liveSubtitleRemainingFormat
+  case recordingStartFailureTitle
   case searchCategoryPages
   case searchCategoryRunHistory
   case searchCommand

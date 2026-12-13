@@ -4,6 +4,7 @@ import RillCore
 struct VocabularyCollectionCard: View {
   @Bindable var model: AppModel
   let collection: VocabularyCollection
+  let bindings: [VocabularyCollectionBinding]
 
   @State private var isExpanded = true
   @State private var editingEntry: VocabularyEntry?
@@ -50,37 +51,39 @@ struct VocabularyCollectionCard: View {
 
       if isExpanded {
         scopeSummary
-        ForEach(collection.entries) { entry in
-          HStack {
-            Toggle(
-              entryTitle(entry),
-              isOn: Binding(
-                get: { entry.enabled },
-                set: { model.vocabulary.setVocabularyRuleEnabled(entry.id, isEnabled: $0) }
+        LazyVStack(spacing: 8) {
+          ForEach(collection.entries) { entry in
+            HStack {
+              Toggle(
+                entryTitle(entry),
+                isOn: Binding(
+                  get: { entry.enabled },
+                  set: { model.vocabulary.setVocabularyRuleEnabled(entry.id, isEnabled: $0) }
+                )
               )
-            )
-            .toggleStyle(.checkbox)
-            .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).enabled")
-            Spacer()
-            Button {
-              isAddingEntry = false
-              editingEntry = entry
-            } label: {
-              Image(systemName: "pencil")
-            }
-            .accessibilityLabel("\(text(.vocabularyEditRule)): \(entryTitle(entry))")
-            .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).edit")
-            Button(role: .destructive) {
-              model.vocabulary.deleteVocabularyEntry(entry.id, from: collection.id)
-            } label: {
-              Image(systemName: RillSystemSymbol.trash.rawValue)
-            }
-            .accessibilityLabel(
-              L10n.targetedAccessibilityLabel(
-                .vocabularyDeleteRule, target: entryTitle(entry), language: model.settings.language
+              .toggleStyle(.checkbox)
+              .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).enabled")
+              Spacer()
+              Button {
+                isAddingEntry = false
+                editingEntry = entry
+              } label: {
+                Image(systemName: "pencil")
+              }
+              .accessibilityLabel("\(text(.vocabularyEditRule)): \(entryTitle(entry))")
+              .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).edit")
+              Button(role: .destructive) {
+                model.vocabulary.deleteVocabularyEntry(entry.id, from: collection.id)
+              } label: {
+                Image(systemName: RillSystemSymbol.trash.rawValue)
+              }
+              .accessibilityLabel(
+                L10n.targetedAccessibilityLabel(
+                  .vocabularyDeleteRule, target: entryTitle(entry), language: model.settings.language
+                )
               )
-            )
-            .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).delete")
+              .accessibilityIdentifier("vocabulary.entry.\(entry.id.uuidString).delete")
+            }
           }
         }
         Button(text(.vocabularyAddRule)) {
@@ -118,7 +121,7 @@ struct VocabularyCollectionCard: View {
 
   private var scopeSummary: some View {
     VStack(alignment: .leading, spacing: 4) {
-      ForEach(model.vocabulary.vocabularyCollectionBindings.filter { $0.collectionID == collection.id }) { binding in
+      ForEach(bindings) { binding in
         let scope = binding.condition
         Text(
           L10n.vocabularyScopeSummary(

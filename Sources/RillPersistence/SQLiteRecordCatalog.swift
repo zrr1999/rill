@@ -203,6 +203,19 @@ extension SQLitePersistenceSession {
           throw SQLitePersistenceError.clipboardPersistenceUnavailable
         }
       }
+      if let utterance = mutation.catalogedUtterance {
+        let recordKey = "record/\(utterance.recordID.description)"
+        let bindFact = try prepare(
+          """
+          UPDATE voice_utterance_facts SET record_key = ?, cataloged = 1
+          WHERE run_id = ? AND (record_key IS NULL OR record_key = ?);
+          """)
+        try bind([.text(recordKey), .text(utterance.runID.uuidString), .text(recordKey)], to: bindFact)
+        try step(bindFact, expecting: SQLITE_DONE)
+        guard sqlite3_changes(sqlite3_db_handle(bindFact.sqliteStatement)) == 1 else {
+          throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
+        }
+      }
       if let manifestData {
         guard let persistedManifest = try storedRecordGraphMetadata(),
           persistedManifest.revision == nextRevision,
@@ -274,6 +287,117 @@ extension SQLitePersistenceSession {
     }
   }
 
+  func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) throws {
+    guard fact.audio.count <= VoiceUtteranceFact.maximumAudioByteCount,
+      fact.recognitionText.utf8.count <= 1_048_576,
+      fact.payloadText.utf8.count <= 1_048_576,
+      fact.provenance.workflowRunID == fact.runID,
+      Int64(exactly: (fact.createdAt.timeIntervalSince1970 * 1000).rounded()) != nil
+    else { throw VoiceUtteranceFactError.tooLarge }
+    let body = StoredVoiceUtterance(fact)
+    let encodedBody = try JSONEncoder().encode(body)
+    guard encodedBody.count <= 4 * 1_024 * 1_024 else { throw VoiceUtteranceFactError.tooLarge }
+    try withImmediateTransaction {
+      try checkCancellation()
+      if let stored = try readVoiceUtteranceFact(runID: fact.runID) {
+        guard stored.matchesSpokenContent(fact) else { throw VoiceUtteranceFactError.immutable }
+        return
+      }
+      let usage = try prepare(
+        "SELECT count(*), coalesce(sum(plaintext_audio_size + plaintext_body_size), 0) FROM voice_utterance_facts;")
+      defer { withExtendedLifetime(usage) {} }
+      guard sqlite3_step(usage.sqliteStatement) == SQLITE_ROW else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+      let limits = RecordStorageLimits.productDefault
+      guard sqlite3_column_int64(usage.sqliteStatement, 0) < limits.maximumRecordCount,
+        sqlite3_column_int64(usage.sqliteStatement, 1) <= limits.maximumTotalPayloadByteCount - fact.audio.count - encodedBody.count
+      else { throw VoiceUtteranceFactError.storageFull }
+      let sealedBody = try localDataProtector.sealBinary(encodedBody, context: Self.voiceFactContext(fact.runID, field: "body"))
+      let sealedAudio = try localDataProtector.sealBinary(fact.audio, context: Self.voiceFactContext(fact.runID, field: "audio"))
+      let insert = try prepare(
+        """
+        INSERT INTO voice_utterance_facts (
+          run_id, body, audio, plaintext_body_size, plaintext_audio_size, record_key
+        ) VALUES (?, ?, ?, ?, ?, ?);
+        """)
+      defer { withExtendedLifetime(insert) {} }
+      try bind(
+        [
+          .text(fact.runID.uuidString),
+          .blob(sealedBody),
+          .blob(sealedAudio),
+          .int(Int64(encodedBody.count)),
+          .int(Int64(fact.audio.count)),
+          fact.existingRecordID.map { .text("record/\($0.description)") } ?? .null,
+        ],
+        to: insert
+      )
+      try step(insert, expecting: SQLITE_DONE)
+      guard let stored = try readVoiceUtteranceFact(runID: fact.runID),
+        StoredVoiceUtterance(stored) == body, stored.audio == fact.audio
+      else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+    }
+  }
+
+  func loadVoiceUtteranceFact(runID: UUID) throws -> VoiceUtteranceFact? {
+    try readVoiceUtteranceFact(runID: runID)
+  }
+
+  func pendingVoiceUtteranceRunIDs() throws -> [UUID] {
+    let statement = try prepare(
+      "SELECT run_id FROM voice_utterance_facts WHERE cataloged = 0 ORDER BY rowid;")
+    defer { withExtendedLifetime(statement) {} }
+    var ids: [UUID] = []
+    while true {
+      switch sqlite3_step(statement.sqliteStatement) {
+      case SQLITE_DONE:
+        return ids
+      case SQLITE_ROW:
+        guard ids.count < 100_000,
+          let runID = textColumn(in: statement, index: 0).flatMap(UUID.init(uuidString:))
+        else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+        ids.append(runID)
+      default:
+        throw SQLitePersistenceError.clipboardPersistenceUnavailable
+      }
+    }
+  }
+
+  private func readVoiceUtteranceFact(runID: UUID) throws -> VoiceUtteranceFact? {
+    let statement = try prepare(
+      """
+      SELECT body, audio, plaintext_body_size, plaintext_audio_size
+      FROM voice_utterance_facts WHERE run_id = ?;
+      """)
+    defer { withExtendedLifetime(statement) {} }
+    try bind([.text(runID.uuidString)], to: statement)
+    let status = sqlite3_step(statement.sqliteStatement)
+    if status == SQLITE_DONE { return nil }
+    guard status == SQLITE_ROW,
+      let sealedBody = try dataColumn(in: statement, index: 0, maximumByteCount: 4 * 1_024 * 1_024),
+      let sealedAudio = try dataColumn(in: statement, index: 1, maximumByteCount: 33 * 1_024 * 1_024),
+      sqlite3_column_int64(statement.sqliteStatement, 2) > 0,
+      sqlite3_column_int64(statement.sqliteStatement, 3) > 0
+    else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+    let bodyData = try localDataProtector.openBinary(
+      sealedBody, context: Self.voiceFactContext(runID, field: "body"))
+    let audio = try localDataProtector.openBinary(
+      sealedAudio, context: Self.voiceFactContext(runID, field: "audio"))
+    guard bodyData.count == sqlite3_column_int64(statement.sqliteStatement, 2),
+      audio.count == sqlite3_column_int64(statement.sqliteStatement, 3)
+    else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
+    let stored = try JSONDecoder().decode(StoredVoiceUtterance.self, from: bodyData)
+    let fact = stored.fact(runID: runID, audio: audio)
+    guard fact.runID == runID, fact.provenance.workflowRunID == runID else {
+      throw SQLitePersistenceError.clipboardPersistenceUnavailable
+    }
+    return fact
+  }
+
+  private static func voiceFactContext(_ runID: UUID, field: String) -> LocalDataProtectionContext {
+    LocalDataProtectionContext(
+      namespace: "voice_utterance_facts", recordID: runID.uuidString, field: field)
+  }
+
   private func validateCatalogManifest(_ manifest: RecordCatalogManifest) throws {
     let captureRules = manifest.captureRuleOrder ?? []
     guard (2...4).contains(manifest.schemaVersion), manifest.nextMembershipOrdinal > 0,
@@ -290,5 +414,47 @@ extension SQLitePersistenceSession {
 
   private static func catalogNodeContext(_ key: String) -> LocalDataProtectionContext {
     LocalDataProtectionContext(namespace: "record_catalog_nodes", recordID: key, field: "payload")
+  }
+}
+
+private struct StoredVoiceUtterance: Codable, Equatable {
+  var recognitionText: String
+  var payloadText: String
+  var format: AudioFormat
+  var durationSeconds: Double
+  var createdAtMillis: Int64
+  var provenance: RecordProvenance
+  var collectionIDs: [RecordCollectionID]
+  var existingRecordID: RecordID?
+  var draftDestination: VoiceUtteranceFact.DraftDestination?
+
+  init(_ fact: VoiceUtteranceFact) {
+    recognitionText = fact.recognitionText
+    payloadText = fact.payloadText
+    format = fact.format
+    durationSeconds = fact.durationSeconds
+    let millis = (fact.createdAt.timeIntervalSince1970 * 1000).rounded()
+    createdAtMillis = Int64(exactly: millis) ?? 0
+    provenance = fact.provenance
+    collectionIDs = fact.collectionIDs
+    existingRecordID = fact.existingRecordID
+    draftDestination = fact.draftDestination
+  }
+
+  func fact(runID: UUID, audio: Data) -> VoiceUtteranceFact {
+    var fact = VoiceUtteranceFact(
+      runID: runID,
+      recognitionText: recognitionText,
+      payloadText: payloadText,
+      audio: audio,
+      format: format,
+      durationSeconds: durationSeconds,
+      createdAt: Date(timeIntervalSince1970: Double(createdAtMillis) / 1000),
+      provenance: provenance,
+      collectionIDs: collectionIDs
+    )
+    fact.existingRecordID = existingRecordID
+    fact.draftDestination = draftDestination
+    return fact
   }
 }
