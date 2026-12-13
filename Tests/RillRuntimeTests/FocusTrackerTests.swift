@@ -45,6 +45,51 @@ struct FocusTrackerTests {
     #expect(snapshot.focusedRole == nil)
   }
 
+  @Test func rejectsSelectionWhenFocusChangesDuringClipboardProcessing() async {
+    let app = Foreground()
+    let tracker = FocusTracker(identity: { app.focus }) { _ in .init(role: "AXTextField", text: "private") }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    #expect(board.setData(Data([1, 2, 3]), forType: .png))
+    let port = SystemClipboardPort(
+      pasteboard: board,
+      imageProcessingGate: {
+        await MainActor.run { app.focus.processIdentifier = 99 }
+      })
+    let provider = BuiltinContextProvider(focusTracker: tracker, pasteboard: port)
+    let previous = tracker.capturePrivacyIdentitySample()
+    let result = await provider.captureContext(applying: .init(), ifFocusMatches: previous)
+    #expect(app.focus.processIdentifier == 99)
+    #expect(result == nil)
+  }
+
+  @Test func unmatchedAndUnverifiableTargetsDoNotTriggerSelectionReads() async {
+    let app = Foreground()
+    let tracker = FocusTracker(identity: { app.focus }) { _ in
+      Issue.record("The query must be pinned to the expected process")
+      return nil
+    }
+    let expected = tracker.capturePrivacyIdentitySample()
+    app.focus.processIdentifier = nil
+    #expect(await tracker.captureCurrent(ifFocusMatches: expected) == nil)
+    #expect(await tracker.captureCurrent().selectedText.isEmpty)
+  }
+
+  @Test func unguardedRequestFallsBackToCurrentIdentityAfterActivation() async {
+    let app = Foreground()
+    let tracker = FocusTracker(identity: { app.focus }) { _ in
+      await MainActor.run { app.focus.processIdentifier = 77 }
+      return .init(role: "AXTextField", text: "old")
+    }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let provider = BuiltinContextProvider(focusTracker: tracker, pasteboard: SystemClipboardPort(pasteboard: board))
+    let context = await provider.captureContext(applying: .init())
+    #expect(context.focus.processIdentifier == 77)
+    #expect(context.focus.selectedText.isEmpty)
+  }
+
   @Test func secureAndRedactedContextsNeverReadSelection() async {
     let app = Foreground()
     let tracker = FocusTracker(identity: { app.focus }) { _ in
