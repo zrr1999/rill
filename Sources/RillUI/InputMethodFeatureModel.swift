@@ -186,25 +186,40 @@ public final class InputMethodFeatureModel {
   }
 
   public func remove(_ suggestion: TypingVocabularySuggestion) async {
-    guard isReady, !stopped,
-      let suggestion = state.suggestions.first(where: { $0.id == suggestion.id }),
-      busyIDs.insert(suggestion.id).inserted
+    guard isReady, !stopped, !busyIDs.contains(suggestion.id),
+      let current = state.suggestions.first(where: { $0.id == suggestion.id })
     else { return }
-    defer { finishMutation(suggestion.id) }
-    do {
-      if suggestion.ownsConfirmedRule, let id = suggestion.confirmedRuleID {
-        try await revokeRule(id)
-      }
-      state.suggestions.removeAll { $0.id == suggestion.id }
-      persist()
-    } catch { self.error = L10n.resource("inputMethod.error.revokeFailed") }
+    await removeSuggestions([current])
   }
 
   public func clearPending() async {
     guard isReady, !stopped else { return }
     invalidatePolicy()
-    let pending = state.suggestions.filter { $0.status != .confirmed && !busyIDs.contains($0.id) }
-    for suggestion in pending { await remove(suggestion) }
+    await removeSuggestions(state.suggestions.filter { $0.status != .confirmed && !busyIDs.contains($0.id) })
+  }
+
+  private func removeSuggestions(_ targets: [TypingVocabularySuggestion]) async {
+    guard !targets.isEmpty else { return }
+    let ids = Set(targets.map(\.id))
+    busyIDs.formUnion(ids)
+    defer {
+      busyIDs.subtract(ids)
+      resumeMutationWaiters()
+    }
+    // Drop ordinary suggestions before suspending. A later observation of the same phrase gets a new ID.
+    let owned = targets.filter { $0.ownsConfirmedRule && $0.confirmedRuleID != nil }
+    let ordinary = ids.subtracting(owned.map(\.id))
+    if !ordinary.isEmpty { state.suggestions.removeAll { ordinary.contains($0.id) } }
+    var revoked: Set<UUID> = []
+    for suggestion in owned {
+      guard let rule = suggestion.confirmedRuleID else { continue }
+      do {
+        try await revokeRule(rule)
+        revoked.insert(suggestion.id)
+      } catch { self.error = L10n.resource("inputMethod.error.revokeFailed") }
+    }
+    if !revoked.isEmpty { state.suggestions.removeAll { revoked.contains($0.id) } }
+    if !ordinary.isEmpty || !revoked.isEmpty { persist() }
   }
 
   public func installInputMethod(importing directory: URL? = nil) async {
