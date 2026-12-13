@@ -116,7 +116,37 @@ struct InputMethodInstallationTests {
     await app.recordWorkspace.shutdown()
   }
 
+  @Test func cancellationDrainsTheActiveUpdateAndAllowsRetry() async {
+    var attempts = 0
+    var actual = InputMethodInstallationState.updateAvailable(installed: 6, bundled: 7)
+    let model = InputMethodFeatureModel(
+      settings: UITestSettingsStore(), privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { _ in Issue.record("Component update must not enter the import path") },
+      update: { update in
+        attempts += 1
+        if attempts == 1 {
+          update.progress(.switchSource)
+          try await Task.sleep(for: .seconds(30))
+        }
+        actual = .enabled
+      }, inspectInstallation: { actual })
+    let task = Task { await model.installInputMethod() }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while model.updatePhase != .switchSource, ContinuousClock.now < deadline { await Task.yield() }
+    #expect(model.updatePhase == .switchSource)
+    await model.installInputMethod()
+    model.cancelUpdate()
+    await task.value
+    #expect(attempts == 1 && model.error == nil && !model.isInstalling)
+    #expect(!model.showsUpdateCompletion)
+    await model.installInputMethod()
+    #expect(attempts == 2 && model.showsUpdateCompletion)
+    #expect(model.installationState == .enabled)
+    await model.shutdown()
+  }
+
   @Test func updateNotesOnlyIncludeChangesSinceTheInstalledBuild() {
+    #expect(L10n.inputMethodChanges(from: 5, through: 6, language: .english).count == 1)
     let correction = L10n.inputMethodChanges(from: 4, through: 5, language: .simplifiedChinese)
     #expect(correction.count == 1)
     #expect(correction.first?.contains("回车") == true)

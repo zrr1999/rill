@@ -537,6 +537,7 @@ private enum AppContainerFactory {
       install: { source in
         try await inputMethodInstaller.install(from: source)
       },
+      update: { try await inputMethodInstaller.update($0) },
       inspectInstallation: { inputMethodInstaller.installationState() })
     runtime.workflowSelectionBridge.model = model
     runtime.systemClipboardCaptureControlBridge.model = model

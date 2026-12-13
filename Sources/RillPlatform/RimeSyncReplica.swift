@@ -47,6 +47,7 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   }
 
   private func refresh() async throws {
+    guard !RimeProfileInstaller.isUpdatingComponent else { throw ICloudSyncError.notReady }
     if !NSRunningApplication.runningApplications(withBundleIdentifier: InputMethodPaths.bundleIdentifier).isEmpty {
       DistributedNotificationCenter.default().postNotificationName(RimeDictionaryExchange.notification, object: nil, userInfo: nil, deliverImmediately: true)
     } else {

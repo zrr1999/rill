@@ -9048,6 +9048,23 @@
         }
       }
     },
+    "inputMethod.changes.idleUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Future updates can ask the input method to quit when idle."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今后更新时，输入法可在空闲时自动退出。"
+          }
+        }
+      }
+    },
     "inputMethod.chooseApps": {
       "extractionState": "manual",
       "localizations": {
@@ -9592,6 +9609,23 @@
         }
       }
     },
+    "inputMethod.manualExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version needs a manual quit. Quit RillInputMethod in Activity Monitor to continue the update."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前版本需要手动退出。请在活动监视器中退出 RillInputMethod，更新会自动继续。"
+          }
+        }
+      }
+    },
     "inputMethod.openSettings": {
       "extractionState": "manual",
       "localizations": {
@@ -9706,6 +9740,23 @@
         }
       }
     },
+    "inputMethod.switchSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish typing and switch to another input source. The update will continue automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请完成输入并切换到其他输入源，更新会自动继续。"
+          }
+        }
+      }
+    },
     "inputMethod.update": {
       "extractionState": "manual",
       "localizations": {
@@ -9746,13 +9797,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your settings and dictionary will be kept. If the input method is running, switch input sources and quit RillInputMethod in Activity Monitor."
+            "value": "Your settings and dictionary will be kept. Finish typing and switch input sources. Rill will ask compatible versions to quit when idle."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新会保留配置和词库。若输入法正在运行，请先切换输入源，再到活动监视器退出 RillInputMethod。"
+            "value": "更新会保留配置和词库。请完成输入并切换输入源。支持自动退出的版本会在空闲时退出。"
           }
         }
       }
@@ -9804,6 +9855,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在更新…"
+          }
+        }
+      }
+    },
+    "inputMethod.waitingForExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Rill input method to quit…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 Rill 输入法退出…"
           }
         }
       }

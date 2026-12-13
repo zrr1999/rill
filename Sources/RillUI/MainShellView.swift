@@ -393,7 +393,18 @@ public struct MainShellView: View {
         )
       }
     }
-    .background(SettingsWindowCloseObserver { model.discardComparisonReturn() })
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if let input = model.inputMethod, input.updatePhase != nil || input.showsUpdateCompletion {
+        InputMethodUpdateProgress(input: input, language: model.settings.language)
+      }
+    }
+    .background(
+      SettingsWindowCloseObserver {
+        model.discardComparisonReturn()
+        model.inputMethod?.cancelUpdate()
+        model.inputMethod?.showsUpdateCompletion = false
+      }
+    )
     .onChange(of: model.voiceSetupReadiness, initial: true) { _, _ in
       model.considerInitialVoiceSetup()
     }
@@ -442,14 +453,16 @@ extension MainShellView {
   private func startPendingInputMethodUpdate() {
     guard let offered = pendingInputMethodUpdate else { return }
     pendingInputMethodUpdate = nil
-    // Let AppKit finish detaching the sheet before replacing the split view and moving focus.
+    // Detach the sheet before showing progress. Only a failure needs the settings form.
     Task {
       await waitForMainRunLoopDefaultMode()
       guard !model.isApplicationShuttingDown, let input = model.inputMethod,
         input.hasComponentUpdate, input.installationState == offered
       else { return }
-      model.showSettings(.inputMethod)
       await input.installInputMethod()
+      if input.error != nil, !model.isApplicationShuttingDown {
+        model.showSettings(.inputMethod)
+      }
     }
   }
 
