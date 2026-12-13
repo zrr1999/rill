@@ -155,11 +155,15 @@ struct InputMethodSettingsView: View {
           }
         }
       }.disabled(!input.isReady)
-      ForEach(input.state.allowedApplications.sorted(), id: \.self) { app in
-        HStack {
-          Text(applicationName(app))
-          Spacer()
-          Button(L10n.inputMethod(.remove, language: language)) { input.setApplication(app, allowed: false) }
+      if !input.state.allowedApplications.isEmpty {
+        LazyVStack(spacing: RillSpacing.dense) {
+          ForEach(input.state.allowedApplications.sorted(), id: \.self) { app in
+            HStack {
+              Text(applicationName(app))
+              Spacer()
+              Button(L10n.inputMethod(.remove, language: language)) { input.setApplication(app, allowed: false) }
+            }
+          }
         }
       }
       ForEach(

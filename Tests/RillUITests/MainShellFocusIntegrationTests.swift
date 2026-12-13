@@ -1403,6 +1403,40 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     )
   }
 
+  func testInputSettingsAreMountedOnceOnFirstVisit() async {
+    _ = NSApplication.shared
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    var inspections = 0
+    let input = InputMethodFeatureModel(
+      settings: UITestSettingsStore(), privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { _ in },
+      inspectInstallation: {
+        inspections += 1
+        return .enabled
+      })
+    model.inputMethod = input
+    model.showSettings(.privacy)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640), styleMask: .titled, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { tearDown(window) }
+    let initial = inspections
+    window.contentView = NSHostingView(rootView: SettingsDetailView(model: model))
+    window.orderFront(nil)
+    await settle(window)
+    XCTAssertEqual(inspections, initial)
+    model.showSettings(.inputMethod)
+    await settle(window)
+    XCTAssertGreaterThan(inspections, initial)
+    let afterFirstVisit = inspections
+    model.showSettings(.privacy)
+    await settle(window)
+    model.showSettings(.inputMethod)
+    await settle(window)
+    XCTAssertEqual(inspections, afterFirstVisit)
+    await input.shutdown()
+  }
+
   func testSettingsRequestKeepsContentSelectionAndFocusesSettings() async throws {
     _ = NSApplication.shared
     let harness = makeHarness()
