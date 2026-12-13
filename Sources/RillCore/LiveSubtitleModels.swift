@@ -20,10 +20,26 @@ public enum LiveSubtitleNetworkUsage: String, Codable, Sendable, Equatable {
   case unknown
 }
 
+/// Safe to display over another application. Never carry provider errors,
+/// workflow names, credential values or transcript text into the notice.
+public enum RecordingStartFailure: String, Error, CaseIterable, Codable, Sendable {
+  case noWorkflow
+  case conflictingWorkflows
+  case workflowUnavailable
+  case missingAPIKey
+  case pendingAPIKey
+  case inaccessibleAPIKey
+  case invalidLanguageModel
+  case verificationFailed
+  case privacySettingsUnavailable
+  case localSpeechUnavailable
+}
+
 public struct LiveSubtitleSnapshot: Codable, Sendable, Equatable {
   public var runID: UUID
   public var workflow: WorkflowPresentation?
   public var phase: LiveSubtitlePhase
+  public var startFailure: RecordingStartFailure?
   public var confirmedText: String
   public var hypothesisText: String
   public var statusText: String?
@@ -43,6 +59,7 @@ public struct LiveSubtitleSnapshot: Codable, Sendable, Equatable {
     runID: UUID,
     workflow: WorkflowPresentation? = nil,
     phase: LiveSubtitlePhase,
+    startFailure: RecordingStartFailure? = nil,
     confirmedText: String = "",
     hypothesisText: String = "",
     statusText: String? = nil,
@@ -61,6 +78,7 @@ public struct LiveSubtitleSnapshot: Codable, Sendable, Equatable {
     self.runID = runID
     self.workflow = workflow
     self.phase = phase
+    self.startFailure = startFailure
     self.confirmedText = confirmedText
     self.hypothesisText = hypothesisText
     self.statusText = statusText

@@ -216,6 +216,32 @@ extension AppModel {
     enabledWorkflows(for: trigger).compactMap { resolvedWorkflowForExecution($0, trigger: trigger) }
   }
 
+  /// Keep passive workflow queries silent. Only a recording request needs
+  /// the reason the configured shortcut could not yield an execution plan.
+  public func recordingWorkflows() throws(RecordingStartFailure) -> [WorkflowDefinition] {
+    let resolved = executionWorkflows(for: .hotkey)
+    guard resolved.isEmpty else { return resolved }
+
+    let bindings = workflowLibrary.workflows.filter { $0.trigger == .hotkey }
+    guard let workflow = bindings.first(where: { isWorkflowEnabled($0) }) else {
+      if bindings.contains(where: { workflowLibrary.invalidWorkflowFileIDs.contains($0.id) }) {
+        throw .workflowUnavailable
+      }
+      throw .noWorkflow
+    }
+    guard conflictingWorkflows(for: workflow).isEmpty else { throw .conflictingWorkflows }
+    switch workflowExecutionSupportIssue(for: workflow, includeRuntimeAvailability: true) {
+    case .openAIUnavailable(.missing): throw .missingAPIKey
+    case .openAIUnavailable(.loading), .openAIUnavailable(.saving): throw .pendingAPIKey
+    case .openAIUnavailable(.inaccessible): throw .inaccessibleAPIKey
+    case .openAIUnavailable(.available), .openAIConfigurationInvalid: throw .invalidLanguageModel
+    case .openAIVerificationFailed: throw .verificationFailed
+    case .privacySettingsUnavailable: throw .privacySettingsUnavailable
+    case .localSpeechUnavailable: throw .localSpeechUnavailable
+    default: throw .workflowUnavailable
+    }
+  }
+
   public func conflictingWorkflows(for workflow: WorkflowDefinition) -> [WorkflowDefinition] {
     guard
       triggerRequiresExclusiveBinding(workflow.trigger),

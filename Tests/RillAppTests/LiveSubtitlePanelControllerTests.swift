@@ -23,6 +23,26 @@ private actor DurationLimitRemovalProbe {
 final class LiveSubtitlePanelControllerTests: XCTestCase {
   private let visibleFrame = NSRect(x: 100, y: 80, width: 1_440, height: 900)
 
+  func testStartFailureLeavesFocusAndClicksWithTheTargetAndYieldsToRecording() throws {
+    prepareApplicationForAccessibilityTesting()
+    let originalKeyWindow = NSApp.keyWindow
+    let controller = LiveSubtitlePanelController(
+      visibleFrameResolver: { self.visibleFrame }, reduceMotionProvider: { true })
+    defer { controller.update(snapshot: nil, language: .english) }
+    let failed = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: .missingAPIKey)
+    controller.update(snapshot: failed, language: .simplifiedChinese)
+    let state = try XCTUnwrap(controller.windowState)
+    XCTAssertTrue(state.isVisible && state.ignoresMouseEvents)
+    XCTAssertFalse(state.canBecomeKey || state.canBecomeMain)
+    XCTAssertTrue(NSApp.keyWindow === originalKeyWindow)
+    XCTAssertEqual(state.contentSize, LiveSubtitlePanelGeometry.preferredSurfaceSize(for: failed, expanded: true))
+    let recording = LiveSubtitleSnapshot(runID: UUID(), phase: .recording)
+    controller.update(snapshot: recording, language: .english)
+    let next = try XCTUnwrap(controller.windowState)
+    XCTAssertFalse(next.ignoresMouseEvents)
+    XCTAssertEqual(next.contentSize, LiveSubtitlePanelGeometry.preferredSurfaceSize(for: recording, expanded: false))
+  }
+
   func testNativeShadowUsesOneAccessibleNonactivatingControlWindow() throws {
     prepareApplicationForAccessibilityTesting()
     let accessibilityWindowsBeforeUpdate = try accessibilityWindows()

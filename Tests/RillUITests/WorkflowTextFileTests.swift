@@ -82,6 +82,9 @@ struct WorkflowTextFileTests {
       #expect(model.isWorkflowEnabled(cleanup) == (selectedID == cleanup.id))
       #expect(model.isWorkflowEnabled(dictation) == (selectedID == dictation.id))
       #expect(model.enabledWorkflows(for: .hotkey).map(\.id) == selectedID.map { [$0] } ?? [])
+      if selectedID == nil {
+        #expect(throws: RecordingStartFailure.noWorkflow) { try model.recordingWorkflows() }
+      }
     }
     await model.stopSettingsReadTasksForApplicationShutdown()
     await model.flushPendingPersistenceWrites()
@@ -130,6 +133,45 @@ struct WorkflowTextFileTests {
     await model.flushPendingPersistenceWrites()
   }
 
+  @Test func requiredCleanupReportsTheBlockWithoutFallingBackToDictation() async throws {
+    let workflows = try BuiltinWorkflowCatalog().manifest().workflows
+    let cleanup = try #require(workflows.first { $0.titleKey == .smartCleanup })
+    let dictation = try #require(workflows.first { $0.titleKey == .speechRecognition })
+    let model = makeHarness(
+      workflows: workflows, settingsStore: UITestSettingsStore(),
+      credentialStore: UITestSecureCredentialStore(storage: [.openAIAPIKey: "test-key"]),
+      settingsWriteDebounceDuration: .zero
+    ).model
+    await model.waitForInitialVoiceConfiguration()
+    model.setWorkflowEnabled(true, for: cleanup.id)
+    await model.flushPendingPersistenceWrites()
+    let cases: [(OpenAICredentialAvailability, RecordingStartFailure)] = [
+      (.missing, .missingAPIKey), (.loading, .pendingAPIKey), (.saving, .pendingAPIKey),
+      (.inaccessible, .inaccessibleAPIKey),
+    ]
+    for (availability, failure) in cases {
+      model.settings.setCredentialAvailability(availability)
+      #expect(model.executionWorkflows(for: .hotkey).isEmpty)
+      #expect(throws: failure) { try model.recordingWorkflows() }
+      #expect(model.isWorkflowEnabled(cleanup))
+      #expect(!model.isWorkflowEnabled(dictation))
+      #expect(model.voice.liveSubtitleSnapshot == nil)
+    }
+    model.settings.setCredentialAvailability(.available)
+    model.settings.setVerification(.failed, failure: .authenticationFailed)
+    #expect(throws: RecordingStartFailure.verificationFailed) { try model.recordingWorkflows() }
+    model.settings.setVerification(.idle, failure: nil)
+    model.settings.isLoadingPrivacySettings = true
+    #expect(throws: RecordingStartFailure.privacySettingsUnavailable) { try model.recordingWorkflows() }
+    model.settings.isLoadingPrivacySettings = false
+    #expect(try model.recordingWorkflows().map(\.id) == [cleanup.id])
+    model.workflowLibrary.workflowEnabledStates[dictation.id] = true
+    model.workflowLibrary.updateWorkflowTriggerConflicts()
+    #expect(throws: RecordingStartFailure.conflictingWorkflows) { try model.recordingWorkflows() }
+    await model.stopSettingsReadTasksForApplicationShutdown()
+    await model.flushPendingPersistenceWrites()
+  }
+
   @Test func outputChoicesReloadAndDoNotChangeAnExistingExecutionSnapshot() async throws {
     let workflows = try BuiltinWorkflowCatalog().manifest().workflows
     let builtin = try #require(workflows.first { $0.titleKey == .speechRecognition })
@@ -161,6 +203,7 @@ struct WorkflowTextFileTests {
     try Data("{}".utf8).write(to: stateURL, options: .atomic)
     await model.reloadWorkflowFiles()
     #expect(model.executionWorkflows(for: .hotkey).isEmpty)
+    #expect(throws: RecordingStartFailure.workflowUnavailable) { try model.recordingWorkflows() }
     await model.stopSettingsReadTasksForApplicationShutdown()
     await model.flushPendingPersistenceWrites()
   }
