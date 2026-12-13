@@ -143,7 +143,7 @@ final class UIRenderEvidenceTests: XCTestCase {
         let input = InputMethodFeatureModel(
           settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
           install: { _ in XCTFail("Rendering must not install an input method") },
-          inspectInstallation: { .updateAvailable(installed: 3, bundled: 4) })
+          inspectInstallation: { .updateAvailable(installed: 3, bundled: 5) })
         model.inputMethod = input
         model.dismissSettings()
         let size = NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720)

@@ -44,6 +44,10 @@ struct InputMethodInstallationTests {
   }
 
   @Test func updateNotesOnlyIncludeChangesSinceTheInstalledBuild() {
+    let correction = L10n.inputMethodChanges(from: 4, through: 5, language: .simplifiedChinese)
+    #expect(correction.count == 1)
+    #expect(correction.first?.contains("回车") == true)
+    #expect(L10n.inputMethodChanges(from: 3, through: 5, language: .english).count == 3)
     let notes = L10n.inputMethodChanges(from: 3, through: 4, language: .simplifiedChinese)
     #expect(notes.count == 2)
     #expect(notes.contains { $0.contains("词频") })
