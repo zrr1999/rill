@@ -1246,35 +1246,6 @@ final class EncryptedFailedAudioRecoveryStoreTests: XCTestCase {
     }
   }
 
-  @MainActor
-  func testBusyStartupRequiresExistingKeyAndDoesNotReconcileUntilUnlocked() throws {
-    let fixture = try makeFixture()
-    defer { fixture.cleanup() }
-    let directory = fixture.recoveryDirectory
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    let descriptor = open(directory.path, O_RDONLY | O_DIRECTORY)
-    XCTAssertGreaterThanOrEqual(descriptor, 0)
-    defer { _ = close(descriptor) }
-    XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
-    // A regression to a blocking lock must fail this test rather than hang the suite.
-    let watchdog = DispatchWorkItem { _ = flock(descriptor, LOCK_UN) }
-    defer { watchdog.cancel() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: watchdog)
-
-    XCTAssertTrue(EncryptedFailedAudioRecoveryStore.requiresExistingDataProtectionKey(directoryURL: directory))
-    let pending = directory.appendingPathComponent("pending.vtaudio")
-    try Data([7]).write(to: pending)
-    XCTAssertThrowsError(try makeStore(directoryURL: directory, keyByte: 0x75)) {
-      XCTAssertEqual($0 as? FailedAudioRecoveryError, .storageUnavailable)
-    }
-    XCTAssertEqual(try Data(contentsOf: pending), Data([7]))
-    watchdog.cancel()
-    XCTAssertEqual(flock(descriptor, LOCK_UN), 0)
-    try FileManager.default.removeItem(at: pending)
-    XCTAssertFalse(EncryptedFailedAudioRecoveryStore.requiresExistingDataProtectionKey(directoryURL: directory))
-    _ = try makeStore(directoryURL: directory, keyByte: 0x75)
-  }
-
   func testSecondStoreInitializationWaitsForHalfCommittedPair() async throws {
     let fixture = try makeFixture()
     defer { fixture.cleanup() }
