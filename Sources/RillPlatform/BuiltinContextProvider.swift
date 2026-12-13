@@ -18,38 +18,27 @@ public struct BuiltinContextProvider: Sendable {
   }
 
   public func captureContext(applying decision: PrivacyPolicyDecision) async -> ContextSnapshot {
-    let shouldRedactSelectedText = decision.redactedPromptVariables.contains(.selected)
-    let focus = await MainActor.run {
-      shouldRedactSelectedText
-        ? focusTracker.capturePrivacyIdentity()
-        : focusTracker.captureCurrent()
+    let expected = await focusTracker.capturePrivacyIdentitySample()
+    if let context = await captureContext(applying: decision, ifFocusMatches: expected) {
+      return context
     }
-    let clipboard: SystemClipboardSnapshot
-    if decision.redactedPromptVariables.contains(.clipboard) {
-      let descriptor = await pasteboard.currentDescriptor()
-      clipboard = descriptor.policySnapshot
-    } else {
-      clipboard = await pasteboard.privacySafeSnapshot()
-    }
-    return ContextSnapshot(focus: focus, clipboard: clipboard).applying(decision)
+    return await capturePrivacyContext().applying(decision)
   }
 
   public func captureContext(
     applying decision: PrivacyPolicyDecision,
     ifFocusMatches expectedFocus: FocusPrivacyIdentitySample
   ) async -> ContextSnapshot? {
-    let shouldRedactSelectedText = decision.redactedPromptVariables.contains(.selected)
-    let focus = await MainActor.run { () -> FocusSnapshot? in
-      let currentFocus = focusTracker.capturePrivacyIdentitySample()
-      guard currentFocus.hasSamePrivacyIdentity(as: expectedFocus) else {
-        return nil
-      }
-      return shouldRedactSelectedText
-        ? currentFocus.focus
-        : focusTracker.captureCurrent()
+    let focus: FocusSnapshot
+    if decision.redactedPromptVariables.contains(.selected) {
+      let current = await focusTracker.capturePrivacyIdentitySample()
+      guard current.hasSamePrivacyIdentity(as: expectedFocus) else { return nil }
+      focus = current.focus
+    } else {
+      guard let current = await focusTracker.captureCurrent(ifFocusMatches: expectedFocus) else { return nil }
+      focus = current
     }
-    guard let focus else { return nil }
-
+    guard !Task.isCancelled else { return nil }
     let clipboard: SystemClipboardSnapshot
     if decision.redactedPromptVariables.contains(.clipboard) {
       let descriptor = await pasteboard.currentDescriptor()
@@ -57,6 +46,9 @@ public struct BuiltinContextProvider: Sendable {
     } else {
       clipboard = await pasteboard.privacySafeSnapshot()
     }
+    guard !Task.isCancelled,
+      await focusTracker.capturePrivacyIdentitySample().hasSamePrivacyIdentity(as: expectedFocus)
+    else { return nil }
     return ContextSnapshot(focus: focus, clipboard: clipboard).applying(decision)
   }
 }
