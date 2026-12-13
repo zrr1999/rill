@@ -1,4 +1,3 @@
-import Carbon
 import Darwin
 import Foundation
 
@@ -22,13 +21,10 @@ public struct InputMethodUpdate: Sendable {
   }
 
   /// A missing source is not evidence that an input method is idle.
-  @MainActor public static var isSwitchedAway: Bool {
-    guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-      let pointer = TISGetInputSourceProperty(current, kTISPropertyInputSourceID),
-      let id = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as? String, !id.isEmpty
-    else { return false }
+  public static func isSwitchedAway(sourceID: String?, bundleID: String?) -> Bool {
+    guard let sourceID, !sourceID.isEmpty else { return false }
     return ![InputMethodPaths.bundleIdentifier, InputMethodPaths.legacyBundleIdentifier].contains {
-      id == $0 || id.hasPrefix($0 + ".")
+      sourceID == $0 || sourceID.hasPrefix($0 + ".") || bundleID == $0
     }
   }
 }

@@ -11,7 +11,7 @@ extension RimeProfileInstaller {
 
   @MainActor
   private func writer() -> Writer {
-    guard InputMethodUpdate.isSwitchedAway else { return .selected }
+    guard InputMethodRegistration.isSwitchedAway else { return .selected }
     guard NSRunningApplication.runningApplications(withBundleIdentifier: InputMethodPaths.legacyBundleIdentifier).isEmpty
     else { return .unknown }
     let instances = NSRunningApplication.runningApplications(withBundleIdentifier: InputMethodPaths.bundleIdentifier)
