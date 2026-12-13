@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsDetailView: View {
   @Bindable private var model: AppModel
+  @State private var visited: Set<SettingsPane> = []
 
   init(model: AppModel) { self.model = model }
 
@@ -23,12 +24,16 @@ struct SettingsDetailView: View {
       }
       ZStack {
         ForEach(SettingsPane.allCases) { pane in
-          SettingsView(model: model, pane: pane)
-            .opacity(model.selectedSettingsPane == pane ? 1 : 0)
-            .allowsHitTesting(model.selectedSettingsPane == pane)
-            .disabled(model.selectedSettingsPane != pane)
-            .accessibilityElement(children: model.selectedSettingsPane == pane ? .contain : .ignore)
-            .accessibilityHidden(model.selectedSettingsPane != pane)
+          // A visited form owns its unsaved drafts. Do not create the others just to hide them.
+          if pane == model.selectedSettingsPane || visited.contains(pane) {
+            SettingsView(model: model, pane: pane)
+              .onAppear { visited.insert(pane) }
+              .opacity(model.selectedSettingsPane == pane ? 1 : 0)
+              .allowsHitTesting(model.selectedSettingsPane == pane)
+              .disabled(model.selectedSettingsPane != pane)
+              .accessibilityElement(children: model.selectedSettingsPane == pane ? .contain : .ignore)
+              .accessibilityHidden(model.selectedSettingsPane != pane)
+          }
         }
       }
     }
