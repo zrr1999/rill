@@ -319,8 +319,8 @@ struct ClipboardCaptureLatencyTests {
     let entry = try #require(saved.first)
     #expect(entry.applicationName == "Editor")
     #expect(port.copyVaultText(try await persistence.clipboardSecret(id: entry.id)))
-    #expect(port.isOwnedChangeCount(pasteboard.changeCount))
-    #expect(port.currentDescriptor().protections.contains(.concealed))
+    #expect(await port.isOwnedChangeCount(pasteboard.changeCount))
+    #expect(await port.currentDescriptor().protections.contains(.concealed))
     #expect(pasteboard.string(forType: .string) == text)
     await controller.testingPollExternalClipboardIfNeeded()
 
