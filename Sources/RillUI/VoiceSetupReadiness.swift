@@ -181,7 +181,17 @@ extension AppModel {
     guard voiceSetupPresentation == .waiting, readiness.globalInput != .checking,
       readiness.provider != .loading, readiness.privacy != .loading
     else { return }
+    initialMicrophoneRequestPending = readiness.microphone == .unknown && activeVoiceInputWorkflow != nil
     voiceSetupPresentation = readiness.isComplete && didFinishVoiceSetup ? .complete : .presented
+  }
+
+  /// Wait for the setup sheet to be visible in the foreground. Reopening
+  /// setup or returning from System Settings must not start another request.
+  func requestInitialMicrophoneAccessIfNeeded(isActive: Bool) {
+    guard isActive, initialMicrophoneRequestPending, voiceSetupPresentation == .presented else { return }
+    initialMicrophoneRequestPending = false
+    guard !hasBegunApplicationShutdown, permissionSnapshot.microphone == .unknown, activeVoiceInputWorkflow != nil else { return }
+    requestMicrophonePermission()
   }
 
   func finishVoiceSetup() {

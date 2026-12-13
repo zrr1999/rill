@@ -26,6 +26,7 @@ public enum RecordingStartFailure: String, Error, CaseIterable, Codable, Sendabl
   case noWorkflow
   case conflictingWorkflows
   case workflowUnavailable
+  case microphonePermissionRequired
   case missingAPIKey
   case pendingAPIKey
   case inaccessibleAPIKey

@@ -441,7 +441,7 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for language in AppLanguage.allCases {
       for dark in [false, true] {
-        for reason in [RecordingStartFailure.missingAPIKey, .inaccessibleAPIKey] {
+        for reason in [RecordingStartFailure.missingAPIKey, .inaccessibleAPIKey, .microphonePermissionRequired] {
           let snapshot = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: reason)
           try await render(
             LiveSubtitleOverlay(snapshot: snapshot, language: language, includesShadow: false),
