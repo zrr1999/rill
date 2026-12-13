@@ -90,11 +90,12 @@ public final class HotkeyEventTap: GlobalInputSource, @unchecked Sendable {
     pushToTalkGestureStateProvider: @escaping @Sendable (PushToTalkGesture) -> Bool =
       HotkeyEventTap.systemPushToTalkGestureIsActive,
     installTimeout: DispatchTimeInterval = .seconds(1),
+    healthChecker: HotkeyEventTapHealthChecker<CFMachPort> = .system,
     makeTap: @escaping TapFactory = HotkeyEventTap.systemTap
   ) {
     self.makeTap = makeTap
     self.installTimeout = installTimeout
-    eventTapHealthChecker = .system
+    eventTapHealthChecker = healthChecker
     self.physicalKeyStateProvider = physicalKeyStateProvider
     self.pushToTalkGestureStateProvider = pushToTalkGestureStateProvider
   }

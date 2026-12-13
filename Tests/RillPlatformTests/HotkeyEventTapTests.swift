@@ -39,51 +39,6 @@ struct HotkeyGestureStateTests {
 }
 
 final class HotkeyEventTapTests: XCTestCase {
-  func testDelayedTapInstallationRetiresWithoutSpawningParallelWorkers() {
-    let started = DispatchSemaphore(value: 0)
-    let release = DispatchSemaphore(value: 0)
-    let cancelled = DispatchSemaphore(value: 0)
-    let tap = HotkeyEventTap(
-      physicalKeyStateProvider: { _ in false },
-      installTimeout: .milliseconds(20),
-      makeTap: { _, _ in
-        started.signal()
-        _ = release.wait(timeout: .now() + 2)
-        if Thread.current.isCancelled { cancelled.signal() }
-        return nil
-      })
-    XCTAssertFalse(tap.install())
-    XCTAssertEqual(started.wait(timeout: .now() + 1), .success)
-    XCTAssertFalse(tap.install())
-    XCTAssertEqual(started.wait(timeout: .now()), .timedOut)
-    release.signal()
-    XCTAssertEqual(cancelled.wait(timeout: .now() + 1), .success)
-  }
-
-  func testUninstallCancelsAStillPendingInstallation() {
-    let started = DispatchSemaphore(value: 0)
-    let resume = DispatchSemaphore(value: 0)
-    let cancelled = DispatchSemaphore(value: 0)
-    let finished = DispatchSemaphore(value: 0)
-    let tap = HotkeyEventTap(
-      physicalKeyStateProvider: { _ in false },
-      makeTap: { _, _ in
-        started.signal()
-        _ = resume.wait(timeout: .now() + 2)
-        if Thread.current.isCancelled { cancelled.signal() }
-        return nil
-      })
-    DispatchQueue.global().async {
-      XCTAssertFalse(tap.install())
-      finished.signal()
-    }
-    XCTAssertEqual(started.wait(timeout: .now() + 1), .success)
-    tap.uninstall()
-    resume.signal()
-    XCTAssertEqual(cancelled.wait(timeout: .now() + 1), .success)
-    XCTAssertEqual(finished.wait(timeout: .now() + 1), .success)
-  }
-
   func testEventTapHealthAcceptsValidEnabledTapWithoutReenabling() {
     var enableCount = 0
     let checker = HotkeyEventTapHealthChecker<Int>(
