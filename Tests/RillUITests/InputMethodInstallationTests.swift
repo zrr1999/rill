@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 import XCTest
 
+@testable import RillKnowledge
 @testable import RillUI
 
 @MainActor
@@ -14,7 +15,14 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
       NSApp.setActivationPolicy(.accessory)
       NSApp.finishLaunching()
     }
-    let settings = UITestSettingsStore()
+    var learning = TypingVocabularyState()
+    learning.suggestions = (1...1_000).map { count in
+      TypingVocabularySuggestion(
+        phrase: "Sample-\(count)-term", count: count, applications: ["com.apple.TextEdit"], lastSeen: .now)
+    }
+    let settings = UITestSettingsStore(storage: [
+      .inputMethodLearning: String(decoding: try JSONEncoder().encode(learning), as: UTF8.self)
+    ])
     let model = makeHarness(settingsStore: settings).model
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
@@ -26,24 +34,30 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     window.setAccessibilityIdentifier("update-\(UUID().uuidString)")
     var attempts = 0
     var actual = InputMethodInstallationState.updateAvailable(installed: 2, bundled: 3)
-    let input = InputMethodFeatureModel(
-      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+    let directory = "/tmp/rill-update-\(UUID().uuidString.prefix(8))"
+    model.installInputMethodFeature(
+      privacy: { .defaults },
       install: { [weak window] source in
         XCTAssertNil(source)
         XCTAssertNil(window?.attachedSheet)
         attempts += 1
         if attempts == 1 { throw RimeProfileImportError.inputMethodRunning }
         actual = .enabled
-      }, inspectInstallation: { actual })
-    model.inputMethod = input
-    window.contentView = NSHostingView(rootView: MainShellView(model: model))
+      }, inspectInstallation: { actual }, bridgeDirectory: directory)
+    let input = try XCTUnwrap(model.inputMethod)
+    let view = NSHostingView(rootView: MainShellView(model: model))
+    view.sizingOptions = []
+    window.contentView = view
     window.orderFront(nil)
     addTeardownBlock { @MainActor in
       window.close()
       await input.shutdown()
       await model.recordWorkspace.shutdown()
+      try FileManager.default.removeItem(atPath: directory)
     }
 
+    await wait(window) { input.isReady }
+    XCTAssertEqual(input.state.suggestions.count, 1_000)
     let later = L10n.inputMethod(.updateLater, language: language)
     await wait(window) { window.attachedSheet != nil && self.button(later, in: window) != nil }
     XCTAssertTrue(press(try XCTUnwrap(button(later, in: window))))
@@ -68,12 +82,31 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     XCTAssertTrue(model.isShowingSettings)
     XCTAssertEqual(model.selectedSettingsPane, .input)
     XCTAssertEqual(attempts, 1)
-    XCTAssertTrue(accessibilityText(window).contains("RillInputMethod"))
+    await wait(window) { self.accessibilityText(window).contains("Sample-1000-term") }
+    let initial = accessibilityText(window)
+    XCTAssertTrue(initial.contains("RillInputMethod"))
+    XCTAssertFalse(initial.contains("Sample-1-term"), "Opening settings should not lay out the entire suggestion list")
     XCTAssertTrue(press(try XCTUnwrap(button(title, in: window))))
     await wait(window) { input.installationState == .enabled }
     XCTAssertEqual(attempts, 2)
     XCTAssertNil(input.error)
     XCTAssertNil(window.attachedSheet)
+
+    // Scroll the long input form past the initially loaded suggestions.
+    func scrollViews(in parent: NSView) -> [NSScrollView] {
+      if let scroll = parent as? NSScrollView { return [scroll] }
+      return parent.subviews.flatMap { scrollViews(in: $0) }
+    }
+    let form = try XCTUnwrap(
+      scrollViews(in: view).max {
+        ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0)
+      })
+    let document = try XCTUnwrap(form.documentView)
+    await wait(window) {
+      form.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.height - form.contentView.bounds.height))
+      form.reflectScrolledClipView(form.contentView)
+      return self.accessibilityText(window).contains("Sample-1-term")
+    }
   }
 }
 

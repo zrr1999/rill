@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import RillCore
+import RillKnowledge
 import SwiftUI
 
 struct InputMethodUpdateButton: View {
@@ -166,30 +167,15 @@ struct InputMethodSettingsView: View {
           }
         }
       }
-      ForEach(
-        input.state.suggestions.filter { $0.status != .ignored }.sorted { $0.count > $1.count }
-      ) { suggestion in
-        HStack {
-          VStack(alignment: .leading) {
-            Text(suggestion.phrase)
-            Text(
-              L10n.inputMethodSuggestionDetail(
-                count: suggestion.count,
-                applications: suggestion.applications.sorted().map(applicationName).joined(separator: ", "),
-                language: language
-              )
-            )
-            .font(.caption).foregroundStyle(.secondary)
-          }
-          Spacer()
-          if suggestion.status == .pending {
-            Button(L10n.inputMethod(.confirm, language: language)) { Task { await input.confirm(suggestion) } }
-            Button(L10n.inputMethod(.ignore, language: language)) { Task { await input.ignore(suggestion.id) } }
-          } else {
-            Text(L10n.inputMethod(.confirmed, language: language)).foregroundStyle(.secondary)
-          }
-          Button(L10n.inputMethod(suggestion.ownsConfirmedRule ? .revokeVocabulary : .deleteSuggestion, language: language)) {
-            Task { await input.remove(suggestion) }
+      let suggestions = input.state.suggestions.filter { $0.status != .ignored }.sorted { $0.count > $1.count }
+      if let lastID = suggestions.last?.id {
+        // A grouped Form lays out every direct row when opening settings, even below the fold.
+        LazyVStack(spacing: RillSpacing.dense) {
+          ForEach(suggestions) { suggestion in
+            VStack(spacing: RillSpacing.dense) {
+              suggestionRow(suggestion)
+              if suggestion.id != lastID { Divider() }
+            }
           }
         }
       }
@@ -207,5 +193,31 @@ struct InputMethodSettingsView: View {
       DistributedNotificationCenter.default().publisher(
         for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))
     ) { _ in input.refreshInstallationState() }
+  }
+
+  private func suggestionRow(_ suggestion: TypingVocabularySuggestion) -> some View {
+    HStack {
+      VStack(alignment: .leading) {
+        Text(suggestion.phrase)
+        Text(
+          L10n.inputMethodSuggestionDetail(
+            count: suggestion.count,
+            applications: suggestion.applications.sorted().map(applicationName).joined(separator: ", "),
+            language: language
+          )
+        )
+        .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      if suggestion.status == .pending {
+        Button(L10n.inputMethod(.confirm, language: language)) { Task { await input.confirm(suggestion) } }
+        Button(L10n.inputMethod(.ignore, language: language)) { Task { await input.ignore(suggestion.id) } }
+      } else {
+        Text(L10n.inputMethod(.confirmed, language: language)).foregroundStyle(.secondary)
+      }
+      Button(L10n.inputMethod(suggestion.ownsConfirmedRule ? .revokeVocabulary : .deleteSuggestion, language: language)) {
+        Task { await input.remove(suggestion) }
+      }
+    }
   }
 }
