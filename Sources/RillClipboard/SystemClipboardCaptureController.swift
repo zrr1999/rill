@@ -18,7 +18,7 @@ extension SystemClipboardPort: SystemClipboardAccess {
   }
 
   public func currentClipboardDescriptor() async -> SystemClipboardDescriptor {
-    currentDescriptor()
+    await currentDescriptor()
   }
 
   public func readClipboardSnapshot(ifChangeCountIs expected: Int) async -> SystemClipboardSnapshot? {
@@ -26,7 +26,7 @@ extension SystemClipboardPort: SystemClipboardAccess {
   }
 
   public func ownsClipboardChangeCount(_ changeCount: Int) async -> Bool {
-    isOwnedChangeCount(changeCount)
+    await isOwnedChangeCount(changeCount)
   }
 }
 
