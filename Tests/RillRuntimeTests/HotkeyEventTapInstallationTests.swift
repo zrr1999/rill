@@ -46,27 +46,33 @@ final class HotkeyEventTapInstallationTests: XCTestCase {
     XCTAssertEqual(cancelled.wait(timeout: .now() + 1), .success)
   }
 
-  func testUninstallCancelsAStillPendingInstallation() {
-    let started = DispatchSemaphore(value: 0)
+  func testUninstallPreventsPublicationEvenAfterTheSystemCreatedAPort() {
+    let checking = DispatchSemaphore(value: 0)
     let resume = DispatchSemaphore(value: 0)
-    let cancelled = DispatchSemaphore(value: 0)
     let finished = DispatchSemaphore(value: 0)
     let tap = HotkeyEventTap(
       physicalKeyStateProvider: { _ in false },
+      healthChecker: .init(
+        isValid: { CFMachPortIsValid($0) },
+        isEnabled: { _ in
+          if !Thread.current.isCancelled {
+            checking.signal()
+            XCTAssertEqual(resume.wait(timeout: .now() + 2), .success)
+          }
+          return true
+        },
+        enable: { _ in XCTFail() }),
       makeTap: { _, _ in
-        started.signal()
-        _ = resume.wait(timeout: .now() + 2)
-        if Thread.current.isCancelled { cancelled.signal() }
-        return nil
+        var context = CFMachPortContext()
+        return CFMachPortCreate(nil, { _, _, _, _ in }, &context, nil)
       })
     DispatchQueue.global().async {
       XCTAssertFalse(tap.install())
       finished.signal()
     }
-    XCTAssertEqual(started.wait(timeout: .now() + 1), .success)
+    XCTAssertEqual(checking.wait(timeout: .now() + 1), .success)
     tap.uninstall()
     resume.signal()
-    XCTAssertEqual(cancelled.wait(timeout: .now() + 1), .success)
     XCTAssertEqual(finished.wait(timeout: .now() + 1), .success)
   }
 }
