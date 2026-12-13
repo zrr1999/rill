@@ -7,6 +7,21 @@ import XCTest
 
 @MainActor
 final class GlobalSearchIndexTests: XCTestCase {
+  func testNavigationReflectsChangedWorkflowAndLanguageDuringSearch() {
+    let search = GlobalSearchModel()
+    var workflow = makeWorkflow(name: "Before")
+    let first = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertTrue(first.contains { $0.title == "Before" })
+    search.query = "After"
+    workflow.name = "After"
+    let renamed = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertFalse(renamed.contains { $0.title == "Before" })
+    XCTAssertTrue(renamed.contains { $0.title == "After" })
+    let translated = search.navigationResults(language: .simplifiedChinese, workflows: [workflow])
+    XCTAssertNotEqual(translated.map(\.title), renamed.map(\.title))
+    XCTAssertFalse(search.navigationResults(language: .simplifiedChinese, workflows: []).contains { $0.title == "After" })
+  }
+
   func testSettingsSectionsFollowProgressiveImportanceOrder() {
     XCTAssertEqual(
       SettingsSection.allCases,
