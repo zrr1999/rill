@@ -94,7 +94,7 @@ python3 -I scripts/cloudkit_schema.py init-development --team-id YOURTEAMID
 
 ## GitHub Release
 
-将 `vMAJOR.MINOR.PATCH` 标签推送到 GitHub 即可启动 [CD - Release](../.github/workflows/cd-release.yml)。安装包为 Apple 芯片 Mac 提供 `Rill.dmg` 和 `Rill.dmg.sha256`。用户下载新版本后手动升级。
+将 `vMAJOR.MINOR.PATCH` 标签推送到 GitHub 即可启动 [CD - Release](../.github/workflows/cd-release.yml)。安装包为 Apple 芯片 Mac 提供 `Rill.dmg` 和 `Rill.dmg.sha256`。带有 Sparkle 的发行版从同一仓库获取签名更新。
 
 ### 标签发布和手动演练
 
@@ -107,6 +107,7 @@ python3 -I scripts/cloudkit_schema.py init-development --team-id YOURTEAMID
 | `APPLE_NOTARY_KEY_BASE64` | 可用于 `notarytool` 的团队 App Store Connect API `.p8`，Base64 编码 |
 | `APPLE_NOTARY_KEY_ID` | API Key ID |
 | `APPLE_NOTARY_ISSUER_ID` | 团队 API Issuer ID |
+| `SPARKLE_PRIVATE_KEY` | Rill 独立的 Ed25519 签名密钥，Base64 编码的 32 字节种子 |
 | `APPLE_ICLOUD_PROFILE_BASE64` | Rill 专属的 Developer ID 描述文件，授权 `iCloud.dev.zrr.Rill` 使用 Production CloudKit，以 Base64 编码 |
 | `CLOUDKIT_MANAGEMENT_TOKEN` | 该团队的 Management Token 原文，仅在生产 Schema 检查步骤传给 `cktool` |
 
@@ -118,9 +119,11 @@ git tag -a v1.2.3 origin/main -m 'Rill 1.2.3'
 git push origin refs/tags/v1.2.3
 ```
 
+在 `release` 环境的 Variables 中保存对应的 `SPARKLE_PUBLIC_KEY`（Base64 编码的 32 字节公钥）。使用 Sparkle 的 `generate_keys --account rill` 生成专用密钥，按工具说明安全导出并备份。不要复用其他项目的密钥。公钥嵌入公证构建，本地公证也需提供该环境变量。私钥只交给最终 DMG 的签名步骤。公钥不匹配会停止发布。
+
 标签事件请求 `main` 上的工作流。CD 核对标签对象及其提交在 `main` 中的位置，在 Apple 芯片 runner 上用 `main` 的脚本核对候选提交所需的生产 Schema。令牌缺失、导出失败或字段不兼容都会在导入签名凭据前停止，手动演练同样执行。发布脚本完成测试、Developer ID 签名和 Apple 公证后，CD 挂载最终 DMG，检查 Gatekeeper、版本、来源提交、签名证书及嵌入描述文件授权的 Production CloudKit 权限。
 
-CD 上传两个附件到 Release 草稿并核对 GitHub 的摘要。本次 Actions 运行的摘要提供草稿下载链接和 DMG 的 SHA-256。维护者使用这份 DMG 完成[真机验收](release-qa-checklist.md)，然后回到同一次运行，选择 **Review deployments → release-publish → Approve and deploy**。CD 会重新下载签名作业留下的原件，复核校验和、远端附件和标签，公开版本并回读发布状态。选择 **Reject** 会保留草稿。
+CD 为最终 DMG 生成带 Ed25519 签名的 `appcast.xml`，连同 DMG 和校验文件上传到 Release 草稿并核对 GitHub 的摘要。本次 Actions 运行的摘要提供草稿下载链接和 DMG 的 SHA-256。维护者使用这份 DMG 完成[真机验收](release-qa-checklist.md)，然后回到同一次运行，选择 **Review deployments → release-publish → Approve and deploy**。CD 会重新下载签名作业留下的原件，复核校验和、远端附件和标签，公开版本并回读发布状态。选择 **Reject** 会保留草稿。
 
 首次配置或轮换证书后，可以手动演练构建和公证。
 
@@ -128,11 +131,17 @@ CD 上传两个附件到 Release 草稿并核对 GitHub 的摘要。本次 Actio
 gh workflow run cd-release.yml --ref main -f tag=v1.2.3
 ```
 
-演练使用现有标签的提交。输入未使用的版本号时，runner 在自己的检出目录中临时标记当前 `main`。演练把 DMG 和校验文件保存为可下载的 Actions 产物，临时标签随 runner 一起销毁。
+演练使用现有标签的提交。输入未使用的版本号时，runner 在自己的检出目录中临时标记当前 `main`。演练把 DMG、校验文件和更新清单保存为可下载的 Actions 产物，临时标签随 runner 一起销毁。
+
+### 更新渠道与每日预发布
+
+每天北京时间 02:47 检查 `main`。如果当前提交已经在更新清单中，跳过构建。否则将最近已合入的最高正式版补丁号加一，生成 `vX.Y.Z-nightly.YYYYMMDD.RUN_ID`（UTC 日期）。通过同样的测试、签名、公证和 DMG 检查后才推送该提交的标签，自动公开为 GitHub 预发布。正式版仍走 `release-publish` 人工审批。手动演练不会创建远端标签或更新清单。
+
+发布成功后，CD 将每条渠道的最新项目合并到 `updates` 分支的 `appcast.xml`。稳定版项目不带渠道，选择每日版时 Sparkle 同时考虑标记为 `nightly` 的项目。构建号采用提交计数的两倍，正式版再加一，确保同一提交的正式版能覆盖每日版。发布失败时可重跑原发布作业，已有的远端附件必须与原件一致。若版本已公开但清单写入失败，在干净的 `main` 检出中核验原始附件及其摘要，再用 `python3 -I scripts/sparkle_feed.py publish /path/to/appcast.xml` 补发清单。
 
 ### 维护者本机准备草稿
 
-维护者本机仍可使用本地 Keychain 准备候选包并上传。`github` 入口在构建前使用分发描述文件和本机 `cktool` 凭据检查生产 Schema。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
+维护者本机仍可使用本地 Keychain 准备候选包并上传。`github` 入口在构建前使用分发描述文件和本机 `cktool` 凭据检查生产 Schema。该入口仅上传 DMG 和校验文件，不会更新 Sparkle 清单。需要自动更新的版本应使用以上 CD 流程。同一个版本应选择一个构建入口，确保验收的是准备公开的那份 DMG。
 
 安装 `gh` 并登录有仓库 release 写权限的账号。把[发布说明模板](release-notes-template.md) 复制到仓库外或被忽略的 `.artifacts/` 中，填写版本变化、限制和待完成的验收项。确认当前检出已推送的版本标签后，运行（版本号和路径替换为本次候选）：
 

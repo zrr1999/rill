@@ -2,6 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
+import base64
 import hashlib
 import json
 import os
@@ -69,6 +70,7 @@ class PublicationTests(unittest.TestCase):
         image = b"verified fixture"
         (self.dist / release.DMG).write_bytes(image)
         (self.dist / release.SUM).write_text(f"{hashlib.sha256(image).hexdigest()}  Rill.dmg\n")
+        self.write_item()
         self.release = None
         self.remote_object = self.obj
         self.writes = []
@@ -78,6 +80,34 @@ class PublicationTests(unittest.TestCase):
         mock = patch.object(release, "gh", side_effect=self.github)
         self.addCleanup(mock.stop)
         self.requests = mock.start()
+
+    def write_item(self, channel=""):
+        signature = base64.b64encode(bytes(64)).decode()
+        length = (self.dist / release.DMG).stat().st_size
+        (self.dist / release.FEED).write_text(
+            f'<rss xmlns:sparkle="{release.NS[1:-1]}"><channel><item>{channel}'
+            f'<sparkle:version>12</sparkle:version><sparkle:shortVersionString>{self.tag[1:]}</sparkle:shortVersionString>'
+            f'<enclosure url="https://github.com/zrr1999/rill/releases/download/{self.tag}/Rill.dmg" '
+            f'length="{length}" sparkle:edSignature="{signature}"/></item></channel></rss>'
+        )
+
+    def test_nightly_requires_its_channel_and_publishes_as_prerelease(self):
+        self.tag = "v1.2.4-nightly.20261212.42"
+        self.write_item()
+        with self.assertRaisesRegex(ValueError, "Sparkle item"):
+            self.stage()
+        self.requests.assert_not_called()
+        self.write_item("<sparkle:channel>nightly</sparkle:channel>")
+        self.assertTrue(self.stage()["prerelease"])
+        self.assertTrue(self.stage(publish=True)["prerelease"])
+        self.assertEqual(len(self.release["assets"]), 3)
+
+    def test_changed_feed_cannot_be_published(self):
+        self.stage()
+        path = self.dist / release.FEED
+        path.write_bytes(path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "appcast.xml differs"):
+            self.stage(publish=True)
 
     def github(self, *args):
         if args[0] == "api":
@@ -93,7 +123,7 @@ class PublicationTests(unittest.TestCase):
         if args[1] == "create":
             self.assertIn("--draft", args)
             self.assertIn("--verify-tag", args)
-            self.release = {"draft": True, "assets": [], "html_url": "https://github.com/zrr1999/rill/releases/test"}
+            self.release = {"draft": True, "prerelease": "--prerelease=true" in args, "assets": [], "html_url": "https://github.com/zrr1999/rill/releases/test"}
         elif args[1] == "upload":
             self.assertTrue(self.release["draft"])
             self.assertNotIn("--clobber", args)
@@ -108,6 +138,7 @@ class PublicationTests(unittest.TestCase):
         elif args[1] == "edit":
             self.assertIn("--draft=false", args)
             self.release["draft"] = self.keep_draft
+            self.release["prerelease"] = "--prerelease=true" in args
         else:
             self.fail(args)
         return ""

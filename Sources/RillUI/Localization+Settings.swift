@@ -243,6 +243,13 @@ extension L10n {
 }
 
 enum SettingsTextKey: String, CaseIterable, Sendable {
+  case settingsUpdateChannel
+  case settingsUpdateCheck
+  case settingsUpdateDescription
+  case settingsUpdateDownload
+  case settingsUpdateNightly
+  case settingsUpdateStable
+  case settingsUpdates
   case settingsAssistantSetupIncomplete
   case settingsAssistantSetupReady
   case settingsConfigureVerifyLLM

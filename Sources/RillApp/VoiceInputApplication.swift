@@ -38,6 +38,7 @@ struct RillApplication: App {
 
   @NSApplicationDelegateAdaptor(VoiceInputApplicationDelegate.self)
   private var applicationDelegate
+  private let updater = AppUpdater()
   @State private var container: AppContainer
   private let recordPanelController: RecordPanelController
   private let liveSubtitlePanelController: LiveSubtitlePanelController
@@ -107,6 +108,7 @@ struct RillApplication: App {
   var body: some Scene {
     Window(container.model.localizedWindowTitle, id: Self.mainWindowID) {
       MainShellView(model: container.model)
+        .environment(updater?.settings)
         .environment(\.locale, container.model.settings.language.formattingLocale)
     }
     .defaultSize(width: 960, height: 720)

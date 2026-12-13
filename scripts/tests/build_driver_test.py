@@ -190,6 +190,11 @@ class BuildDriverTests(unittest.TestCase):
         ):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
+        framework = output / "Sparkle.framework"
+        (framework / "Versions/B").mkdir(parents=True)
+        (framework / "Versions/B/Sparkle").write_text("framework")
+        (framework / "Versions/Current").symlink_to("B")
+        (framework / "Sparkle").symlink_to("Versions/Current/Sparkle")
         extra_metadata = metadata.with_name("Other.swiftconstvalues")
         extra_metadata.write_text("other release values")
         build.make_receipt(
@@ -201,6 +206,14 @@ class BuildDriverTests(unittest.TestCase):
         receipt_link = receipt_path.with_name("receipt-link.json")
         receipt_link.symlink_to(receipt_path)
         self.assertEqual(build.receipt_products(receipt_link, self.root), receipt)
+        link = Path(receipt["productsDirectory"]) / "Sparkle.framework/Sparkle"
+        self.assertEqual(link.read_text(), "framework")
+        link.unlink()
+        link.symlink_to("../RillApp")
+        with self.assertRaisesRegex(build.BuildError, "Symlink"):
+            build.receipt_products(receipt_path, self.root)
+        link.unlink()
+        link.symlink_to("Versions/Current/Sparkle")
         copied_metadata = Path(receipt["productsDirectory"]) / metadata.name
         self.assertEqual(copied_metadata.read_text(), "release")
         self.assertEqual(

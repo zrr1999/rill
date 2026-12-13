@@ -178,6 +178,9 @@ class WorkerCacheTests(unittest.TestCase):
             app_bundle = self.output / "Sample_RillApp.bundle" / "data"
             app_bundle.write_text((root / "Sources/RillApp/Source.swift").read_text())
             if "RillApp" in products:
+                framework = self.output / "Sparkle.framework"
+                framework.mkdir(exist_ok=True)
+                (framework / "Sparkle").write_text("update framework")
                 metadata = self.output.parents[1] / "Intermediates.noindex/Sample.build/Release/RillApp-p.build/Objects-normal/arm64/RillApp-primary.swiftconstvalues"
                 metadata.parent.mkdir(parents=True, exist_ok=True)
                 metadata.write_text(app_bundle.read_text())

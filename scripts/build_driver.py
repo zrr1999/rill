@@ -346,7 +346,19 @@ def file_manifest(root: Path) -> dict[str, dict[str, object]]:
     result = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
-            raise BuildError(f"Symlink in build artifact: {path}")
+            # A versioned macOS framework uses relative links. Record their exact
+            # targets and accept only links that stay inside this framework.
+            framework = root / "Sparkle.framework"
+            target = path.readlink()
+            if (
+                not path.is_relative_to(framework)
+                or path == framework
+                or target.is_absolute()
+                or not path.resolve(strict=True).is_relative_to(framework.resolve())
+            ):
+                raise BuildError(f"Symlink in build artifact: {path}")
+            result[path.relative_to(root).as_posix()] = {"link": str(target)}
+            continue
         if path.is_file():
             result[path.relative_to(root).as_posix()] = {
                 "sha256": sha256(path),
@@ -557,6 +569,7 @@ def make_receipt(
         if products is not None and not set(products).issubset(sources):
             raise BuildError("A runtime product is missing from the release build")
         if "RillApp" in sources:
+            sources["Sparkle.framework"] = bin_path / "Sparkle.framework"
             # Keep compiler metadata in the same immutable snapshot as the app.
             candidates = list(
                 (bin_path.parents[1] / "Intermediates.noindex").glob(

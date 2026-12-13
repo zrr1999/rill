@@ -674,7 +674,11 @@ validate_notarized_release_source() {
   fi
   while IFS= read -r tag; do
     [[ -n "$tag" ]] || continue
-    if is_release_version_tag "$tag"; then
+    if [[ -n "${RILL_NIGHTLY_TAG:-}" ]]; then
+      if [[ "$tag" == "$RILL_NIGHTLY_TAG" && "$tag" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]] && is_release_version_tag "${tag%-nightly.*}"; then
+        release_tags+=("$tag")
+      fi
+    elif is_release_version_tag "$tag"; then
       release_tags+=("$tag")
     fi
   done <<<"$pointed_tags"
@@ -840,6 +844,7 @@ resolve_build_identity() {
     RESOLVED_BUILD_KIND="notarized"
     RESOLVED_SOURCE_REVISION="$VALIDATED_RELEASE_COMMIT"
     RESOLVED_VERSION_LABEL="$RESOLVED_APP_VERSION"
+    RESOLVED_APP_VERSION="${RESOLVED_APP_VERSION%%-*}"
     return 0
   fi
 
@@ -888,7 +893,10 @@ get_build_number() {
   if $DO_NOTARIZE; then
     [[ "$VALIDATED_RELEASE_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] \
       || error "公证发布构建号尚未通过来源验证"
-    echo "$VALIDATED_RELEASE_BUILD_NUMBER"
+    # A stable release on the same commit must be newer than its Nightly.
+    local stable=1
+    if [[ "$VALIDATED_RELEASE_TAG" == *-nightly.* ]]; then stable=0; fi
+    echo "$((2 * VALIDATED_RELEASE_BUILD_NUMBER + stable))"
     return 0
   fi
 
@@ -1545,6 +1553,7 @@ if [[ -n "$ICLOUD_PROFILE" ]]; then
     "$RELEASE_TEMP_DIR/icloud-signer-0" "$ICLOUD_ENVIRONMENT"
 fi
 
+bash "$SCRIPT_DIR/sign_sparkle.sh" "$APP_BUNDLE" "$RESOLVED_SIGN_IDENTITY"
 info "签名外层应用..."
 uv run --no-build --script "$SCRIPT_DIR/assemble_input_method.py" \
   --sign-existing "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app" \

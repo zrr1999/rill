@@ -1,6 +1,7 @@
 """Upload or publish the verified Rill DMG from a tagged Actions run."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -8,18 +9,21 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 REPO = "zrr1999/rill"
 DMG = "Rill.dmg"
 SUM = "Rill.dmg.sha256"
+FEED = "appcast.xml"
+NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
 
 def gh(*args: str) -> str:
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def asset_digests(dist: Path) -> dict[str, str]:
+def asset_digests(dist: Path, tag: str) -> dict[str, str]:
     with (dist / DMG).open("rb") as disk_image:
         if not (dist / DMG).stat().st_size:
             raise ValueError("Empty release DMG")
@@ -27,7 +31,24 @@ def asset_digests(dist: Path) -> dict[str, str]:
     checksum = (dist / SUM).read_bytes()
     if checksum != f"{digest}  {DMG}\n".encode("ascii"):
         raise ValueError("Rill.dmg.sha256 does not match the candidate")
-    return {DMG: f"sha256:{digest}", SUM: "sha256:" + hashlib.sha256(checksum).hexdigest()}
+    feed = (dist / FEED).read_bytes()
+    [item] = ET.fromstring(feed).findall("channel/item")
+    enclosure = item.find("enclosure")
+    if (
+        item.findtext(NS + "shortVersionString") != tag[1:]
+        or item.findtext(NS + "channel") != ("nightly" if "-nightly." in tag else None)
+        or int(item.findtext(NS + "version", "0")) <= 0
+        or enclosure is None
+        or enclosure.get("url") != f"https://github.com/{REPO}/releases/download/{tag}/{DMG}"
+        or enclosure.get("length") != str((dist / DMG).stat().st_size)
+        or len(base64.b64decode(enclosure.get(NS + "edSignature", ""), validate=True)) != 64
+    ):
+        raise ValueError("Sparkle item does not match the release")
+    return {
+        DMG: f"sha256:{digest}",
+        SUM: "sha256:" + hashlib.sha256(checksum).hexdigest(),
+        FEED: "sha256:" + hashlib.sha256(feed).hexdigest(),
+    }
 
 
 def verify_tag(tag: str, expected: str) -> None:
@@ -55,9 +76,11 @@ def missing_assets(release: dict, expected: dict[str, str]) -> list[str]:
 
 
 def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: bool) -> dict:
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
+    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-nightly\.[0-9]{8}\.[0-9]+)?", tag):
         raise ValueError("Invalid release tag")
-    expected = asset_digests(dist)
+    nightly = "-nightly." in tag
+    prerelease_flag = "--prerelease=" + str(nightly).lower()
+    expected = asset_digests(dist, tag)
     verify_tag(tag, tag_object)
     release = current_release(tag)
     if release is None and not publish:
@@ -72,7 +95,7 @@ def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: b
             path = Path(temp) / "notes.md"
             path.write_text(notes, encoding="utf-8")
             gh("release", "create", tag, "--repo", REPO, "--verify-tag", "--target", commit,
-               "--draft", "--title", f"Rill {tag}", "--notes-file", str(path), "--generate-notes")
+               "--draft", prerelease_flag, "--title", f"Rill {tag}", "--notes-file", str(path), "--generate-notes")
         release = current_release(tag)
     if release is None:
         raise ValueError(f"No release draft for {tag}")
@@ -87,10 +110,12 @@ def stage_release(tag: str, commit: str, tag_object: str, dist: Path, publish: b
         raise ValueError(f"Missing verified assets: {', '.join(missing)}")
     verify_tag(tag, tag_object)
     if publish and release["draft"]:
-        gh("release", "edit", tag, "--repo", REPO, "--verify-tag", "--draft=false")
+        gh("release", "edit", tag, "--repo", REPO, "--verify-tag", "--draft=false", prerelease_flag)
         release = current_release(tag)
         if release is None or release["draft"] or missing_assets(release, expected):
             raise ValueError(f"GitHub did not publish the verified {tag} assets")
+    if release["prerelease"] != nightly:
+        raise ValueError(f"Release channel does not match {tag}")
     print(f"Verified {tag} assets at {release['html_url']}")
     return release
 
@@ -108,7 +133,7 @@ def main() -> None:
         if args.action == "draft" and (outputs := os.getenv("GITHUB_OUTPUT")):
             with Path(outputs).open("a", encoding="utf-8") as out:
                 out.write(f"pending={str(result['draft']).lower()}\nurl={result['html_url']}\n")
-        if args.action == "draft" and result["draft"] and (summary := os.getenv("GITHUB_STEP_SUMMARY")):
+        if args.action == "draft" and result["draft"] and "-nightly." not in args.tag and (summary := os.getenv("GITHUB_STEP_SUMMARY")):
             with Path(summary).open("a", encoding="utf-8") as out:
                 out.write(f"[Download the signed {args.tag} DMG and checksum]({result['html_url']}).\n\n"
                           f"`{(args.dist / SUM).read_text().strip()}`\n\n"
