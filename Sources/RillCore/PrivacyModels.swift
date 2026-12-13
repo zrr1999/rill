@@ -92,6 +92,39 @@ public struct CloudProcessingAuthorization: Identifiable, Codable, Sendable, Equ
     )
   }
 
+  /// Use the same provider identities for a proposed grant and a running workflow.
+  /// Only the resulting fingerprint may be retained by the UI or persisted.
+  public init?(
+    workflow: WorkflowDefinition,
+    processingDestinations: [PrivacyProcessingDestination],
+    modelSnapshot: WorkflowModelSnapshot?
+  ) {
+    func identity(_ components: [String]) -> String {
+      components.map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    }
+    var providers: [String] = []
+    if processingDestinations.contains(.cloudText) {
+      guard let settings = modelSnapshot?.languageModel else { return nil }
+      providers.append(
+        identity([
+          LLMTextProcessing.providerID, settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+          settings.model.trimmingCharacters(in: .whitespacesAndNewlines), settings.apiKey,
+        ]))
+    }
+    if processingDestinations.contains(.cloudSpeech) {
+      providers.append(identity(["cloud-speech", workflow.plan.setup.speechRoute?.recognizerID ?? "unavailable"]))
+    }
+    guard !providers.isEmpty,
+      let authorization = try? Self(
+        workflow: workflow, processingDestinations: processingDestinations, providerIdentities: providers)
+    else { return nil }
+    self = authorization
+  }
+
+  public func hasSameScope(as other: Self) -> Bool {
+    workflowID == other.workflowID && scopeFingerprint == other.scopeFingerprint
+  }
+
   public func authorizes(
     workflow: WorkflowDefinition,
     processingDestinations: [PrivacyProcessingDestination],
