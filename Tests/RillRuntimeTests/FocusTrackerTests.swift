@@ -11,6 +11,22 @@ struct FocusTrackerTests {
       processIdentifier: 42, focusedRole: nil, selectedText: "", secureInput: false)
   }
 
+  @Test func processWithNoAccessibleFieldDoesNotFallBackToSystemFocus() async throws {
+    // Use an owned, non-GUI child. Never query the user's actual foreground app.
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    child.arguments = ["1"]
+    try child.run()
+    let app = Foreground()
+    app.focus.processIdentifier = child.processIdentifier
+    let tracker = FocusTracker(identity: { app.focus })
+    let result = await tracker.captureCurrent()
+    #expect(result.processIdentifier == child.processIdentifier)
+    #expect(result.focusedRole == nil)
+    #expect(result.selectedText.isEmpty)
+    while child.isRunning { try await Task.sleep(for: .milliseconds(25)) }
+  }
+
   @Test func acceptsStableSelectionOnlyForTheSampledProcess() async {
     let app = Foreground()
     let tracker = FocusTracker(identity: { app.focus }) { pid in

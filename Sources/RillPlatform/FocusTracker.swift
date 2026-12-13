@@ -18,13 +18,13 @@ public final class FocusTracker: NSObject, @unchecked Sendable {
   private let queries = BoundedOperation()
 
   public override convenience init() {
-    self.init(identity: FocusTracker.frontmostApplication, readSelection: FocusTracker.selectedText)
+    self.init(identity: FocusTracker.frontmostApplication)
   }
 
   init(
     identity: @escaping @MainActor () -> FocusSnapshot,
     queryBudget: Duration = .milliseconds(200),
-    readSelection: @escaping @Sendable (Int32) async -> Selection?
+    readSelection: @escaping @Sendable (Int32) async -> Selection? = FocusTracker.selectedText
   ) {
     self.identity = identity
     self.readSelection = readSelection
