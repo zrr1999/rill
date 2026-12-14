@@ -144,6 +144,18 @@ class WorkerCacheTests(unittest.TestCase):
         self.assertIsNone(self.cache.read(key))
         self.assertEqual(self.cache.prune(0)["removed"], 1)
 
+    def test_ambiguous_or_linked_cache_manifests_are_misses(self):
+        key = self.publish()
+        manifest = self.cache.entries / key / "manifest.json"
+        original = manifest.read_text()
+        manifest.write_text('{"key":"discarded",' + original[1:])
+        self.assertIsNone(self.cache.read(key))
+        other = self.root / "elsewhere.json"
+        other.write_text(original)
+        manifest.unlink()
+        manifest.symlink_to(other)
+        self.assertIsNone(self.cache.read(key))
+
     def test_cleanup_skips_active_entry(self):
         key = self.publish()
         with self.cache.lock(key):

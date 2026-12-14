@@ -164,6 +164,33 @@ class BuildDriverTests(unittest.TestCase):
         with build.file_lock(self.context.lock_path, blocking=False) as acquired:
             self.assertTrue(acquired)
 
+    def test_failed_json_replacement_keeps_prior_output_and_no_temporary_files(self):
+        output = self.root / ".artifacts/report.json"
+        build.write_json(output, {"state": "original"})
+        with patch("os.replace", side_effect=OSError("cannot replace")):
+            with self.assertRaisesRegex(OSError, "cannot replace"):
+                build.write_json(output, {"state": "updated"})
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(json.loads(output.read_bytes()), {"state": "original"})
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_receipt_rejects_duplicate_fields_even_inside_file_entries(self):
+        receipt = self.root / "receipt.json"
+        receipt.write_text('{"files":{"RillApp":{"mode":0,"mode":493}}}')
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            build.receipt_products(receipt, self.root)
+
+    def test_metadata_rejects_oversized_files_and_named_pipes(self):
+        manifest = self.root / "manifest.json"
+        with manifest.open("wb") as output:
+            output.truncate(32 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(notices.NoticeError, "exceeds"):
+            notices.load_manifest(manifest)
+        manifest.unlink()
+        os.mkfifo(manifest)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            build.receipt_products(manifest, self.root)
+
     def test_receipt_preserves_products_and_rejects_changed_inputs(self):
         output = self.context.scratch / "out/Products/Release"
         output.mkdir(parents=True)
