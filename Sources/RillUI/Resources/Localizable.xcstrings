@@ -8980,6 +8980,23 @@
         }
       }
     },
+    "inputMethod.changes.candidateContrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected candidate is easier to see against light and dark backgrounds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "候选窗使用更清晰的选中高亮，浅色和深色背景下都更容易辨认。"
+          }
+        }
+      }
+    },
     "inputMethod.changes.correction": {
       "extractionState": "manual",
       "localizations": {
