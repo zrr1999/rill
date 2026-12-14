@@ -43,30 +43,21 @@ run_desktop_swift_tests() {
   locked_swift test "$@" --filter "$DESKTOP_TESTS" --skip "$BENCHMARK_TESTS|RillQualityEvaluations"
 }
 
-run_script_tests() {
-  local test_dir="$SCRIPT_DIR/tests"
-  echo 'Testing diagnostic export...'
-  uv run --script "$test_dir/diagnostic_export_test.py"
-  echo 'Testing secret scanning...'
-  bash "$test_dir/secret_scan_test.sh"
-  echo 'Testing repository verification contracts...'
-  uv run --no-build --script "$test_dir/repository_contracts_test.py"
-  echo 'Testing build ownership and receipts...'
-  uv run --no-build --script "$test_dir/build_driver_test.py"
-  echo 'Testing worker artifact caching...'
-  uv run --no-build --script "$test_dir/worker_cache_test.py"
-  echo 'Testing release configuration...'
-  bash "$test_dir/release_config_test.sh"
-  uv run --script "$test_dir/icloud_signing_test.py"
-  echo 'Testing isolated app launches...'
-  uv run --no-build --script "$test_dir/smoke_launch_test.py"
-  echo 'Testing GitHub Release drafts...'
-  bash "$test_dir/github_release_test.sh"
-  uv run --no-build --script "$test_dir/sparkle_feed_test.py"
-  bash "$test_dir/sign_update_test.sh"
-  echo 'Testing input method cache integrity...'
-  uv run --no-build --script "$test_dir/input_method_test.py"
-}
+run_script_tests() (
+  local suites suite
+  suites="$(mktemp)"
+  trap 'rm -f -- "$suites"' EXIT
+  git -C "$SCRIPT_DIR" ls-files -z -- 'tests/*_test.py' 'tests/*_test.sh' >"$suites"
+  [[ -s "$suites" ]] || error "No script tests found"
+  while IFS= read -r -d '' suite <&3; do
+    echo "Testing $suite"
+    [[ -f "$SCRIPT_DIR/$suite" && ! -L "$SCRIPT_DIR/$suite" ]] || error "Invalid test file: $suite"
+    case "$suite" in
+    *.py) uv run --no-build --script "$SCRIPT_DIR/$suite" ;;
+    *.sh) bash "$SCRIPT_DIR/$suite" ;;
+    esac
+  done 3<"$suites"
+)
 
 usage() {
   echo "Usage: $0 [--clean] [--desktop] [--evidence] | --desktop-only | --scripts"

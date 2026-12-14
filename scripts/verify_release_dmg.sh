@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # Inspect the app that a user actually receives in the notarized disk image.
 set -euo pipefail
-dmg="${1:?Expected Rill.dmg}"
-tag="${2:?Expected release tag}"
-commit="${3:?Expected source commit}"
+if [[ $# != 4 || -z "$1" || -z "$2" || -z "$3" || -z "$4" ]]; then
+  echo "Usage: $0 DMG TAG COMMIT VERIFIED_INFO_PLIST" >&2
+  exit 2
+fi
+dmg="$1"
+tag="$2"
+commit="$3"
 scripts="$(cd "$(dirname "$0")" && pwd -P)"
 work="$(mktemp -d)"
 mount="$work/volume"
-mkdir "$mount"
 attached=false
 cleanup() {
   if "$attached"; then hdiutil detach -quiet "$mount" || return 1; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
+mkdir "$mount"
 xcrun stapler validate "$dmg"
 spctl --assess --type open --context context:primary-signature "$dmg"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg"
@@ -35,5 +39,5 @@ codesign -d --extract-certificates="$work/signer-" "$app"
 codesign -d --entitlements - --xml "$app" >"$work/signed.plist"
 uv run --no-build --script "$scripts/configure_icloud_signing.py" --verify \
   "$work/profile.plist" "$work/signed.plist" dev.zrr.Rill "$work/signer-0" Production
-cp "$info" "${4:?Expected path for the verified Info.plist}"
+cp "$info" "$4"
 echo "Verified $tag ($commit) with production CloudKit in the notarized DMG."

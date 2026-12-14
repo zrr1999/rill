@@ -50,7 +50,7 @@ verify_release_executable() {
   local REQUIRED_ARCHITECTURE="arm64"
   local architectures=""
 
-  [[ -n "$executable" ]] || error "usage: $0 verify-executable /path/to/executable"
+  [[ $# == 1 && -n "$executable" ]] || error "usage: $0 verify-executable /path/to/executable"
   command -v lipo >/dev/null 2>&1 || error "Required command not found: lipo"
   command -v xcrun >/dev/null 2>&1 || error "Required command not found: xcrun"
   [[ -f "$executable" && -x "$executable" && ! -L "$executable" ]] \
@@ -178,7 +178,7 @@ except (OSError, ValueError) as error:
 PY
 }
 
-generate_app_icon() {
+generate_app_icon() (
   local source_png="${1-}"
   local output_icns="${2-}"
   local rendition_renderer="$SCRIPT_DIR/render_app_icon_renditions.swift"
@@ -189,16 +189,19 @@ generate_app_icon() {
   local properties=""
   local source_bytes=""
 
-  [[ -n "$source_png" && -n "$output_icns" ]] || error "usage: $0 app-icon SOURCE_PNG OUTPUT_ICNS"
+  [[ $# == 2 && -n "$source_png" && -n "$output_icns" ]] || error "usage: $0 app-icon SOURCE_PNG OUTPUT_ICNS"
   command -v sips >/dev/null 2>&1 || error "sips is required"
   command -v iconutil >/dev/null 2>&1 || error "iconutil is required"
   command -v swift >/dev/null 2>&1 || error "Swift is required"
   [[ -f "$source_png" ]] || error "app icon source is missing: $source_png"
   [[ -f "$rendition_renderer" ]] || error "app icon rendition renderer is missing: $rendition_renderer"
-  temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/rill-app-icon.XXXXXX")"
+  [[ ! -d "$output_icns" ]] || error "app icon output must be a file"
+  mkdir -p "$(dirname "$output_icns")"
+  temporary_directory="$(mktemp -d "$(dirname "$output_icns")/.rill-app-icon.XXXXXX")"
+  trap 'rm -rf -- "$temporary_directory"' EXIT
   iconset="$temporary_directory/Rill.iconset"
   source_snapshot="$temporary_directory/AppIcon-1024.png"
-  mkdir -p "$iconset" "$(dirname "$output_icns")"
+  mkdir "$iconset"
   cp "$source_png" "$source_snapshot"
   source_bytes="$(wc -c <"$source_snapshot" | tr -d '[:space:]')"
   [[ "$source_bytes" -le "$max_source_bytes" ]] \
@@ -210,19 +213,19 @@ generate_app_icon() {
   done
   swift "$rendition_renderer" render "$source_snapshot" "$iconset"
   swift "$rendition_renderer" verify "$iconset"
-  rm -f "$output_icns"
-  iconutil -c icns "$iconset" -o "$output_icns"
-  rm -rf "$temporary_directory"
-  [[ -s "$output_icns" ]] || error "iconutil did not create a non-empty ICNS file"
-}
+  iconutil -c icns "$iconset" -o "$temporary_directory/Rill.icns"
+  [[ -s "$temporary_directory/Rill.icns" ]] || error "iconutil did not create a non-empty ICNS file"
+  mv -f -- "$temporary_directory/Rill.icns" "$output_icns"
+)
 
-render_brand_assets() {
+render_brand_assets() (
   local source_dir="$PROJECT_DIR/Resources/AppIcon"
   local output_dir="$PROJECT_DIR/Sources/RillApp/Resources"
   local temporary_directory=""
 
   command -v rsvg-convert >/dev/null 2>&1 || error "rsvg-convert is required (brew install librsvg)"
   temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/rill-brand-assets.XXXXXX")"
+  trap 'rm -rf -- "$temporary_directory"' EXIT
   rsvg-convert "$source_dir/Rill.svg" \
     --output "$source_dir/AppIcon-1024-routed-voice-cursor.png"
   export SOURCE_DATE_EPOCH=0
@@ -242,8 +245,7 @@ render_brand_assets() {
     "$output_dir/RillMenuBarTemplate.pdf" \
     "$output_dir/RillMenuBarRecordsTemplate.pdf" \
     "$source_dir/RillInputMethodTemplate.tiff"
-  rm -rf "$temporary_directory"
-}
+)
 
 case "${1-}" in
 verify-executable)
@@ -262,6 +264,7 @@ app-icon)
   exit
   ;;
 render-brand)
+  [[ $# == 1 ]] || error "usage: $0 render-brand"
   render_brand_assets
   exit
   ;;

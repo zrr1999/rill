@@ -15,27 +15,40 @@ set -euo pipefail
 # Local release checks use cktool's keychain. No build or upload needs a management token.
 unset CLOUDKIT_MANAGEMENT_TOKEN
 
+# Resolve once for the GitHub and local entry points, including sourced tests.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+
+info() { echo "▸ $*"; }
+error() {
+  echo "✗ $*" >&2
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || error "未找到发布所需命令: $1"
+}
+
+is_release_version_tag() {
+  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+}
+
 if [[ "${1-}" == "github" ]]; then
   shift
-  error() {
-    echo "error: $*" >&2
-    exit 1
-  }
   if [[ $# != 2 ]]; then
     error "Usage: bash scripts/release.sh github vMAJOR.MINOR.PATCH NOTES.md"
   fi
   TAG="$1"
-  [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || error "Invalid release tag"
+  is_release_version_tag "$TAG" || error "Invalid release tag"
   [[ -s "$2" ]] || error "Release notes must be a nonempty file"
   NOTES="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-  PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
   cd "$PROJECT_DIR"
   command -v gh >/dev/null || error "Install GitHub CLI and authenticate first"
   REPOSITORY="zrr1999/rill"
   HEAD_COMMIT="$(git rev-parse HEAD)"
   [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$HEAD_COMMIT" ]] || error "Tag must point at HEAD"
-  [[ -z "$(git status --porcelain --untracked-files=all)" ]] || error "Working tree must be clean"
+  worktree_status="$(git status --porcelain --untracked-files=all)" || error "Cannot inspect the working tree"
+  [[ -z "$worktree_status" ]] || error "Working tree must be clean"
   TAG_OBJECT="$(git rev-parse "refs/tags/$TAG")"
   verify_remote_tag() {
     local remote_object
@@ -86,8 +99,6 @@ NOTARY_PROFILE="${NOTARY_PROFILE-Rill}"
 NOTARY_KEYCHAIN="${NOTARY_KEYCHAIN-}"
 
 # 路径（统一使用 physical path，避免 Swift/Clang module cache 因符号链接路径漂移失效）
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 RELEASE_OUTPUT_DIR="${RELEASE_OUTPUT_DIR-$PROJECT_DIR/.artifacts/release}"
 APP_BUNDLE=""
 DMG_PATH=""
@@ -146,16 +157,6 @@ for arg in "$@"; do
 done
 
 # ─── 辅助函数 ────────────────────────────────────────────────────
-info() { echo "▸ $*"; }
-error() {
-  echo "✗ $*" >&2
-  exit 1
-}
-
-require_command() {
-  command -v "$1" >/dev/null 2>&1 || error "未找到发布所需命令: $1"
-}
-
 validate_project_worktree_alignment() {
   local repository_root=""
 
@@ -588,10 +589,6 @@ install_verified_app() {
   rm -rf "$INSTALL_STAGING_ROOT"
   INSTALL_STAGING_ROOT=""
   reset_install_transaction
-}
-
-is_release_version_tag() {
-  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 }
 
 require_clean_release_index() {

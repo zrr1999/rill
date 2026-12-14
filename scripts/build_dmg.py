@@ -5,15 +5,15 @@
 # ///
 """Build Rill's drag-to-install Finder window around the signed app."""
 
+import argparse
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
-
-import dmgbuild
 
 
 def build(app: Path, destination: Path) -> None:
+    import dmgbuild
+
     artwork = Path(__file__).resolve().parents[1] / "Resources/AppIcon/InstallBackground.svg"
 
     def verify_copy(mount_point, _settings):
@@ -44,4 +44,13 @@ def build(app: Path, destination: Path) -> None:
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    app, destination = args.app.resolve(), args.destination.resolve()
+    if not app.is_dir() or app.suffix != ".app":
+        parser.error("expected an existing .app bundle")
+    if destination.suffix != ".dmg" or destination.is_dir() or destination.is_relative_to(app):
+        parser.error("expected a .dmg file outside the app bundle")
+    build(app, destination)

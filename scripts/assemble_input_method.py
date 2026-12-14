@@ -183,9 +183,14 @@ def assemble(executable: Path, output: Path) -> None:
                     contents / "Resources/Licenses", dirs_exist_ok=True)
 
 
-def sign_bundle(output: Path, identity: str) -> None:
+def signing_identity(identity: str) -> str:
     if identity != "-" and re.fullmatch(r"[0-9A-Fa-f]{40}", identity) is None:
         raise ValueError("Signing identity must be '-' or a SHA-1 certificate hash")
+    return identity
+
+
+def sign_bundle(output: Path, identity: str) -> None:
+    signing_identity(identity)
     output = output.resolve(strict=True)
     if output.suffix != ".app" or not output.is_dir():
         raise ValueError("Signing target must be an existing app bundle")
@@ -216,18 +221,25 @@ def sign_bundle(output: Path, identity: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--executable", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--executable", type=Path)
+    source.add_argument("--sign-existing", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--sign-existing", type=Path)
-    parser.add_argument("--unsigned", action="store_true")
-    parser.add_argument("--signing-identity", default="-")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--unsigned", action="store_true")
+    signing.add_argument("--signing-identity", type=signing_identity, default="-")
     args = parser.parse_args()
     if args.sign_existing:
-        sign_bundle(args.sign_existing, args.signing_identity)
-    elif args.executable is not None and args.output is not None:
+        if args.output or args.unsigned:
+            parser.error("--sign-existing cannot be combined with --output or --unsigned")
+        try:
+            sign_bundle(args.sign_existing, args.signing_identity)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        if not args.executable.is_file() or not args.output or args.output.resolve().suffix != ".app":
+            parser.error("assembly requires an existing --executable and an --output ending in .app")
         assemble(args.executable, args.output)
         if not args.unsigned:
             sign_bundle(args.output, args.signing_identity)
-    else:
-        parser.error("--executable and --output are required when assembling")
