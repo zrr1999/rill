@@ -61,7 +61,8 @@ sign_and_verify_package() {
     "$APP_BUNDLE/Contents/Helpers/RillSpeechWorker"
   uv run --no-build --script "$SCRIPT_DIR/assemble_input_method.py" \
     --sign-existing "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app"
-  codesign --force --options runtime --sign - "$APP_BUNDLE"
+  # The ad-hoc preflight host has no team ID for library validation with Sparkle.
+  codesign --force --options 0 --sign - "$APP_BUNDLE"
   codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
   "$APP_BUNDLE/Contents/Helpers/RillSpeechWorker" </dev/null
 
