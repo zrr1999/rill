@@ -38,7 +38,7 @@ final class CandidateWindow {
     }
     let visible = anchor.visibleFrame
     let content = OpaqueCandidateSurface()
-    let stack = NSStackView()
+    let stack = CandidateStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 2
@@ -48,7 +48,7 @@ final class CandidateWindow {
       ?? .systemFont(ofSize: appearance.fontSize)
     var preferredWidth: CGFloat = 120
     for (index, candidate) in snapshot.candidates.enumerated() {
-      let button = CandidateButton(
+      let button = NSButton(
         title: appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment), target: self,
         action: #selector(choose(_:)))
       button.tag = index
@@ -58,7 +58,7 @@ final class CandidateWindow {
       button.cell?.lineBreakMode = .byTruncatingTail
       button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       let isSelected = index == snapshot.selected
-      button.showsSelection = isSelected
+      if isSelected { stack.selectedButton = button }
       button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
       button.setAccessibilityLabel(
         InputMethodAppearance.defaults.candidateTitle(
@@ -102,9 +102,9 @@ final class CandidateWindow {
     if body is NSScrollView {
       content.layoutSubtreeIfNeeded()
       stack.layoutSubtreeIfNeeded()
-      let index = stack.arrangedSubviews.indices.contains(snapshot.selected) ? snapshot.selected : 0
-      let selected = stack.arrangedSubviews[index]
-      selected.scrollToVisible(selected.bounds)
+      if let selected = stack.selectedButton ?? stack.arrangedSubviews.first {
+        selected.scrollToVisible(selected.bounds)
+      }
     }
     panel.orderFrontRegardless()
   }
@@ -117,15 +117,16 @@ final class CandidateWindow {
 }
 
 @MainActor
-private final class CandidateButton: NSButton {
-  var showsSelection = false
+private final class CandidateStackView: NSStackView {
+  weak var selectedButton: NSButton?
 
   override func draw(_ dirtyRect: NSRect) {
-    if showsSelection {
-      NSColor.selectedContentBackgroundColor.setFill()
-      NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
-    }
     super.draw(dirtyRect)
+    guard let selectedButton else { return }
+    // Extend into the stack's margins without shifting the number or reducing the title width.
+    let row = convert(selectedButton.bounds, from: selectedButton).insetBy(dx: -5, dy: 0)
+    NSColor.selectedContentBackgroundColor.setFill()
+    NSBezierPath(roundedRect: row, xRadius: 4, yRadius: 4).fill()
   }
 }
 

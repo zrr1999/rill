@@ -57,12 +57,13 @@ struct InputMethodAppearanceSettingsView: View {
               .font(Font(font)).lineLimit(1).truncationMode(.tail)
               .foregroundStyle(index == 0 ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
               .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 5)
               .background(
                 index == 0 ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 4))
           }
         }
-        .padding(.vertical, 7).padding(.horizontal, 9)
+        .padding(.vertical, 7).padding(.horizontal, 4)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
         .accessibilityIdentifier("input-method-appearance-preview")
       }
