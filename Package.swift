@@ -12,7 +12,7 @@ let package = Package(
     .executable(name: "RillInputMethod", targets: ["RillInputMethod"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.0"),
+    .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0"),
     // Both Hugging Face packages cap swift-crypto below 5. Use Apple's fixed
     // release tag until their version ranges include it (GHSA-jwv7-rv4f-rff2).
     .package(url: "https://github.com/apple/swift-crypto.git", revision: "refs/tags/5.0.3"),
@@ -23,15 +23,15 @@ let package = Package(
     ),
     .package(
       url: "https://github.com/Blaizzy/mlx-audio-swift.git",
-      exact: "0.2.1"
+      exact: "0.2.2"
     ),
     .package(
       url: "https://github.com/huggingface/swift-huggingface.git",
-      exact: "1.0.1"
+      exact: "1.0.2"
     ),
     .package(
       url: "https://github.com/ml-explore/mlx-swift.git",
-      exact: "0.33.0"
+      exact: "0.33.1"
     ),
     // The default trait compiles MLXFoundationModels, which 3.32.3 cannot
     // type-check against the current FoundationModels SDK. Rill does not use
