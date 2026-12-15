@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import RillTestSupport
 import SwiftUI
 import XCTest
 @testable import RillCore
@@ -20,12 +21,8 @@ final class HistoryTextStepPrivacyRenderTests: NativeAccessibilityTestCase {
 
     for language in AppLanguage.allCases {
       for mode in PrivacyHistoryPreviewMode.allCases {
-        let window = NSWindow(
-          contentRect: NSRect(x: 0, y: 0, width: 620, height: 480),
-          styleMask: [.titled], backing: .buffered, defer: false
-        )
+        let window = desktopTestPanel(size: NSSize(width: 620, height: 480))
         window.title = "History text privacy " + UUID().uuidString
-        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
           rootView: HistoryTextStepsView(steps: [step], previewMode: mode, language: language)
             .padding(20)

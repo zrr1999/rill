@@ -113,6 +113,26 @@ class BuildDriverTests(unittest.TestCase):
                     settings = settings[2:]
                 self.assertEqual(settings, expected)
 
+    def test_only_older_swiftbuild_tests_need_an_explicit_sparkle_runpath(self):
+        for xcode, needs_path in (
+            ("26.4", True), ("27.0.1", True), ("27.1", False), ("28.0", False), ("custom", True),
+        ):
+            with (
+                self.subTest(xcode=xcode),
+                patch.dict(os.environ),
+                patch.object(build, "toolchain_identity", return_value={"xcode": f"Xcode {xcode}\nBuild version 1"}),
+                patch.object(build.BuildContext, "build"),
+            ):
+                build.main(["test"])
+                manifest = json.loads(subprocess.check_output([
+                    "swift", "package", "--package-path", str(build.PROJECT),
+                    "--scratch-path", str(self.root / "manifest"), "dump-package",
+                ]))
+                app_tests = next(t for t in manifest["targets"] if t["name"] == "RillAppTests")
+                flags = [arg for setting in app_tests["settings"] if setting["tool"] == "linker"
+                         for arg in setting["kind"]["unsafeFlags"]["_0"]]
+                self.assertEqual(flags.count("@loader_path/../../.."), int(needs_path))
+
     def test_release_notices_cover_locked_packages_and_bundled_json_license(self):
         pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
         manifest = notices.load_manifest(notices.DEFAULT_MANIFEST)

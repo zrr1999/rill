@@ -837,7 +837,14 @@ def main(arguments: list[str] | None = None) -> None:
         ):
             context.swift(subcommand, arguments)
         else:
-            context.build(subcommand, arguments, context.environment())
+            environment = context.environment()
+            if engine == "swiftbuild" and subcommand == "test":
+                # swiftlang/swift-package-manager#10394 ships with Xcode 27.1.
+                xcode = environment["toolchain"]["xcode"]
+                version = re.match(r"Xcode (\d+)(?:\.(\d+))?", xcode)
+                provides_rpath = version is not None and tuple(map(int, version.groups("0"))) >= (27, 1)
+                os.environ["RILL_SWIFTPM_PROVIDES_TEST_RPATH"] = "1" if provides_rpath else "0"
+            context.build(subcommand, arguments, environment)
 
 
 WORKER = "RillSpeechWorker"

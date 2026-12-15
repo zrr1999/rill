@@ -221,8 +221,9 @@ let package = Package(
         "RillProviders",
         "RillWorkflows", "RillRecords", "RillKnowledge", "RillSpeech",
       ],
-      // SwiftBuild puts Sparkle alongside the test bundle, three levels above its executable.
-      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../../.."])]
+      // Older SwiftBuild test bundles need an explicit runpath to the adjacent Sparkle framework.
+      linkerSettings: ProcessInfo.processInfo.environment["RILL_SWIFTPM_PROVIDES_TEST_RPATH"] == "1"
+        ? [] : [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../../.."])]
     ),
   ]
 )

@@ -1,5 +1,6 @@
 import AppKit
 import RillCore
+import RillTestSupport
 import SwiftUI
 import XCTest
 @testable import RillUI
@@ -19,9 +20,8 @@ final class RecordRouteEditorTests: NativeAccessibilityTestCase {
     }
     await workspace.replaceDeliveryRules(rules)
     XCTAssertEqual(workspace.snapshot.deliveryRules.count, rules.count)
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640), styleMask: .titled, backing: .buffered, defer: false)
+    let window = desktopTestPanel(size: NSSize(width: 760, height: 640))
     window.setAccessibilityIdentifier("route-\(UUID().uuidString)")
-    window.isReleasedWhenClosed = false
     defer { window.close() }
     let view = NSHostingView(rootView: RecordRouteEditorView(workspace: workspace, language: .english))
     view.sizingOptions = []

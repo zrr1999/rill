@@ -1,5 +1,6 @@
 import AppKit
 import RillInputMethodContracts
+import RillTestSupport
 import SwiftUI
 import Testing
 import XCTest
@@ -23,10 +24,7 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
     let language = model.settings.language
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
-      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = desktopTestPanel(size: NSSize(width: 760, height: 640), style: [.resizable, .fullSizeContentView])
     window.setAccessibilityIdentifier("update-\(UUID().uuidString)")
     var attempts = 0
     var actual = InputMethodInstallationState.updateAvailable(installed: 2, bundled: 3)

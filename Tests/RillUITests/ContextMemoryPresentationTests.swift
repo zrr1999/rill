@@ -1,4 +1,5 @@
 import AppKit
+import RillTestSupport
 import SwiftUI
 import XCTest
 @testable import RillCore
@@ -234,8 +235,7 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
   }
 
   private func makeWindow<Content: View>(_ content: Content, size: NSSize = NSSize(width: 800, height: 900)) -> NSWindow {
-    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = desktopTestPanel(size: size)
     window.title = "Memory presentation \(UUID().uuidString)"
     window.contentView = NSHostingView(rootView: content)
     return window
