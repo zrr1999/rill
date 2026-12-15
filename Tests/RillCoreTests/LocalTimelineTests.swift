@@ -75,6 +75,24 @@ final class LocalTimelineTests: XCTestCase {
     XCTAssertEqual(after.last?.name, "page_click")
   }
 
+  func testAppendSeparatesAnUnterminatedLastLine() throws {
+    let url = try temporaryFile()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let first = #"{"v":1,"t":10,"src":"weft","kind":"page.opened"}"#
+    let next = #"{"v":1,"t":20,"src":"rill","kind":"dictation.started"}"#
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(first.utf8).write(to: url)
+    try LocalTimeline.append(next, to: url)
+    let both = try LocalTimeline.read(from: url)
+    XCTAssertEqual(both.map(\.source), ["weft", "rill"])
+
+    // A torn final line is not part of the next record, even at the rotation boundary.
+    try Data([0x7b, 0xff]).write(to: url)
+    try LocalTimeline.append(next, to: url, limit: next.utf8.count + 1)
+    let recovered = try LocalTimeline.read(from: url)
+    XCTAssertEqual(recovered.map(\.source), ["rill"])
+  }
+
   func testRejectsValuesThatBridgeBetweenJSONNumbersAndBooleans() {
     for line in [
       #"{"v":true,"t":1,"src":"rill","kind":"dictation.started"}"#,
