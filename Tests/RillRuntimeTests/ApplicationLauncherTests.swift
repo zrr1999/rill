@@ -31,7 +31,7 @@ final class ApplicationLauncherTests: XCTestCase {
     _ = try makeApp("Apps/Worker.app", background: true)
     _ = try makeApp("Apps/.Hidden.app")
     let apps = try await ApplicationLauncher.catalog(roots: [root.appending(path: "Apps")], running: [extra, first])
-    XCTAssertEqual(apps.map(\.url), [first, second, extra])
+    XCTAssertEqual(apps.map(\.id), [first, second, extra])
     XCTAssertEqual(apps.map(\.isRunning), [true, false, true])
     XCTAssertTrue(apps.allSatisfy { $0.name == "Application" })
   }
@@ -47,6 +47,55 @@ final class ApplicationLauncherTests: XCTestCase {
         XCTAssertEqual((error as? CocoaError)?.code, .fileNoSuchFile)
       }
     }
+  }
+
+  func testShortcutDispatchIgnoresRepeatsAndReleasesEveryReservation() throws {
+    // Exercise the real Carbon handler on this process only. Never claim a system shortcut.
+    var key = EventHotKeyID()
+    var destination: EventTargetRef?
+    var reservationResults = [true, false, true].makeIterator()
+    var releases = 0
+    let shortcut = LauncherShortcut { identifier, target in
+      guard reservationResults.next() == true else { return nil }
+      key = identifier
+      destination = target
+      return { releases += 1 }
+    }
+    var presses = 0
+    XCTAssertTrue(shortcut.update { presses += 1 })
+    let target = try XCTUnwrap(destination)
+    func send(_ kind: Int, key: EventHotKeyID) throws -> OSStatus {
+      var event: EventRef?
+      let status = CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, 0, &event)
+      XCTAssertEqual(status, noErr)
+      let message = try XCTUnwrap(event)
+      defer { ReleaseEvent(message) }
+      var key = key
+      XCTAssertEqual(
+        SetEventParameter(
+          message, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &key), noErr)
+      return SendEventToEventTarget(message, target)
+    }
+    let other = EventHotKeyID(signature: key.signature, id: key.id + 1)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: other), OSStatus(eventNotHandledErr))
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 1)
+    XCTAssertEqual(try send(kEventHotKeyReleased, key: key), noErr)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 2)
+
+    XCTAssertFalse(shortcut.update { XCTFail("A failed reservation must leave no handler") })
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), OSStatus(eventNotHandledErr))
+    XCTAssertTrue(shortcut.update { presses += 1 })
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 3)
+    XCTAssertTrue(shortcut.update(nil))
+    XCTAssertTrue(shortcut.update(nil))
+    XCTAssertEqual(releases, 2)
+    XCTAssertEqual(try send(kEventHotKeyReleased, key: key), OSStatus(eventNotHandledErr))
   }
 
   func testRemoteTargetsUseTheSelectedEditorsSchemeAndEncodeOnlyPathData() async throws {

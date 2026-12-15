@@ -6,22 +6,25 @@ import Foundation
 @MainActor
 package final class LauncherShortcut {
   private static let identifier = EventHotKeyID(signature: 0x52696C6C, id: 1)
-  private var registration: EventHotKeyRef?
+  typealias Reserve = @MainActor (EventHotKeyID, EventTargetRef) -> (() -> Void)?
+  private let reserve: Reserve
+  private var release: (() -> Void)?
   private var handler: EventHandlerRef?
   private var callback: (() -> Void)?
   private var isPressed = false
 
-  package init() {}
+  package convenience init() {
+    self.init(reserve: Self.reserveCommandSpace)
+  }
+
+  init(reserve: @escaping Reserve) {
+    self.reserve = reserve
+  }
 
   package func update(_ action: (@MainActor () -> Void)?) -> Bool {
     stop()
     guard let action else { return true }
-    var shortcuts: Unmanaged<CFArray>?
-    guard CopySymbolicHotKeys(&shortcuts) == noErr,
-      let values = shortcuts?.takeRetainedValue() as? [[String: NSNumber]],
-      !Self.hasConflict(values)
-    else { return false }
-    let target = GetApplicationEventTarget()
+    guard let target = GetApplicationEventTarget() else { return false }
     let types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
       EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
     }
@@ -33,16 +36,26 @@ package final class LauncherShortcut {
           Unmanaged<LauncherShortcut>.fromOpaque(context).takeUnretainedValue().handle(event)
         }
       }, types.count, types, Unmanaged.passUnretained(self).toOpaque(), &handler)
-    guard status == noErr,
-      RegisterEventHotKey(
-        UInt32(kVK_Space), UInt32(cmdKey), Self.identifier,
-        target, UInt32(kEventHotKeyExclusive), &registration) == noErr
-    else {
+    guard status == noErr, let release = reserve(Self.identifier, target) else {
       stop()
       return false
     }
+    self.release = release
     callback = action
     return true
+  }
+
+  private static func reserveCommandSpace(_ identifier: EventHotKeyID, _ target: EventTargetRef) -> (() -> Void)? {
+    var shortcuts: Unmanaged<CFArray>?
+    var registration: EventHotKeyRef?
+    guard CopySymbolicHotKeys(&shortcuts) == noErr,
+      let values = shortcuts?.takeRetainedValue() as? [[String: NSNumber]],
+      !hasConflict(values),
+      RegisterEventHotKey(
+        UInt32(kVK_Space), UInt32(cmdKey), identifier,
+        target, UInt32(kEventHotKeyExclusive), &registration) == noErr, let registration
+    else { return nil }
+    return { UnregisterEventHotKey(registration) }
   }
 
   static func hasConflict(_ values: [[String: NSNumber]]) -> Bool {
@@ -68,9 +81,9 @@ package final class LauncherShortcut {
   }
 
   private func stop() {
-    if let registration { UnregisterEventHotKey(registration) }
+    release?()
     if let handler { RemoveEventHandler(handler) }
-    registration = nil
+    release = nil
     handler = nil
     callback = nil
     isPressed = false
