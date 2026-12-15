@@ -93,9 +93,9 @@ extension RimeProfileInstaller {
     try Task.checkCancellation()
     try validate(application, staged)
     let start = try RimeEngineLock.startup.acquire(in: dataDirectory)
-    defer { close(start) }
+    defer { RimeEngineLock.release(start) }
     let engine = try RimeEngineLock.engine.acquire(in: dataDirectory)
-    defer { close(engine) }
+    defer { RimeEngineLock.release(engine) }
     let idle = canSwap ?? { @MainActor in writer() == .stopped }
     guard componentBuild(at: application) == installed, componentBuild(at: staged) == bundled else { throw RimeProfileImportError.sourceChanged }
     await request.progress(.replacing)

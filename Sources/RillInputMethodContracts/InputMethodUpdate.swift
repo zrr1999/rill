@@ -43,4 +43,10 @@ public enum RimeEngineLock: String, Sendable {
     }
     return fd
   }
+
+  /// A child may inherit the open file description until exec, even with O_CLOEXEC.
+  public static func release(_ descriptor: Int32) {
+    _ = flock(descriptor, LOCK_UN)
+    close(descriptor)
+  }
 }
