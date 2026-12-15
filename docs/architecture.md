@@ -96,6 +96,8 @@ the target app.
 
 [RecordPanelController](../Sources/RillApp/RecordPanelController.swift) presents one page at a time. A launcher visit skips record loading and target capture. An explicit selection dispatches a typed command only after dismissal, with no paste or foreground restoration. [ApplicationLauncher](../Sources/RillPlatform/ApplicationLauncher.swift) discovers bundles and opens the selected URL via macOS. AppBootstrap injects those operations and the optional system shortcut. These actions do not start workflow runs or produce records.
 
+Project history is opt-in per editor. [EditorProjectHistory](../Sources/RillPersistence/EditorProjectHistory.swift) reads only recent entries from editor-owned SQLite databases through a separate read-only GRDB connection. [RecentProject](../Sources/RillCore/RecentProject.swift) validates location and kind without contacting a host or touching project files. The launcher merges histories by normalized path, remote authority and workspace kind. Each source can fail independently. Only an explicit open command passes a local URL or an editor-specific remote URL to the chosen application.
+
 ### Clipboard reuse
 
 Native check: enable capture, copy non-sensitive text, find it under All Records,

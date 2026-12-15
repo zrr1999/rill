@@ -14874,6 +14874,23 @@
         }
       }
     },
+    "launcher.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
     "launcher.back": {
       "extractionState": "manual",
       "localizations": {
@@ -14931,13 +14948,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No matching applications"
+            "value": "No matches"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有匹配的应用"
+            "value": "没有匹配项"
+          }
+        }
+      }
+    },
+    "launcher.emptyProjects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的项目"
+          }
+        }
+      }
+    },
+    "launcher.expandedHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search applications and recent projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索应用和最近项目"
           }
         }
       }
@@ -14976,6 +15027,23 @@
         }
       }
     },
+    "launcher.noSources": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a project source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择最近项目来源"
+          }
+        }
+      }
+    },
     "launcher.open": {
       "extractionState": "manual",
       "localizations": {
@@ -14993,6 +15061,40 @@
         }
       }
     },
+    "launcher.openIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用 %@ 打开"
+          }
+        }
+      }
+    },
+    "launcher.options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable recent projects in Settings → Input → Launcher."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“设置 → 输入 → 启动器”中启用最近项目。"
+          }
+        }
+      }
+    },
     "launcher.placeholder": {
       "extractionState": "manual",
       "localizations": {
@@ -15006,6 +15108,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索应用"
+          }
+        }
+      }
+    },
+    "launcher.projectHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search by project name, path, or host"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索项目名称、路径或主机"
+          }
+        }
+      }
+    },
+    "launcher.projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目"
+          }
+        }
+      }
+    },
+    "launcher.projectsHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read folders and workspaces from the selected editors’ local histories. Remote connections start only when you open a project."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从所选编辑器的本地历史读取文件夹与工作区。只有打开远程项目时，编辑器才会发起连接。"
           }
         }
       }
@@ -15095,6 +15248,23 @@
         }
       }
     },
+    "launcher.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent projects from %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 最近项目"
+          }
+        }
+      }
+    },
     "launcher.title": {
       "extractionState": "manual",
       "localizations": {
@@ -15108,6 +15278,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动器"
+          }
+        }
+      }
+    },
+    "launcher.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent projects unavailable for %@. Check the editor and its history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 %@ 最近项目，请检查编辑器及其历史记录。"
+          }
+        }
+      }
+    },
+    "launcher.workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区"
           }
         }
       }

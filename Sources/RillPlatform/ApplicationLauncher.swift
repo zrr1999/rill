@@ -56,6 +56,36 @@ package enum ApplicationLauncher {
   }
 
   @MainActor
+  package static func editorURL(_ editor: ProjectEditor) -> URL? {
+    let identifier =
+      switch editor {
+      case .cursor: "com.todesktop.230313mzl4w4u92"
+      case .vsCode: "com.microsoft.VSCode"
+      }
+    return NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+  }
+
+  @concurrent
+  static func projectURL(_ project: RecentProject, editor: ProjectEditor) async throws -> URL {
+    if let local = project.localURL {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: local.path, isDirectory: &isDirectory),
+        isDirectory.boolValue != project.isWorkspace
+      else { throw CocoaError(.fileNoSuchFile) }
+      return local
+    }
+    // VS Code's URL handler consumes the remote authority as the first path
+    // component. Always target the chosen editor, never the default handler.
+    guard let authority = project.remoteAuthority else { throw CocoaError(.fileReadCorruptFile) }
+    var components = URLComponents()
+    components.scheme = editor == .cursor ? "cursor" : "vscode"
+    components.host = "vscode-remote"
+    components.path = "/" + authority + project.path
+    guard let url = components.url else { throw CocoaError(.fileReadCorruptFile) }
+    return url
+  }
+
+  @MainActor
   package static func perform(_ command: LauncherCommand) async throws {
     let workspace = NSWorkspace.shared
     switch command {
@@ -64,6 +94,11 @@ package enum ApplicationLauncher {
         Bundle(url: app.url)?.bundleIdentifier == app.bundleIdentifier
       else { throw CocoaError(.fileNoSuchFile) }
       _ = try await workspace.openApplication(at: app.url, configuration: .init())
+    case .openProject(let project, let editor):
+      guard let application = editorURL(editor) else { throw CocoaError(.fileNoSuchFile) }
+      let target = try await projectURL(project, editor: editor)
+      try Task.checkCancellation()
+      _ = try await workspace.open([target], withApplicationAt: application, configuration: .init())
     case .reveal(let url):
       guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
       workspace.activateFileViewerSelecting([url])

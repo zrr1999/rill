@@ -14,6 +14,8 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       .recordPanelHotkey: "unknown",
       .preferredSpeechEngine: "hybrid",
       .localSpeechPrewarm: "later",
+      .launcherCursorProjectsEnabled: "unknown",
+      .launcherVSCodeProjectsEnabled: "unknown",
       .launcherShortcutEnabled: "unknown",
       .longRecordingModeEnabled: "occasionally",
     ]

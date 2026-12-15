@@ -55,6 +55,8 @@ enum AppSettingsCodec {
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
     .corpusRecordingArchiveEnabled,
+    .launcherCursorProjectsEnabled,
+    .launcherVSCodeProjectsEnabled,
     .launcherShortcutEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
@@ -282,7 +284,7 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -586,11 +588,8 @@ enum AppSettingsCodec {
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
     }
-    if let value = values[.launcherShortcutEnabled], storedBooleanIfValid(value) == nil {
-      invalidKeys.insert(.launcherShortcutEnabled)
-    }
-    if let value = values[.longRecordingModeEnabled], storedBooleanIfValid(value) == nil {
-      invalidKeys.insert(.longRecordingModeEnabled)
+    for key: AppSettingKey in [.launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherShortcutEnabled, .longRecordingModeEnabled] {
+      if let value = values[key], storedBooleanIfValid(value) == nil { invalidKeys.insert(key) }
     }
     if let value = values[.recordingDurationLimit],
       RecordingDurationLimit(rawValue: value) == nil

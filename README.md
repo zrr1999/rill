@@ -22,7 +22,7 @@ Rill 是本地优先的 macOS 语音输入与记录应用。按住 Fn 说话，�
 | 要完成的任务 | 指南 |
 | --- | --- |
 | 听写、智能整理、语音助手 | [语音输入](docs/voice.md) |
-| 搜索和启动应用 | [启动器](docs/reference.md#启动器) |
+| 启动应用、查找 Cursor 和 VS Code 最近项目 | [启动器](docs/reference.md#启动器) |
 | 找回内容、预览、复制与连续输出 | [记录与搜索](docs/records.md) |
 | 调整触发方式、步骤与输出 | [工作流](docs/workflows.md) |
 | 修正专有词，管理上下文和记忆 | [词汇与记忆](docs/vocabulary-memory.md) |

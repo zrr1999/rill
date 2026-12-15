@@ -94,6 +94,8 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
 
     case .input:
       [
+        .launcherCursorProjectsEnabled,
+        .launcherVSCodeProjectsEnabled,
         .launcherShortcutEnabled,
         .longRecordingModeEnabled,
         .recordingDurationLimit,
@@ -573,6 +575,12 @@ extension AppModel {
           : defaultTTSModelIdentifier)
     }
 
+    for editor in ProjectEditor.allCases where shouldApplyStoredSetting(editor.projectSourceKey) {
+      if let raw = settings.values[editor.projectSourceKey], let enabled = AppSettingsCodec.storedBooleanIfValid(raw) {
+        launcher.configureProjects(editor, enabled: enabled)
+      }
+    }
+
     if shouldApplyStoredSetting(.launcherShortcutEnabled),
       let rawValue = settings.values[.launcherShortcutEnabled],
       let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue)
@@ -940,6 +948,11 @@ extension AppModel {
         applyLanguageModelIdentifier(model)
       }
     case .input:
+      for editor in ProjectEditor.allCases {
+        if let raw = values[editor.projectSourceKey], let enabled = AppSettingsCodec.storedBooleanIfValid(raw) {
+          launcher.configureProjects(editor, enabled: enabled)
+        }
+      }
       if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
         launcher.configureShortcut(enabled: enabled)
       }

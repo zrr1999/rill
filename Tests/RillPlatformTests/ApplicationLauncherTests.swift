@@ -49,6 +49,45 @@ final class ApplicationLauncherTests: XCTestCase {
     }
   }
 
+  func testRemoteTargetsUseTheSelectedEditorsSchemeAndEncodeOnlyPathData() async throws {
+    let project = try XCTUnwrap(RecentProject(uri: "vscode-remote://ssh-remote%2Bbuild/project%20A/%23sample%3F"))
+    for editor in ProjectEditor.allCases {
+      let target = try await ApplicationLauncher.projectURL(project, editor: editor)
+      XCTAssertEqual(target.scheme, editor == .cursor ? "cursor" : "vscode")
+      XCTAssertEqual(target.host(), "vscode-remote")
+      XCTAssertEqual(target.path(percentEncoded: false), "/ssh-remote+build/project A/#sample?")
+      XCTAssertNil(target.query())
+      XCTAssertNil(target.fragment)
+    }
+  }
+
+  func testLocalProjectIsCheckedOnlyAtOpenAndRetainsItsKind() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? manager.removeItem(at: root) }
+    let folder = try XCTUnwrap(RecentProject(uri: root.absoluteString))
+    do {
+      _ = try await ApplicationLauncher.projectURL(folder, editor: .cursor)
+      XCTFail("Missing folders should fail before contacting the editor")
+    } catch let error as CocoaError {
+      XCTAssertEqual(error.code, .fileNoSuchFile)
+    }
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    let openedFolder = try await ApplicationLauncher.projectURL(folder, editor: .cursor)
+    XCTAssertEqual(openedFolder.path, root.path)
+    let file = root.appending(path: "team α.code-workspace")
+    try Data("{}".utf8).write(to: file)
+    let workspace = try XCTUnwrap(RecentProject(uri: file.absoluteString, isWorkspace: true))
+    let openedWorkspace = try await ApplicationLauncher.projectURL(workspace, editor: .vsCode)
+    XCTAssertEqual(openedWorkspace, file)
+    do {
+      _ = try await ApplicationLauncher.projectURL(try XCTUnwrap(RecentProject(uri: file.absoluteString)), editor: .cursor)
+      XCTFail("A file must not masquerade as a folder")
+    } catch let error as CocoaError {
+      XCTAssertEqual(error.code, .fileNoSuchFile)
+    }
+  }
+
   func testOnlyEnabledCommandSpaceConflicts() {
     func binding(_ modifiers: Int, enabled: Bool = true) -> [String: NSNumber] {
       [

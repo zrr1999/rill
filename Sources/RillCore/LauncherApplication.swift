@@ -19,5 +19,6 @@ package struct LauncherApplication: Identifiable, Sendable, Equatable {
 
 package enum LauncherCommand: Equatable, Sendable {
   case openApplication(LauncherApplication)
+  case openProject(RecentProject, using: ProjectEditor)
   case reveal(URL)
 }

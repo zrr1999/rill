@@ -211,30 +211,52 @@ final class RecordQuickPanelRenderTests: XCTestCase {
           url: URL(filePath: "/System/Applications/\(title.0).app"), bundleIdentifier: "test.\(index)",
           name: dark ? title.0 : title.1, isRunning: index < 2)
       }
-      let launcher = LauncherModel(applications: { apps }, perform: { _ in }, setShortcut: { _ in !dark })
+      let shared = try XCTUnwrap(RecentProject(uri: "file:///Projects/Studio/Atlas"))
+      let remote = try XCTUnwrap(RecentProject(uri: "vscode-remote://ssh-remote%2Bbuild/home/team/Atlas"))
+      let workspace = try XCTUnwrap(RecentProject(uri: "file:///Projects/Studio/Orbit.code-workspace", isWorkspace: true))
+      let checkout = try XCTUnwrap(RecentProject(uri: "file:///Projects/Experiments/Atlas"))
+      let launcher = LauncherModel(
+        applications: { apps },
+        recentProjects: { $0 == .cursor ? [shared, remote, checkout] : [workspace, shared] },
+        perform: { _ in }, setShortcut: { _ in !dark })
       let model = makeHarness(launcher: launcher).model
       model.applyLanguage(dark ? .english : .simplifiedChinese)
       launcher.start()
       await launcher.waitForSearch()
       XCTAssertFalse(launcher.results.isEmpty)
       let style = dark ? "dark" : "light"
-      for actions in [false, true] {
-        if actions { launcher.toggleActions() }
+      func renderScene(_ scene: String) async throws {
         let view = NSHostingView(
           rootView: LauncherPanelView(model: model, onSubmit: { _ in }, onCancel: {})
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, dark ? .dark : .light))
         try await render(
           view, size: NSSize(width: dark ? 620 : 668, height: dark ? 400 : 468), dark: dark,
-          to: output.appending(path: "launcher-\(actions ? "actions" : "apps")-\(style).png"), settle: true)
+          to: output.appending(path: "launcher-\(scene)-\(style).png"), settle: true)
       }
+      try await renderScene("apps")
+      launcher.toggleActions()
+      try await renderScene("actions")
+      launcher.stop()
+      launcher.configureProjects(.cursor, enabled: true)
+      launcher.configureProjects(.vsCode, enabled: true)
+      launcher.start()
+      await launcher.waitForSearch()
+      try await renderScene("mixed")
+      launcher.toggleProjects()
+      launcher.setQuery("atlas")
+      await launcher.waitForSearch()
+      XCTAssertEqual(launcher.results.count, 3)
+      try await renderScene("projects")
+      launcher.toggleActions()
+      try await renderScene("editors")
       if dark { launcher.configureShortcut(enabled: true) }
       let settings = NSHostingView(
         rootView: Form { LauncherSettingsSection(model: model) }
           .formStyle(.grouped)
           .environment(\.colorScheme, dark ? .dark : .light))
       try await render(
-        settings, size: NSSize(width: 520, height: 180), dark: dark,
+        settings, size: NSSize(width: 540, height: 330), dark: dark,
         to: output.appending(path: "launcher-settings-\(style).png"), settle: true)
       launcher.shutdown()
       await model.recordWorkspace.shutdown()
