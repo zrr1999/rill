@@ -111,7 +111,7 @@ verify_release_executable() {
 }
 
 write_info_plist() {
-  uv run --quiet --no-project --python '>=3.11' python - "$@" <<'PY'
+  uv run --quiet --python '>=3.11' --script - "$@" <<'PY'
 import base64
 import os
 import plistlib

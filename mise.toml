@@ -8,7 +8,7 @@ osv-scanner = "2.7.1"
 node = "26.15.0"
 
 [hooks]
-postinstall = 'if [ "${CI:-}" != "true" ]; then prek install --prepare-hooks; fi'
+postinstall = 'if [ "${CI:-}" != "true" ]; then prek install --scope repo --prepare-hooks; fi'
 
 # An explicit help flag makes mise reject extra arguments on fixed commands.
 [task_templates.no-args]

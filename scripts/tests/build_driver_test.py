@@ -39,7 +39,8 @@ class BuildDriverTests(unittest.TestCase):
         self.context = build.BuildContext(self.root, "release", build.RELEASE_ARGUMENTS)
 
     def test_profiles_keep_native_pins_and_warnings_scoped_to_owned_targets(self):
-        pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
+        lock = json.loads((build.PROJECT / "Package.resolved").read_text())
+        pins = {pin["identity"]: pin["state"] for pin in lock["pins"]}
         native = {"mlx-audio-swift", "swift-huggingface", "mlx-swift", "mlx-swift-lm"}
         for profile in ("full", "domain-tests"):
             with self.subTest(profile=profile):
@@ -48,11 +49,27 @@ class BuildDriverTests(unittest.TestCase):
                 graph = json.loads(subprocess.check_output(
                     command, env={**os.environ, "RILL_BUILD_PROFILE": profile},
                 ))
+                platform = next(p for p in graph["platforms"] if p["platformName"] == "macos")
+                self.assertEqual(build.APP_TARGET, ["--triple", "arm64-apple-macosx" + platform["version"]])
                 packages = {source["identity"]: source for dep in graph["dependencies"]
                             for source in dep.get("sourceControl", [])}
-                for identity in native:
-                    self.assertEqual(packages[identity]["requirement"], {"exact": [pins[identity]["version"]]}, identity)
-                self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                products = {
+                    dep["product"][1].lower() for target in graph["targets"]
+                    for dep in target["dependencies"] if "product" in dep
+                }
+                self.assertEqual(set(packages), products)
+                if profile == "full":
+                    self.assertLessEqual(native, set(packages))
+                    self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                else:
+                    self.assertTrue(native.isdisjoint(packages))
+                for identity, package in packages.items():
+                    pin = pins[identity]
+                    expected = (
+                        {"exact": [pin["version"]]} if pin.get("version")
+                        else {"revision": [pin["branch"]]}
+                    )
+                    self.assertEqual(package["requirement"], expected, identity)
                 for target in graph["targets"]:
                     self.assertIn({"tool": "swift", "kind": {"treatAllWarnings": {"_0": "error"}}},
                                   target["settings"], target["name"])
@@ -71,6 +88,30 @@ class BuildDriverTests(unittest.TestCase):
                     self.assertEqual(subcommand, "build")
                     self.assertEqual(arguments[arguments.index("--build-system") + 1], "swiftbuild")
                     self.assertNotIn("-warnings-as-errors", arguments)
+                    self.assertEqual(arguments[arguments.index("--triple") + 1], build.APP_TARGET[1])
+                    self.assertNotIn("--arch", arguments)
+
+    def test_swiftbuild_targets_the_app_floor_unless_the_caller_selects_a_destination(self):
+        for command, flags, expected in (
+            ("build", [], build.APP_TARGET),
+            ("test", ["--build-system", "swiftbuild"], build.APP_TARGET),
+            ("build", ["--swift-sdk", "custom"], ["--swift-sdk", "custom"]),
+            ("build", ["--build-system", "native"], ["--build-system", "native"]),
+            ("test", ["--arch", "arm64"], ["--arch", "arm64"]),
+            ("build", ["--triple=arm64-apple-macosx27.0"], ["--triple=arm64-apple-macosx27.0"]),
+            ("test-domain", [], []),
+        ):
+            with (
+                self.subTest(command=command, flags=flags),
+                patch.dict(os.environ),
+                patch.object(build, "PROJECT", self.root),
+                patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+            ):
+                build.main([command, *flags, "--show-bin-path"])
+                settings = build.build_settings(swift.call_args.args[1])
+                if settings[:2] == ["--build-system", "swiftbuild"]:
+                    settings = settings[2:]
+                self.assertEqual(settings, expected)
 
     def test_release_notices_cover_locked_packages_and_bundled_json_license(self):
         pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
