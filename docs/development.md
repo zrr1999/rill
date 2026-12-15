@@ -28,6 +28,8 @@ mise exec -- uv run --no-build --script scripts/build_driver.py test-domain --fi
 
 本地增量 Release 在当前 worktree 缓存 SwiftPM 包清单，并固定编译器的彩色诊断选项，避免在终端和自动化工具间切换时重新编译。语音 worker 产物可以跨 worktree 复用。构建驱动校验 worker 的输入与产物，无法确认时回退源码构建。CI、正式公证发布和显式 `--worker-cache off` 的 Release 构建均关闭这两种缓存。
 
+SwiftBuild 单独构建输入法或语音 worker 时，会清理主应用依赖的 `Sparkle.framework`。命中 worker 缓存时，构建驱动先构建输入法，最后构建 `RillApp`。如果随后无法确认依赖与锁文件一致，驱动会在同一次构建中编译全部产品，确保产物快照包含 Sparkle。
+
 ```bash
 mise exec -- uv run --no-build --script scripts/build_driver.py cache status
 mise exec -- uv run --no-build --script scripts/build_driver.py cache clean

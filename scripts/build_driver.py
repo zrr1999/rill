@@ -703,11 +703,9 @@ def release(arguments: list[str]) -> None:
                 except (Uncacheable, OSError) as error:
                     info(f"Worker cache bypass: {error}")
                     if cached_products:
-                        context.build(
-                            "build",
-                            swift_args + ["--product", WORKER],
-                            environment,
-                        )
+                        # A worker-only build would remove the app's Sparkle.framework.
+                        context.build("build", swift_args, environment)
+                        verify_inputs()
                     cached_products = None
                     state["status"] = "bypass"
                 else:
@@ -873,7 +871,10 @@ def package_graph(root: Path, scratch: Path) -> dict:
 
 
 def runtime_products(graph: dict) -> list[str]:
-    return sorted(p["name"] for p in graph["products"] if "executable" in p["type"])
+    # SwiftBuild removes processed XCFrameworks unused by the current product.
+    # Build RillApp last on worker cache hits so Sparkle survives until the receipt.
+    names = (p["name"] for p in graph["products"] if "executable" in p["type"])
+    return sorted(names, key=lambda name: (name == "RillApp", name))
 
 
 def worker_targets(graph: dict) -> set[str]:
