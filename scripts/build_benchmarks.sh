@@ -42,8 +42,6 @@ if [[ ${1:-} == panel ]]; then
   exit 0
 fi
 
-mkdir -p .artifacts/benchmarks
-
 use_codspeed=false
 preview_only=false
 for argument in "$@"; do
@@ -76,6 +74,7 @@ Linux)
   exit 1
   ;;
 esac
+mkdir -p .artifacts/benchmarks
 compiler+=(-swift-version 6 -package-name RillMacOS -O -g -parse-as-library)
 benchmark_compiler=("${compiler[@]}")
 

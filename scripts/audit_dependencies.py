@@ -5,6 +5,7 @@
 # ///
 """Adapt Swift commit pins for OSV-Scanner and reject incomplete scan reports."""
 
+import argparse
 import json
 import re
 import subprocess
@@ -13,25 +14,14 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from file_input import read_regular_file
+from file_io import read_json, read_regular_file
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def read(path):
-    return read_regular_file(path, max_bytes=32 * 1024 * 1024, follow_symlinks=False)
-
-
-def unique_keys(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate JSON object keys")
-    return result
-
-
 def scan(report):
     swift = ROOT / "Package.resolved"
-    resolved = json.loads(read(swift), object_pairs_hook=unique_keys)
+    resolved = read_json(swift)
     pins = resolved["pins"]
     if not pins or not isinstance(pins, list):
         raise ValueError("empty or invalid Swift lockfile")
@@ -71,7 +61,7 @@ def scan(report):
     )
     expected = {}
     for lock in locks:
-        packages = tomllib.loads(read(lock).decode())["package"]
+        packages = tomllib.loads(read_regular_file(lock).decode())["package"]
         expected[lock] = {("PyPI", pin["name"], pin["version"]) for pin in packages}
         if not expected[lock]:
             raise ValueError(f"empty Python lockfile: {lock}")
@@ -113,9 +103,7 @@ def scan(report):
             check=True,
         )
         observed = {}
-        for source in json.loads(read(report), object_pairs_hook=unique_keys)[
-            "results"
-        ]:
+        for source in read_json(report)["results"]:
             seen = observed.setdefault(Path(source["source"]["path"]), set())
             for item in source["packages"]:
                 package = item["package"]
@@ -150,4 +138,5 @@ def main():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     raise SystemExit(main())

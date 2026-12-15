@@ -5,6 +5,7 @@
 # ///
 """Check architectural dependencies using SwiftPM and the Swift parser."""
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
@@ -103,4 +104,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     main()

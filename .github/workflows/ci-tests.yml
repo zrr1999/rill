@@ -141,7 +141,7 @@ jobs:
         id: cache-key
         env:
           CACHE_PREFIX: swift-v2-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{
-            hashFiles('Package.swift', 'Package.resolved', 'scripts/build_driver.py', 'scripts/file_input.py') }}-
+            hashFiles('Package.swift', 'Package.resolved', 'scripts/build_driver.py', 'scripts/file_io.py') }}-
           CHECKOUT_SHA: ${{ github.sha }}
         run: |
           echo "prefix=$CACHE_PREFIX" >> "$GITHUB_OUTPUT"

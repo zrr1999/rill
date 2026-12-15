@@ -28,6 +28,8 @@ mise exec -- uv run --no-build --script scripts/build_driver.py test-domain --fi
 
 本地增量 Release 在当前 worktree 缓存 SwiftPM 包清单，并固定编译器的彩色诊断选项，避免在终端和自动化工具间切换时重新编译。语音 worker 产物可以跨 worktree 复用。构建驱动校验 worker 的输入与产物，无法确认时回退源码构建。CI、正式公证发布和显式 `--worker-cache off` 的 Release 构建均关闭这两种缓存。
 
+SwiftBuild 单独构建输入法或语音 worker 时，会清理主应用依赖的 `Sparkle.framework`。命中 worker 缓存时，构建驱动先构建输入法，最后构建 `RillApp`。如果随后无法确认依赖与锁文件一致，驱动会在同一次构建中编译全部产品，确保产物快照包含 Sparkle。
+
 ```bash
 mise exec -- uv run --no-build --script scripts/build_driver.py cache status
 mise exec -- uv run --no-build --script scripts/build_driver.py cache clean
@@ -52,6 +54,8 @@ RILL_RECORD_STRESS=1 mise exec -- uv run --no-build --script scripts/build_drive
 # 原生 UI 渲染证据
 RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build --script scripts/build_driver.py test --filter 'Render|UIRenderEvidence'
 ```
+
+`--scripts` 按 Git 索引列出 `scripts/tests/` 下的 `*_test.py` 和 `*_test.sh`，逐个运行，遇到失败立即退出。新增测试用 `git add` 纳入索引后即可运行。
 
 领域 XCTest 并行运行，原生和桌面 XCTest 串行运行；Swift Testing 保留框架默认并发。桌面测试复用 Debug 构建。压力用例独立执行，分组见 [测试脚本](../scripts/test.sh)。本地运行 `mise run test --desktop --evidence` 与 macOS tests job 一样启用桌面测试、一万条记录压力测试和原生 UI 渲染证据；渲染输出写入 `.artifacts/ui-renders/`。
 
@@ -99,7 +103,7 @@ CodeQL job 成功表示分析完成；PR 的漏洞阻断由仓库规则中的 Co
 
 ### 隔离启动验证
 
-在 macOS 上用本次归档的临时签名包复现 `Build Rill.app` 的启动检查。只对自己构建的包运行此命令。
+在 macOS 上用本次归档的临时签名包复现 `Build Rill.app` 的启动检查。只对自己构建的包运行此命令。临时签名没有团队标识，预检包的主程序不启用 Hardened Runtime，以便加载随包签名的 Sparkle。开发证书安装和正式发布仍启用 Hardened Runtime。
 
 ```bash
 archive_dir="$(mktemp -d)"
@@ -115,6 +119,7 @@ CI 把启动结果单独写入摘要和报告中的 `launch.log`。该步骤暂�
 
 脚本按职责使用，不按 CI 步骤各建一个入口：
 
+- 文件读写：`scripts/file_io.py` 统一校验 JSON 清单、计算文件摘要并原子替换输出。清单拒绝重复字段，读取时检查大小和文件变化。构建回执允许使用软链接，缓存清单必须是普通文件。
 - 仓库检查：`mise run check` 执行 prek；工作流、密钥和迁移边界使用同一个
   `scripts/check_repository.sh` 入口，分别由 jactionlint、Gitleaks 和仓库规则负责。
 - 构建与验证：`scripts/test.sh` 负责测试，`scripts/package_smoke.sh` 验证 Release 装配；`scripts/build_driver.py` 管 SwiftPM 构建、

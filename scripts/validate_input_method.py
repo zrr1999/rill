@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import tempfile
 
+from file_io import read_json, sha256, write_json
+
 
 def check_bundle(bundle: Path) -> None:
     bundle = bundle.resolve()
@@ -101,7 +103,7 @@ menu:
             inputs.write_text(json.dumps(readings))
             subprocess.run([executable, "--probe-profile", str(directory), str(inputs), str(output)],
                            check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return json.loads(output.read_text())
+            return read_json(output)
 
         installation = profile / "installation.yaml"
         previous = "installation_id: rill-upgrade-test\nrime_version: '1.16.0'\n"
@@ -271,7 +273,7 @@ def check_dictionary_exchange(executable: Path, first: Path, second: Path) -> No
 
 
 def database_hashes(profile: Path) -> dict[str, str]:
-    return {str(path.relative_to(profile)): hashlib.sha256(path.read_bytes()).hexdigest()
+    return {str(path.relative_to(profile)): sha256(path)
             for path in sorted(profile.glob("*.userdb/*")) if path.is_file()}
 
 
@@ -321,7 +323,7 @@ def check_migration(args: argparse.Namespace) -> None:
             subprocess.run([str(contents / "MacOS/RillInputMethod"), "--probe-profile", str(copy),
                             str(input_file), str(output)], check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=60)
-            outputs.append(json.loads(output.read_text()))
+            outputs.append(read_json(output))
         matches = sum(old == new for old, new in zip(*outputs, strict=True))
         assert matches == len(inputs), f"Candidate/commit replay matched only {matches}/{len(inputs)} inputs"
     assert database_hashes(original) == before == database_hashes(migrated), "Frozen snapshots changed"
@@ -333,10 +335,10 @@ def check_migration(args: argparse.Namespace) -> None:
         "fixed_inputs": inputs,
         "identical_candidate_and_commit_replays": matches,
         "engine": "packaged Rime for both copies",
-        "engine_sha256": hashlib.sha256((contents / "Frameworks/librime.1.dylib").read_bytes()).hexdigest(),
+        "engine_sha256": sha256(contents / "Frameworks/librime.1.dylib"),
         "source_profiles_unchanged": True,
     }
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    write_json(args.report, report, sort_keys=False)
     print(json.dumps(report, ensure_ascii=False))
 
 
@@ -352,6 +354,8 @@ if __name__ == "__main__":
     migration.add_argument("--shared", type=Path, help="Defaults to the packaged Rill SharedData")
     migration.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("Input method validation requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
     if args.command == "bundle":
         check_bundle(args.bundle)
     else:

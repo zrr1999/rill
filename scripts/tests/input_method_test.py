@@ -89,7 +89,7 @@ class InputMethodDataTests(unittest.TestCase):
             root = Path(temporary)
             dictionary = root / "pinyin_simp.dict.yaml"
             dictionary.write_bytes(b"original")
-            manifest = {"pinyin": {"filename": dictionary.name, "sha256": assembly.checksum(dictionary)}}
+            manifest = {"pinyin": {"filename": dictionary.name, "sha256": assembly.sha256(dictionary)}}
             dictionary.write_bytes(b"modified")
             with patch.object(assembly, "DATA_CACHE", root), patch.object(assembly, "DATA_MANIFEST", manifest):
                 with self.assertRaisesRegex(ValueError, "checksum mismatch"):

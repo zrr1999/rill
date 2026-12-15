@@ -144,6 +144,18 @@ class WorkerCacheTests(unittest.TestCase):
         self.assertIsNone(self.cache.read(key))
         self.assertEqual(self.cache.prune(0)["removed"], 1)
 
+    def test_ambiguous_or_linked_cache_manifests_are_misses(self):
+        key = self.publish()
+        manifest = self.cache.entries / key / "manifest.json"
+        original = manifest.read_text()
+        manifest.write_text('{"key":"discarded",' + original[1:])
+        self.assertIsNone(self.cache.read(key))
+        other = self.root / "elsewhere.json"
+        other.write_text(original)
+        manifest.unlink()
+        manifest.symlink_to(other)
+        self.assertIsNone(self.cache.read(key))
+
     def test_cleanup_skips_active_entry(self):
         key = self.publish()
         with self.cache.lock(key):
@@ -161,7 +173,7 @@ class WorkerCacheTests(unittest.TestCase):
         self.assertIsNotNone(self.cache.read(key))
         self.assertFalse(list(self.cache.entries.glob(".pending-*")))
 
-    def run_release(self, *, source=None, mode="auto"):
+    def run_release(self, *, source=None, mode="auto", checkout_error=None):
         root = source or self.source
         result = self.root / ("receipt-" + root.name + ".json")
 
@@ -177,13 +189,16 @@ class WorkerCacheTests(unittest.TestCase):
                 output.chmod(0o755)
             app_bundle = self.output / "Sample_RillApp.bundle" / "data"
             app_bundle.write_text((root / "Sources/RillApp/Source.swift").read_text())
+            # SwiftBuild removes processed XCFrameworks unused by the active product.
+            framework = self.output / "Sparkle.framework"
             if "RillApp" in products:
-                framework = self.output / "Sparkle.framework"
                 framework.mkdir(exist_ok=True)
                 (framework / "Sparkle").write_text("update framework")
                 metadata = self.output.parents[1] / "Intermediates.noindex/Sample.build/Release/RillApp-p.build/Objects-normal/arm64/RillApp-primary.swiftconstvalues"
                 metadata.parent.mkdir(parents=True, exist_ok=True)
                 metadata.write_text(app_bundle.read_text())
+            elif framework.exists():
+                shutil.rmtree(framework)
 
         with (
             patch.object(build, "PROJECT", root),
@@ -196,13 +211,13 @@ class WorkerCacheTests(unittest.TestCase):
             ),
             patch.object(build, "source_inputs", return_value={"source": "stable"}),
             patch.object(build, "package_graph", return_value=self.graph),
-            patch.object(build, "verify_checkouts"),
+            patch.object(build, "verify_checkouts", side_effect=checkout_error),
             patch.object(build.subprocess, "run"),
         ):
             build.release(["--worker-cache", mode, "--result-file", str(result)])
         return json.loads(result.read_text())
 
-    def test_cross_checkout_hit_builds_current_app_and_future_input_method(self):
+    def test_cross_checkout_hit_builds_input_method_and_current_app_with_sparkle(self):
         self.graph["products"].append(
             {"name": "RillInputMethod", "type": {"executable": None}}
         )
@@ -215,11 +230,12 @@ class WorkerCacheTests(unittest.TestCase):
         second = self.run_release(source=other)
         self.assertEqual(second["workerCache"]["status"], "hit")
         products = [args[args.index("--product") + 1] for args in self.calls]
-        self.assertEqual(products, ["RillApp", "RillInputMethod"])
+        self.assertEqual(products, ["RillInputMethod", "RillApp"])
         for args in self.calls:
             self.assertEqual(args[args.index("--manifest-cache") + 1], "local")
             self.assertIn("--color-diagnostics", args)
         directory = Path(second["productsDirectory"])
+        self.assertEqual((directory / "Sparkle.framework/Sparkle").read_text(), "update framework")
         self.assertEqual(
             (directory / "Sample_RillApp.bundle/data").read_text(), "new branch UI"
         )
@@ -229,6 +245,14 @@ class WorkerCacheTests(unittest.TestCase):
         self.assertEqual(
             (directory / build.WORKER).read_text(), "RillSpeechWorker compiled"
         )
+
+    def test_rejected_cache_hit_rebuilds_worker_and_preserves_sparkle(self):
+        self.publish()
+        receipt = self.run_release(checkout_error=build.Uncacheable("modified checkout"))
+        self.assertEqual(receipt["workerCache"]["status"], "bypass")
+        directory = Path(receipt["productsDirectory"])
+        self.assertEqual((directory / build.WORKER).read_text(), "RillSpeechWorker compiled")
+        self.assertEqual((directory / "Sparkle.framework/Sparkle").read_text(), "update framework")
 
     def test_ci_and_explicit_cache_opt_out_build_without_cached_manifests(self):
         for ci, mode in (("true", "auto"), ("false", "off")):
