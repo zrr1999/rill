@@ -94,6 +94,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
 
     case .input:
       [
+        .launcherShortcutEnabled,
         .longRecordingModeEnabled,
         .recordingDurationLimit,
       ]
@@ -572,6 +573,13 @@ extension AppModel {
           : defaultTTSModelIdentifier)
     }
 
+    if shouldApplyStoredSetting(.launcherShortcutEnabled),
+      let rawValue = settings.values[.launcherShortcutEnabled],
+      let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue)
+    {
+      launcher.configureShortcut(enabled: enabled)
+    }
+
     if shouldApplyStoredSetting(.longRecordingModeEnabled),
       let rawLongRecordingMode = settings.values[.longRecordingModeEnabled]
     {
@@ -932,6 +940,9 @@ extension AppModel {
         applyLanguageModelIdentifier(model)
       }
     case .input:
+      if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
+        launcher.configureShortcut(enabled: enabled)
+      }
       if let rawValue = values[.longRecordingModeEnabled],
         let value = AppSettingsCodec.storedBooleanIfValid(rawValue)
       {

@@ -183,7 +183,9 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   private static let autoHideSuppressionInterval: Duration = .milliseconds(200)
   private static let focusRestoreSettleInterval: Duration = .milliseconds(80)
 
-  private var panel: NSPanel?
+  private var panel: FloatingRecordPanel?
+  private var launcher: LauncherModel?
+  private var launchTask: Task<Void, Never>?
   private var pageContent: FloatingRecordContent?
   let presentation = RecordPanelPresentation()
   private weak var appModel: AppModel? {
@@ -222,10 +224,15 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in self?.observeLanguage() }
     }
-    panel?.title = L10n.quickRecord(.title, language: language)
+    panel?.title = panelTitle(language)
+  }
+
+  private func panelTitle(_ language: AppLanguage) -> String {
+    launcher == nil ? L10n.quickRecord(.title, language: language) : L10n.launcher(.title, language: language)
   }
 
   private func beginEditingVisit() {
+    guard launcher == nil else { return }
     guard let model = appModel else { return }
     rememberPreviousApplication()
     draftTarget = draftTextOutput.captureDraftTarget()
@@ -236,7 +243,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   }
 
   func selectMode(_ mode: RecordPanelPresentation.Mode) {
-    guard let panel, !hasMarkedText else { return }
+    guard launcher == nil, let panel, !hasMarkedText else { return }
     if presentation.mode == .drafts { draftsResponder = panel.firstResponder }
     panel.makeFirstResponder(nil)
     presentation.mode = mode
@@ -272,6 +279,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       guard let self, !Task.isCancelled,
         let panel = self.panel, panel.isVisible
       else { return }
+      if self.launcher != nil {
+        if let field = self.findView(in: panel.contentView, identifier: "launcher.search") { panel.makeFirstResponder(field) }
+        return
+      }
       let previous = self.presentation.mode == .drafts ? self.draftsResponder : nil
       if let view = previous as? NSView, view.window === panel {
         panel.makeFirstResponder(view)
@@ -338,6 +349,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   }
 
   deinit {
+    launchTask?.cancel()
     focusModeTask?.cancel()
     panelHideTask?.cancel()
     pendingFocusHideTask?.cancel()
@@ -368,7 +380,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     pendingComparisonResume = nil
     model.discardComparisonReturn()
     let mode = mode ?? presentation.mode
-    if isVisible {
+    if isVisible, launcher == nil, panelHideTask == nil {
       if let comparison { quickPanelModel?.restoreComparison(comparison) }
       if toggle && presentation.mode == mode {
         handleEscape()
@@ -377,18 +389,14 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       }
       return
     }
+    guard prepareNewPage() else { return }
+    launcher?.stop()
+    launcher = nil
     appModel = model
     presentation.mode = mode
     rememberPreviousApplication()
     if mode == .drafts { model.recordWorkspace.buffers.editor.open() }
-    if let previousSession = quickPanelModel {
-      previousSession.stop()
-      let id = UUID()
-      retiringSessionTasks[id] = Task { [weak self] in
-        await previousSession.shutdown()
-        self?.retiringSessionTasks[id] = nil
-      }
-    }
+    retireRecordSession()
     let session = model.recordWorkspace.makeQuickPanelModel()
     session.start(sourceBundleIdentifier: previousApplication?.bundleIdentifier)
     if let comparison { session.restoreComparison(comparison) }
@@ -404,7 +412,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       }
     }
     let digitSelection: (Int) -> Bool = { [weak self] index in
-      guard self?.presentation.mode == .collections, self?.isVisible == true,
+      guard self?.quickPanelModel === session, self?.presentation.mode == .collections, self?.isVisible == true,
         let subject = session.subject(at: index)
       else { return false }
       useSelectedRecord(subject)
@@ -466,32 +474,109 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
         hostingController = FloatingRecordHostingController(rootView: rootView)
       }
     }
-    if let panel {
-      panel.title = L10n.quickRecord(.title, language: model.settings.language)
-      (panel as? FloatingRecordPanel)?.onDigitPressed = digitSelection
-      if panel.contentViewController !== hostingController { panel.contentViewController = hostingController }
-      if panel.isVisible {
-        dismiss()
-        return
+    showPage(hostingController, language: model.settings.language, digitSelection: digitSelection)
+  }
+
+  private func retireRecordSession() {
+    if let previousSession = quickPanelModel {
+      quickPanelModel = nil
+      previousSession.stop()
+      let id = UUID()
+      retiringSessionTasks[id] = Task { [weak self] in
+        await previousSession.shutdown()
+        self?.retiringSessionTasks[id] = nil
       }
-      present(panel)
+    }
+  }
+
+  // A switch is a new visit. Never replace a sheet, a marked input composition
+  // or an in-flight cleanup. The record editor's mode survives the switch.
+  private func prepareNewPage() -> Bool {
+    guard !hasMarkedText, panel?.attachedSheet == nil, quickPanelModel?.cleanup.isWorking != true else { return false }
+    if isVisible {
+      panel?.makeFirstResponder(nil)
+      panel?.orderOut(nil)
+      if launcher == nil {
+        appModel?.recordWorkspace.buffers.editor.close()
+        editingActivity(false)
+      }
+    }
+    return true
+  }
+
+  func showLauncher(model: AppModel) {
+    guard !hasBegunShutdown else { return }
+    if launcher != nil, isVisible, panelHideTask == nil {
+      dismiss()
       return
     }
+    guard prepareNewPage() else { return }
+    pendingComparisonResume = nil
+    model.discardComparisonReturn()
+    retireRecordSession()
+    pageContent = nil
+    digitSelectionHandler = nil
+    appModel = model
+    let launcher = model.launcher
+    self.launcher = launcher
+    launcher.start()
+    let content = LauncherPanelView(
+      model: model, onSubmit: { [weak self] in self?.submitLauncher($0) },
+      onCancel: { [weak self] in self?.handleEscape() })
+    showPage(FloatingRecordHostingController(rootView: content), language: model.settings.language) { [weak self] index in
+      guard let self, let command = self.launcher?.command(at: index) else { return false }
+      self.submitLauncher(command)
+      return true
+    }
+  }
 
+  private func submitLauncher(_ command: LauncherCommand) {
+    guard let launcher, isVisible, !hasMarkedText, panelHideTask == nil, !hasBegunShutdown else { return }
+    hidePanel(restorePreviousApplication: false) { [weak self] in
+      guard let self else { return }
+      self.launchTask = Task { [weak self] in
+        do {
+          try await launcher.execute(command)
+        } catch {
+          guard !Task.isCancelled, let self, !self.hasBegunShutdown, let model = self.appModel else { return }
+          self.showLauncher(model: model)
+          launcher.reportFailure()
+        }
+      }
+    }
+  }
+
+  private func showPage(_ host: NSViewController, language: AppLanguage, digitSelection: @escaping (Int) -> Bool) {
+    let panel = panel ?? makePanel()
+    self.panel = panel
+    panel.title = panelTitle(language)
+    panel.identifier = NSUserInterfaceItemIdentifier(launcher == nil ? "record-panel.page" : "launcher.page")
+    panel.onDigitPressed = digitSelection
+    panel.onCommand = { [weak self] key in
+      guard let launcher = self?.launcher, key == "k" else { return false }
+      launcher.toggleActions()
+      return true
+    }
+    if panel.contentViewController !== host {
+      panel.contentViewController = host
+      panel.setContentSize(Self.defaultPanelSize)
+      panel.contentView?.wantsLayer = true
+      panel.contentView?.layer?.cornerRadius = RecordPanelAppearance.cornerRadius
+      panel.contentView?.layer?.masksToBounds = true
+    }
+    present(panel)
+  }
+
+  private func makePanel() -> FloatingRecordPanel {
     let panel = FloatingRecordPanel(
       contentRect: NSRect(origin: .zero, size: Self.defaultPanelSize),
       styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
-    panel.title = L10n.quickRecord(.title, language: model.settings.language)
-    panel.identifier = NSUserInterfaceItemIdentifier("record-panel.page")
     panel.delegate = self
     panel.onEscapePressed = { [weak self] in self?.handleEscape() }
     panel.onWillBecomeKey = { [weak self] in self?.beginEditingVisit() }
-    panel.onDigitPressed = digitSelection
-    panel.contentViewController = hostingController
-    panel.setContentSize(Self.defaultPanelSize)
     panel.isFloatingPanel = true
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
@@ -504,11 +589,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
-    panel.contentView?.wantsLayer = true
-    panel.contentView?.layer?.cornerRadius = RecordPanelAppearance.cornerRadius
-    panel.contentView?.layer?.masksToBounds = true
-    self.panel = panel
-    present(panel)
+    return panel
   }
 
   func prepareForSettings(model: AppModel, resume: @escaping @MainActor (RecordComparisonReturn) -> Void) {
@@ -549,7 +630,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   func dismiss() {
     guard !hasMarkedText else { return }
     pendingComparisonResume = nil
-    hidePanel(restorePreviousApplication: true)
+    hidePanel(restorePreviousApplication: launcher == nil)
   }
 
   private func handleEscape() {
@@ -561,7 +642,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       guard let attachedSheet = panel.attachedSheet else { return }
       panel.endSheet(attachedSheet, returnCode: .cancel)
     case .panel:
-      dismiss()
+      if launcher?.dismissActions() != true { dismiss() }
     }
   }
 
@@ -606,6 +687,8 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       return
     }
     hasBegunShutdown = true
+    launchTask?.cancel()
+    launcher?.stop()
     pendingComparisonResume = nil
     focusModeTask?.cancel()
     appModel?.recordWorkspace.buffers.editor.close()
@@ -685,8 +768,9 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   }
 
   private func updatePasteTargetPresentation() {
+    guard let quickPanelModel else { return }
     let target = lockPasteTarget()
-    quickPanelModel?.pasteTargetName = target?.application?.localizedName ?? target?.identity.bundleIdentifier
+    quickPanelModel.pasteTargetName = target?.application?.localizedName ?? target?.identity.bundleIdentifier
   }
 
   private func rememberPreviousApplication() {
@@ -720,6 +804,8 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
 
   private func present(_ panel: NSPanel) {
     guard !hasBegunShutdown else { return }
+    launchTask?.cancel()
+    launchTask = nil
     panelHideTask?.cancel()
     panelHideTask = nil
     if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
@@ -757,9 +843,13 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   ) {
     focusModeTask?.cancel()
     panel?.makeFirstResponder(nil)
-    appModel?.recordWorkspace.buffers.editor.close()
-    editingActivity(false)
-    quickPanelModel?.stop()
+    if let launcher {
+      launcher.stop()
+    } else {
+      appModel?.recordWorkspace.buffers.editor.close()
+      editingActivity(false)
+      quickPanelModel?.stop()
+    }
     if onHidden == nil, onInvalidated == nil {
       pasteTaskOwner.abortReservations()
     }
@@ -889,7 +979,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
 
   func windowDidBecomeKey(_ notification: Notification) {
     pendingFocusHideTask?.cancel()
-    editingActivity(presentation.mode == .drafts)
+    editingActivity(launcher == nil && presentation.mode == .drafts)
   }
 
   func windowDidEndSheet(_ notification: Notification) {
@@ -930,6 +1020,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
 private final class FloatingRecordPanel: NSPanel {
   var onWillBecomeKey: (() -> Void)?
   var onEscapePressed: (() -> Void)?
+  var onCommand: ((String) -> Bool)?
   var onDigitPressed: ((Int) -> Bool)?
 
   override var canBecomeKey: Bool { true }
@@ -941,6 +1032,12 @@ private final class FloatingRecordPanel: NSPanel {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if attachedSheet == nil, (firstResponder as? NSTextView)?.hasMarkedText() != true,
+      event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+      let key = event.charactersIgnoringModifiers, !event.isARepeat, onCommand?(key) == true
+    {
+      return true
+    }
     if handleDigitShortcut(event) { return true }
     return super.performKeyEquivalent(with: event)
   }

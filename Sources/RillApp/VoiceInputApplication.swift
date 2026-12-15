@@ -75,6 +75,10 @@ struct RillApplication: App {
         }
       )
     }
+    container.model.launcher.showPanel = { [weak recordPanelController, weak model = container.model] in
+      guard let model, !model.isApplicationShuttingDown else { return }
+      recordPanelController?.showLauncher(model: model)
+    }
     container.model.installRecordPanelAction { showPanel(nil, true) }
     container.model.recordWorkspace.buffers.openEditorAction = { showPanel(.drafts, false) }
     container.model.voice.installLiveSubtitlePanelAction {

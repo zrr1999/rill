@@ -351,6 +351,16 @@ public struct MenuBarStatusView: View {
         Divider()
 
         Button {
+          model.launcher.showPanel?()
+        } label: {
+          Label(
+            L10n.launcher(.menu, language: model.settings.language),
+            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-launcher")
+
+        Button {
           model.recordWorkspace.buffers.openEditorAction()
         } label: {
           Label(

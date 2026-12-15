@@ -57,6 +57,7 @@ public final class AppModel {
   /// Bumped only by `dismissSettings()`. Content navigation leaves settings without
   /// asking the shell to reclaim the sidebar; typed destinations own that focus.
   public internal(set) var settingsSidebarFocusRestoreGeneration: UInt64 = 0
+  package let launcher: LauncherModel
   let recordInteractions: RecordInteractionServices
   internal var workflowEditorNavigationRequest: WorkflowEditorNavigationRequest?
 
@@ -321,6 +322,7 @@ public final class AppModel {
     retryGlobalInputAction: @escaping () -> Void,
     workflowLibraryChangedAction: @escaping @MainActor () -> Void,
     voiceResourceServices: VoiceResourceServices,
+    launcher: LauncherModel,
     recordInteractionServices: RecordInteractionServices
   ) {
     self.requestGlobalInputAction = requestGlobalInputAction
@@ -385,6 +387,7 @@ public final class AppModel {
     self.sessionCoordinator = sessionCoordinator
     self.outputActionRegistry = outputActionRegistry
     self.recordWorkspace = recordWorkspace
+    self.launcher = launcher
     self.recordInteractions = recordInteractionServices
     self.candidateResolver = candidateResolver
     self.historyRepository = historyRepository
@@ -598,6 +601,7 @@ extension AppModel {
     history.hasBegunApplicationShutdown = true
     corpusArchive.beginShutdown()
     iCloudSync?.beginShutdown()
+    launcher.shutdown()
     settings.beginShutdown()
     voice.stopResourcePreparationForApplicationShutdown()
     workflowLibrary.cancelWorkflowExplanation()

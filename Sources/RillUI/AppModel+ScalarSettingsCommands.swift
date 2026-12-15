@@ -1,6 +1,12 @@
 import RillCore
 
 extension AppModel {
+  func setLauncherShortcutEnabled(_ enabled: Bool) {
+    guard settings.canMutateScalarSettings(in: .input) else { return }
+    launcher.configureShortcut(enabled: enabled)
+    persistStringSetting(enabled ? "true" : "false", for: .launcherShortcutEnabled)
+  }
+
   @discardableResult
   public func setInterfaceLanguage(_ newLanguage: AppLanguage) -> Bool {
     guard settings.canMutateScalarSettings(in: .interface) else { return false }

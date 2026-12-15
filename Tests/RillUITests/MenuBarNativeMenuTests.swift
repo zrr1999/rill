@@ -58,10 +58,14 @@ final class MenuBarNativeMenuTests: XCTestCase {
 
       let firstAction = try XCTUnwrap(
         menu.items.firstIndex {
-          $0.title == L10n.string(.menuOpenDrafts, language: language)
+          $0.title == L10n.launcher(.menu, language: language)
         })
       let actions = menu.items[firstAction...].filter { !$0.isSeparatorItem }
-      XCTAssertEqual(actions.count, 11)
+      XCTAssertEqual(actions.count, 12)
+      var didShowLauncher = false
+      model.launcher.showPanel = { didShowLauncher = true }
+      menu.performActionForItem(at: firstAction)
+      XCTAssertTrue(didShowLauncher)
       for item in actions {
         XCTAssertNotNil(item.image, "Missing native menu icon: \(item.title)")
         XCTAssertNil(item.view, "Use native menu items: \(item.title)")
@@ -70,8 +74,9 @@ final class MenuBarNativeMenuTests: XCTestCase {
       XCTAssertEqual(settings.count, 1)
       XCTAssertEqual(settings.first?.keyEquivalent, ",")
       XCTAssertEqual(
-        actions.prefix(3).map(\.title),
+        actions.prefix(4).map(\.title),
         [
+          L10n.launcher(.menu, language: language),
           L10n.string(.menuOpenDrafts, language: language),
           L10n.workspace(.allRecords, language: language),
           L10n.text(.sidebarStream, language: language),

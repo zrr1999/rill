@@ -1,12 +1,14 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-12-12
+Last updated: 2026-12-15
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
 ## Data processed by Rill
 
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
+
+Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The launcher keeps up to 32 successfully opened application URLs in memory until quit. The optional Command-Space shortcut is off by default.
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
 

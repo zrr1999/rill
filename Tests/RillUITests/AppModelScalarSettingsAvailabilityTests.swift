@@ -14,6 +14,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       .recordPanelHotkey: "unknown",
       .preferredSpeechEngine: "hybrid",
       .localSpeechPrewarm: "later",
+      .launcherShortcutEnabled: "unknown",
       .longRecordingModeEnabled: "occasionally",
     ]
     let initialStorage = invalidValues.merging([.languageModelRolesMigrated: "true"]) { _, new in new }

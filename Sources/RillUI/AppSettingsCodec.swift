@@ -55,6 +55,7 @@ enum AppSettingsCodec {
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
     .corpusRecordingArchiveEnabled,
+    .launcherShortcutEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
   ]
@@ -281,7 +282,7 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -584,6 +585,9 @@ enum AppSettingsCodec {
       (try? loadMeasuredSpeechModelPeaks(from: value)) == nil
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
+    }
+    if let value = values[.launcherShortcutEnabled], storedBooleanIfValid(value) == nil {
+      invalidKeys.insert(.launcherShortcutEnabled)
     }
     if let value = values[.longRecordingModeEnabled], storedBooleanIfValid(value) == nil {
       invalidKeys.insert(.longRecordingModeEnabled)

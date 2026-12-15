@@ -182,6 +182,7 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
+          LauncherSettingsSection(model: model)
           if let input = model.inputMethod {
             InputMethodSettingsView(
               input: input, language: model.settings.language,

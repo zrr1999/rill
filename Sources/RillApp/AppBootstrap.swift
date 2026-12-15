@@ -1791,6 +1791,7 @@ private enum AppModelFactory {
     runtime: RuntimeServices
   ) -> AppModel {
     weak var model: AppModel?
+    let launcherShortcut = LauncherShortcut()
     let resolvedModel = AppModel(
       workflows: runtime.workflows,
       eventBus: core.eventBus,
@@ -2090,6 +2091,13 @@ private enum AppModelFactory {
         Task { await runtime.wakeWordCoordinator?.reconcile() }
       },
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
+      launcher: LauncherModel(
+        applications: { isolated ? [] : try await ApplicationLauncher.applications() },
+        perform: { command in
+          guard !isolated else { throw CancellationError() }
+          try await ApplicationLauncher.perform(command)
+        },
+        setShortcut: { !isolated && launcherShortcut.update($0) }),
       recordInteractionServices: makeRecordInteractionServices(
         platform: platform, runtime: runtime, isolated: isolated, vault: isolated ? nil : core.persistence.clipboardVault
       )
