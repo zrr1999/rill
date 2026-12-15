@@ -1,6 +1,5 @@
 import AppKit
 import ApplicationServices
-import RillTestSupport
 import SwiftUI
 import XCTest
 @testable import RillCore
@@ -8,10 +7,8 @@ import XCTest
 
 @MainActor
 final class HistoryTextStepPrivacyRenderTests: NativeAccessibilityTestCase {
-  func testTextStepUsesTheSamePrivacyPolicyForRenderedAndAccessibleText() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning { NSApp.finishLaunching() }
-    guard try await requireInteractiveDesktop() else { return }
+  func testDesktopTextStepUsesTheSamePrivacyPolicyForRenderedAndAccessibleText() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
 
     let privateBody = String(repeating: "recognized words ", count: 45) + "PRIVATE-TAIL-SENTINEL"
     let step = WorkflowTextStep(
@@ -33,8 +30,7 @@ final class HistoryTextStepPrivacyRenderTests: NativeAccessibilityTestCase {
           rootView: HistoryTextStepsView(steps: [step], previewMode: mode, language: language)
             .padding(20)
         )
-        window.makeKeyAndOrderFront(nil)
-        await settle(window)
+        await present(window)
         let accessible = accessibilityText(window)
         switch mode {
         case .disabled:

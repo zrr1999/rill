@@ -9,12 +9,8 @@ import XCTest
 
 @MainActor
 final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
-  func testOnlyConfirmedUpdateOpensSettingsAfterDismissalAndAllowsRetry() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning {
-      NSApp.setActivationPolicy(.accessory)
-      NSApp.finishLaunching()
-    }
+  func testDesktopOnlyConfirmedUpdateOpensSettingsAfterDismissalAndAllowsRetry() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     var learning = TypingVocabularyState()
     learning.suggestions = (1...1_000).map { count in
       TypingVocabularySuggestion(
@@ -48,7 +44,7 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     let view = NSHostingView(rootView: MainShellView(model: model))
     view.sizingOptions = []
     window.contentView = view
-    window.orderFront(nil)
+    window.makeKeyAndOrderFront(nil)
     addTeardownBlock { @MainActor in
       window.close()
       await input.shutdown()
@@ -61,7 +57,7 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     let later = L10n.inputMethod(.updateLater, language: language)
     await wait(window) { window.attachedSheet != nil && self.button(later, in: window) != nil }
     XCTAssertTrue(press(try XCTUnwrap(button(later, in: window))))
-    await wait(window) { window.attachedSheet == nil }
+    await wait(window) { window.attachedSheet == nil && window.isKeyWindow }
     XCTAssertFalse(model.isShowingSettings)
     XCTAssertEqual(attempts, 0)
 

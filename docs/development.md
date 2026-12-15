@@ -61,7 +61,7 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 领域 XCTest 并行运行，原生和桌面 XCTest 串行运行；Swift Testing 保留框架默认并发。桌面测试复用 Debug 构建。压力用例独立执行，分组见 [测试脚本](../scripts/test.sh)。本地运行 `mise run test --desktop --evidence` 与 macOS tests job 一样启用桌面测试、一万条记录压力测试和原生 UI 渲染证据；渲染输出写入 `.artifacts/ui-renders/`。
 
-依赖真实键盘焦点的 XCTest 使用 `testDesktop…` 前缀，并在操作应用窗口前调用 `requireInteractiveDesktop()`。它用独立 AppKit panel 探测焦点，失败即记录测试失败，不能跳过后当作通过；探测成功后还须验证被测窗口实际取得焦点。
+依赖真实键盘焦点或外部辅助功能窗口树的 XCTest 使用 `testDesktop…` 前缀，并在操作应用窗口前调用 `requireInteractiveDesktop()`。它用独立 AppKit panel 探测焦点，失败即记录测试失败，不能跳过后当作通过；探测成功后还须验证被测窗口实际取得焦点。
 
 性能对照使用同一机器和环境的基线与候选样本。质量评测、性能对照和 ASR 回放分别见 [Evals](../Evals/README.md)、[Benchmarks](../Benchmarks/README.md) 和 [ASR 评测](asr-evaluation.md)。原生交互验收见 [QA 清单](release-qa-checklist.md)。
 

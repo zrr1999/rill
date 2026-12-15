@@ -71,13 +71,14 @@ private struct MemoryReferenceHost: View {
 
 @MainActor
 final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
-  func testPrivacyTighteningRemovesReferenceBodiesFromTheRealAccessibilityTree() async throws {
+  func testDesktopPrivacyTighteningRemovesReferenceBodiesFromTheRealAccessibilityTree() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     for language in AppLanguage.allCases {
       let fixture = try await MemoryPresentationFixture.make()
       fixture.app.setInterfaceLanguage(language)
       fixture.app.setPrivacyHistoryPreviewMode(.full)
       let window = makeWindow(MemoryReferenceHost(app: fixture.app, receipt: fixture.receipt))
-      await settle(window)
+      await present(window)
       let reads = await fixture.repository.memoryReadCount
       let full = accessibilityText(window)
       for canary in ["PRIVATE_SCREEN_TERM", "PRIVATE_SCREEN_OBSERVATION", "FIRST_CURRENT_SUMMARY", "PRIVATE_MEMORY_TERM"] {
@@ -101,11 +102,12 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
     }
   }
 
-  func testReferencesKeepReceiptOrderMissingEntriesAndObserveCurrentEdits() async throws {
+  func testDesktopReferencesKeepReceiptOrderMissingEntriesAndObserveCurrentEdits() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let fixture = try await MemoryPresentationFixture.make()
     fixture.app.setPrivacyHistoryPreviewMode(.full)
     let window = makeWindow(MemoryReferenceHost(app: fixture.app, receipt: fixture.receipt))
-    await settle(window)
+    await present(window)
     let text = accessibilityText(window)
     let second = try XCTUnwrap(text.range(of: "SECOND_CURRENT_SUMMARY"))
     let missing = try XCTUnwrap(text.range(of: "00000000-0000-0000-0000-000000000099"))
@@ -126,14 +128,15 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
     await fixture.shutdown()
   }
 
-  func testManagementShowsPreciseScopeExpiryAndSourceEvidenceWithoutMutatingIt() async throws {
+  func testDesktopManagementShowsPreciseScopeExpiryAndSourceEvidenceWithoutMutatingIt() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let fixture = try await MemoryPresentationFixture.make()
     await fixture.repository.replaceMemories([fixture.memories[0]])
     await fixture.model.refresh()
     let window = makeWindow(
       MemoryManagementView(model: fixture.model, workflows: [fixture.workflow], language: .english, openSource: { _ in }),
       size: NSSize(width: 760, height: 900))
-    await settle(window)
+    await present(window)
     let expired = accessibilityText(window)
     for value in [fixture.workflow.name, "fixture.editor", "zh-Hans", "PRIVATE_MEMORY_TERM", fixture.memories[0].sources[0].sourceID.uuidString] {
       XCTAssertTrue(expired.contains(value), "Missing detail in the real AX tree: \(value)")
@@ -160,7 +163,8 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
     await fixture.shutdown()
   }
 
-  func testOpenManagementUpdatesAtExpiryWithoutRefreshingOrWritingMemories() async throws {
+  func testDesktopOpenManagementUpdatesAtExpiryWithoutRefreshingOrWritingMemories() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let fixture = try await MemoryPresentationFixture.make()
     var memory = fixture.memories[0]
     memory.expiresAt = .distantFuture
@@ -168,7 +172,7 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
     await fixture.model.refresh()
     let window = makeWindow(
       MemoryManagementView(model: fixture.model, workflows: [fixture.workflow], language: .english, openSource: { _ in }))
-    await settle(window)
+    await present(window)
     let expiredLabel = L10n.surface(.memoryExpiredNotSelected, language: .english)
     XCTAssertFalse(accessibilityText(window).contains(expiredLabel))
 
@@ -187,7 +191,8 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
     await fixture.shutdown()
   }
 
-  func testSourceNavigationWaitsForManagementSheetDismissalAndOrdinaryCloseDoesNotNavigate() async throws {
+  func testDesktopSourceNavigationWaitsForManagementSheetDismissalAndOrdinaryCloseDoesNotNavigate() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let fixture = try await MemoryPresentationFixture.make()
     await fixture.repository.replaceMemories([fixture.memories[0]])
     await fixture.model.refresh()
@@ -200,7 +205,7 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
           sheetAttachedAtNavigation = window.attachedSheet != nil
           fixture.app.showHistoryEntry(sourceID)
         }, isExpanded: .constant(true)))
-    await settle(window)
+    await present(window)
     let manage = try XCTUnwrap(element("settings.context.manage-memories", in: window))
     XCTAssertTrue(press(manage))
     await wait(window) { window.attachedSheet != nil }
@@ -229,16 +234,10 @@ final class ContextMemoryPresentationTests: NativeAccessibilityTestCase {
   }
 
   private func makeWindow<Content: View>(_ content: Content, size: NSSize = NSSize(width: 800, height: 900)) -> NSWindow {
-    _ = NSApplication.shared
-    if !NSApp.isRunning {
-      NSApp.setActivationPolicy(.accessory)
-      NSApp.finishLaunching()
-    }
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.title = "Memory presentation \(UUID().uuidString)"
     window.contentView = NSHostingView(rootView: content)
-    window.makeKeyAndOrderFront(nil)
     return window
   }
 

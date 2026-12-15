@@ -1,10 +1,26 @@
 import AppKit
 import ApplicationServices
+import RillTestSupport
 import XCTest
 @testable import RillUI
 
 @MainActor
 class NativeAccessibilityTestCase: XCTestCase {
+  final func requireAccessibilityDesktop(file: StaticString = #filePath, line: UInt = #line) async throws -> Bool {
+    _ = NSApplication.shared
+    if !NSApp.isRunning {
+      NSApp.setActivationPolicy(.accessory)
+      NSApp.finishLaunching()
+    }
+    return try await requireInteractiveDesktop(file: file, line: line)
+  }
+
+  final func present(_ window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async {
+    window.makeKeyAndOrderFront(nil)
+    await settle(window)
+    XCTAssertTrue(window.isKeyWindow, file: file, line: line)
+  }
+
   final func settle(_ window: NSWindow) async {
     for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
     window.layoutIfNeeded()

@@ -6,12 +6,8 @@ import XCTest
 
 @MainActor
 final class RecordRouteEditorTests: NativeAccessibilityTestCase {
-  func testScrollingReachesLowestPriorityDeliveryRuleWithoutMountingEveryCard() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning {
-      NSApp.setActivationPolicy(.accessory)
-      NSApp.finishLaunching()
-    }
+  func testDesktopScrollingReachesLowestPriorityDeliveryRuleWithoutMountingEveryCard() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let model = makeHarness().model
     let workspace = model.recordWorkspace
     await workspace.refresh()
@@ -30,8 +26,7 @@ final class RecordRouteEditorTests: NativeAccessibilityTestCase {
     let view = NSHostingView(rootView: RecordRouteEditorView(workspace: workspace, language: .english))
     view.sizingOptions = []
     window.contentView = view
-    window.makeKeyAndOrderFront(nil)
-    await settle(window)
+    await present(window)
     func labels() -> Set<String> { Set(accessibilityText(window).components(separatedBy: "\n")) }
     let initial = labels()
     XCTAssertTrue(initial.contains("org.example.source120"))
