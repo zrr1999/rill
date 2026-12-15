@@ -247,14 +247,16 @@ ditto() { cp "$5/signature" "$6"; }
         notices = {"LICENSE", "LOCAL_MODEL_NOTICES.md", "THIRD_PARTY_NOTICES.md", "docs/input-method-dependencies.md"}
         self.assertLessEqual(set(selected), nav - notices)
 
-    def test_benchmark_downloads_require_https_for_the_initial_url_and_redirects(self):
+    def test_benchmark_downloads_require_https_and_never_cache_incomplete_archives(self):
         script = self.root / "scripts/build_benchmarks.sh"
         script.parent.mkdir()
         script.write_bytes((PROJECT / "scripts/build_benchmarks.sh").read_bytes())
         commands = self.root / "curl.json"
         curl = self.root / "curl"
         curl.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
-                        "with open(os.environ['CURL_ARGS'], 'w') as f: json.dump(sys.argv[1:], f)\nsys.exit(23)\n")
+                        "with open(os.environ['CURL_ARGS'], 'w') as f: json.dump(sys.argv[1:], f)\n"
+                        "with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f: f.write(b'incomplete')\n"
+                        "sys.exit(int(os.environ['CURL_STATUS']))\n")
         curl.chmod(0o755)
         uname = self.root / "uname"
         uname.write_text('#!/bin/sh\necho "$PLATFORM"\n')
@@ -263,13 +265,19 @@ ditto() { cp "$5/signature" "$6"; }
             with self.subTest(platform=platform):
                 env = {**os.environ, "PLATFORM": platform, "CURL_ARGS": str(commands),
                        "PATH": str(self.root) + os.pathsep + os.environ["PATH"]}
-                result = subprocess.run(["bash", str(script), "--codspeed", "--preview-only"], env=env, capture_output=True)
-                self.assertEqual(result.returncode, 23, result.stderr)
-                args = json.loads(commands.read_text())
-                self.assertEqual(args[args.index("--proto") + 1], "=https")
-                self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
-                self.assertTrue(all(url.startswith("https://") for url in args if "://" in url))
-                commands.unlink()
+                # A failed transfer and a successful transfer with the wrong digest must both be retriable.
+                for status, expected in ((23, 23), (0, 1)):
+                    result = subprocess.run(
+                        ["bash", str(script), "--codspeed", "--preview-only"],
+                        env={**env, "CURL_STATUS": str(status)}, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    args = json.loads(commands.read_text())
+                    self.assertEqual(args[args.index("--proto") + 1], "=https")
+                    self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+                    self.assertTrue(all(url.startswith("https://") for url in args if "://" in url))
+                    self.assertEqual(list((self.root / ".artifacts/benchmarks/cache").iterdir()), [])
+                    commands.unlink()
 
     def test_coverage_restores_the_lock_and_combines_every_test_binary(self):
         script = self.root / "scripts/check_coverage.sh"

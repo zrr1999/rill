@@ -83,15 +83,29 @@ if $use_codspeed; then
   archive="$PWD/.artifacts/benchmarks/cache/instrument-hooks-$revision.tar.gz"
   hooks="$PWD/.artifacts/benchmarks/instrument-hooks-$revision"
   mkdir -p "$(dirname "$archive")" "$hooks"
-  if [[ ! -f "$archive" ]]; then
+  verify_hooks_archive() {
+    echo "d7c1c8f6496cb7d1a379f35a5f4e2fbb5dbe00f5e030e7ecda26ee088d20d11b  $1" | shasum -a 256 --check
+  }
+  if [[ ! -f "$archive" ]] || ! verify_hooks_archive "$archive"; then
+    download="$(mktemp "$archive.XXXXXX")"
+    trap 'rm -f "$download"' EXIT
     curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error \
       "https://github.com/CodSpeedHQ/instrument-hooks/archive/$revision.tar.gz" \
-      -o "$archive"
+      -o "$download"
+    verify_hooks_archive "$download"
+    mv "$download" "$archive"
+    trap - EXIT
   fi
-  echo "d7c1c8f6496cb7d1a379f35a5f4e2fbb5dbe00f5e030e7ecda26ee088d20d11b  $archive" | shasum -a 256 --check
   tar -xzf "$archive" -C "$hooks" --strip-components=1
-  "${c_compiler[@]}" -O2 -I "$hooks/includes" -c "$hooks/dist/core.c" \
-    -o .artifacts/benchmarks/instrument-hooks.o
+  # Adapt the pinned Zig output in a separate compile input. Its logger passes
+  # preformatted text to printf. The two checked-arithmetic result structs need
+  # uint64_t storage for Zig's helpers (uintptr_t is a distinct type on Darwin).
+  sed -E \
+    -e '/^static void logger_logWithPrefix.*[{]$/,/^[}]/s/printf\(([^,"]+)\);/printf("%s", \1);/' \
+    -e 's/^ uintptr_t f0;$/ uint64_t f0;/' \
+    "$hooks/dist/core.c" >"$hooks/dist/core-compat.c"
+  "${c_compiler[@]}" -O2 -Werror=format-security -Werror=incompatible-pointer-types \
+    -I "$hooks/includes" -c "$hooks/dist/core-compat.c" -o .artifacts/benchmarks/instrument-hooks.o
   benchmark_compiler+=(-D CODSPEED -import-objc-header "$hooks/includes/core.h"
     .artifacts/benchmarks/instrument-hooks.o)
 fi
