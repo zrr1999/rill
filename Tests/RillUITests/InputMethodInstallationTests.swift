@@ -55,10 +55,14 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     let later = L10n.inputMethod(.updateLater, language: language)
     await wait(window) { window.attachedSheet != nil && self.button(later, in: window) != nil }
     XCTAssertTrue(press(try XCTUnwrap(button(later, in: window))))
-    await wait(window) { window.attachedSheet == nil && window.isKeyWindow }
+    await wait(window) { window.attachedSheet == nil }
+    XCTAssertFalse(input.shouldPromptForUpdate)
     XCTAssertFalse(model.isShowingSettings)
     XCTAssertEqual(attempts, 0)
 
+    // A sheet can return focus to the active app instead of the test runner.
+    // Establish the next offer's key window independently of the dismissal.
+    await present(window)
     actual = .updateAvailable(installed: 3, bundled: 4)
     input.refreshInstallationState()
     let title = L10n.inputMethod(.update, language: language)
