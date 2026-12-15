@@ -27,8 +27,9 @@ struct DecisionRecordRankingProviderTests {
     #expect(body["model"] as? String == "jev-1.13.0")
   }
 
-  @Test(arguments: [(DecisionModel.clef, "clef"), (.clef2, "clef-2"), (.clefFlash, "clef-flash")])
-  func cloudflareUsesTheSelectedAccountModelAndEnvelope(model: DecisionModel, modelID: String) async throws {
+  @Test(arguments: [("Cloudflare · Clef", "clef"), ("Cloudflare · Clef 2", "clef-2"), ("Cloudflare · Clef Flash", "clef-flash")])
+  func cloudflareUsesTheSelectedAccountModelAndEnvelope(displayName: String, modelID: String) async throws {
+    let model = try #require(DecisionModel.allCases.first { $0.displayName == displayName })
     JevFixtureProtocol.requests.withLock { $0 = [] }
     let account = String(repeating: "a", count: 32)
     let authorization = DecisionModelSettingsSource.Authorization(
