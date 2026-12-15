@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 #if canImport(Darwin)
@@ -94,8 +95,8 @@ public enum LocalTimeline {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = trimmed.data(using: .utf8),
       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      (object["v"] as? Int) == 1,
-      let timeMilliseconds = milliseconds(object["t"]),
+      integer(object["v"]) == 1,
+      let timeMilliseconds = integer(object["t"]),
       let source = object["src"] as? String, token(source),
       let kind = object["kind"] as? String, token(kind)
     else { return nil }
@@ -103,8 +104,8 @@ public enum LocalTimeline {
     if object["name"] != nil, (object["name"] as? String).map(token) != true { return nil }
     let ok: Bool?
     if object.keys.contains("ok") {
-      guard let flag = object["ok"] as? Bool else { return nil }
-      ok = flag
+      guard let flag = object["ok"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+      ok = flag.boolValue
     } else {
       ok = nil
     }
@@ -181,22 +182,35 @@ public enum LocalTimeline {
     }
   #endif
 
-  /// Events in time order. Equal timestamps keep file order. Unreadable lines are skipped.
-  public static func read(from url: URL) throws -> [LocalTimelineEvent] {
-    guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-    let text = try String(contentsOf: url, encoding: .utf8)
-    var indexed: [(Int, LocalTimelineEvent)] = []
-    for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-      guard let event = event(from: String(line)) else { continue }
-      indexed.append((indexed.count, event))
+  /// Read under the same lock as append so rotation never exposes the truncate/rewrite gap.
+  /// Close the file before parsing to release the shared lock promptly.
+  private static func snapshot(from url: URL) throws -> Data {
+    let file: FileHandle
+    do {
+      file = try FileHandle(forReadingFrom: url)
+    } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+      return Data()
     }
-    indexed.sort { lhs, rhs in
-      if lhs.1.timeMilliseconds != rhs.1.timeMilliseconds {
-        return lhs.1.timeMilliseconds < rhs.1.timeMilliseconds
+    defer { try? file.close() }
+    #if canImport(Darwin)
+      guard flock(file.fileDescriptor, LOCK_SH) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
       }
-      return lhs.0 < rhs.0
+    #endif
+    return try file.readToEnd() ?? Data()
+  }
+
+  /// Split bytes before decoding so a malformed UTF-8 line cannot hide its neighbours.
+  /// The stable sort keeps file order for equal timestamps.
+  public static func read(from url: URL) throws -> [LocalTimelineEvent] {
+    let data = try snapshot(from: url)
+    var events: [LocalTimelineEvent] = []
+    for bytes in data.split(separator: 0x0a) {
+      guard let line = String(data: bytes, encoding: .utf8), let event = event(from: line) else { continue }
+      events.append(event)
     }
-    return indexed.map(\.1)
+    events.sort { $0.timeMilliseconds < $1.timeMilliseconds }
+    return events
   }
 
   private static func token(_ value: String) -> Bool {
@@ -215,12 +229,10 @@ public enum LocalTimeline {
     return true
   }
 
-  private static func milliseconds(_ value: Any?) -> Int64? {
+  private static func integer(_ value: Any?) -> Int64? {
     guard let number = value as? NSNumber else { return nil }
-    #if canImport(Darwin)
-      if CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() { return nil }
-    #endif
-    return number.int64Value
+    guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    return number as? Int64
   }
 }
 
