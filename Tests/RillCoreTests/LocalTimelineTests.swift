@@ -207,6 +207,13 @@ final class LocalTimelineTests: XCTestCase {
     XCTAssertEqual(events.map(\.timeMilliseconds), [30])
   }
 
+  func testReadersEnforceTheSharedByteLimit() {
+    let line = #"{"v":1,"t":7,"src":"weft","kind":"page.opened"}"#
+    let atLimit = line.padding(toLength: 511, withPad: " ", startingAt: 0)
+    XCTAssertEqual(LocalTimeline.event(from: atLimit)?.timeMilliseconds, 7)
+    XCTAssertNil(LocalTimeline.event(from: atLimit + " "))
+  }
+
   func testAppendRejectsAnOversizedLineAndAnUnusablePath() throws {
     let url = try temporaryFile()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

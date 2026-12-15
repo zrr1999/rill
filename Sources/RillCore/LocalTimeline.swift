@@ -17,43 +17,32 @@ import Foundation
 /// Appends use one `O_APPEND` write under an exclusive lock and never open a network
 /// connection. The file keeps at most 1 MiB by dropping the oldest lines. Lines do not carry
 /// transcripts, URLs, page bodies, or tool arguments. A line that does not parse is skipped.
-public enum LocalTimeline {
+public struct LocalTimeline: Sendable {
   public static let source = "rill"
-  public static let dictationStarted = "dictation.started"
-  public static let dictationSubmitted = "dictation.submitted"
-  public static let dictationInserted = "dictation.inserted"
 
-  private static let queue = DispatchQueue(label: "local-timeline.rill", qos: .utility)
-
-  /// Speech workflows that put text on the timeline. Voice assistant and command mode stay off it.
-  public static func recordsDictation(titleKey: WorkflowTitleKey?, recognizesSpeech: Bool) -> Bool {
-    guard recognizesSpeech else { return false }
-    switch titleKey {
-    case .voiceAssistant, .commandMode, .ambiguousDemoStack, .directDemoClipboard, .rewriteDemoStack,
-      .recordDelivery:
-      return false
-    case .pushToTalkCapture, .pushToTalkPolish, .rawInput, .cleanInput, .speechRecognition,
-      .bufferDictation, .bufferDraftDictation, .formalWriting, .smartCleanup, .translateInput,
-      .localDictation, .cloudDictation, .streamingInput, nil:
-      return true
-    }
-  }
+  private let file: URL
+  private let queue = DispatchQueue(label: "local-timeline.rill", qos: .utility)
 
   public static func fileURL(home: URL) -> URL {
     home.appendingPathComponent("Library/Application Support/LocalTimeline/events.jsonl")
   }
 
-  public static func fileURL() -> URL {
-    fileURL(home: FileManager.default.homeDirectoryForCurrentUser)
+  public init(home: URL) {
+    file = Self.fileURL(home: home)
   }
 
-  /// Queues one record for the shared file and returns without waiting for the disk.
-  public static func note(kind: String, id: String? = nil, name: String? = nil, ok: Bool? = nil) {
+  /// Wait for this writer's queued events before taking a snapshot.
+  public func read() throws -> [LocalTimelineEvent] {
+    try queue.sync { try Self.read(from: file) }
+  }
+
+  /// Queue one record without blocking the caller on disk I/O.
+  public func note(kind: String, id: String? = nil, name: String? = nil, ok: Bool? = nil) {
     let milliseconds = Int64((Date().timeIntervalSince1970 * 1000).rounded())
     guard
-      let line = recordLine(
+      let line = Self.recordLine(
         timeMilliseconds: milliseconds,
-        source: source,
+        source: Self.source,
         kind: kind,
         id: id,
         name: name,
@@ -61,7 +50,7 @@ public enum LocalTimeline {
       )
     else { return }
     queue.async {
-      try? append(line, to: fileURL())
+      try? Self.append(line, to: file)
     }
   }
 
@@ -86,11 +75,12 @@ public enum LocalTimeline {
     if let keptName { fields.append("\"name\":\"\(keptName)\"") }
     if let ok { fields.append("\"ok\":\(ok ? "true" : "false")") }
     let line = "{" + fields.joined(separator: ",") + "}"
-    guard line.utf8.count <= 511 else { return nil }
+    guard line.utf8.count <= maximumLineBytes else { return nil }
     return line
   }
 
   public static func event(from line: String) -> LocalTimelineEvent? {
+    guard line.utf8.count <= maximumLineBytes else { return nil }
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = trimmed.data(using: .utf8),
       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -126,7 +116,7 @@ public enum LocalTimeline {
     try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     let text = line.hasSuffix("\n") ? line : line + "\n"
     let payload = Data(text.utf8)
-    guard payload.count <= 512 else { throw LocalTimelineError.lineTooLong }
+    guard payload.count <= maximumLineBytes + 1 else { throw LocalTimelineError.lineTooLong }
     #if canImport(Darwin)
       let descriptor = Darwin.open(url.path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
       guard descriptor >= 0 else { throw LocalTimelineError.unwritable }
@@ -150,6 +140,7 @@ public enum LocalTimeline {
   }
 
   public static let maximumFileBytes = 1 << 20
+  private static let maximumLineBytes = 511  // Excludes the terminating newline.
 
   #if canImport(Darwin)
     private static func trimOldest(_ descriptor: Int32, limit: Int) throws {
@@ -204,7 +195,7 @@ public enum LocalTimeline {
   public static func read(from url: URL) throws -> [LocalTimelineEvent] {
     let data = try snapshot(from: url)
     var events: [LocalTimelineEvent] = []
-    for bytes in data.split(separator: 0x0a) {
+    for bytes in data.split(separator: 0x0a) where bytes.count <= maximumLineBytes {
       guard let line = String(data: bytes, encoding: .utf8), let event = event(from: line) else { continue }
       events.append(event)
     }

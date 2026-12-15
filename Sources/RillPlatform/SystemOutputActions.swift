@@ -41,13 +41,16 @@ public struct SystemClipboardCopyAction: OutputAction {
 public struct FocusedApplicationInsertAction: OutputAction {
   public let id = RecordActionID.focusedApplicationInsert
   private let engine: TextInjectionEngine
+  private let timeline: LocalTimeline?
   private let cursorPreviewCoordinator: CursorTextPreviewCoordinator?
 
   public init(
     engine: TextInjectionEngine,
+    timeline: LocalTimeline? = nil,
     cursorPreviewCoordinator: CursorTextPreviewCoordinator? = nil
   ) {
     self.engine = engine
+    self.timeline = timeline
     self.cursorPreviewCoordinator = cursorPreviewCoordinator
   }
 
@@ -116,11 +119,7 @@ public struct FocusedApplicationInsertAction: OutputAction {
   }
 
   private func noteDictationInsert(ok: Bool, context: ActionContext) {
-    let recognizesSpeech = context.workflow.plan.process.steps.first?.kind == .recognizeSpeech
-    guard LocalTimeline.recordsDictation(titleKey: context.workflow.titleKey, recognizesSpeech: recognizesSpeech) else {
-      return
-    }
-    LocalTimeline.note(kind: LocalTimeline.dictationInserted, id: context.runID.uuidString, ok: ok)
+    timeline?.noteDictation(LocalTimeline.dictationInserted, runID: context.runID, workflow: context.workflow, ok: ok)
   }
 }
 

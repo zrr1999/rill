@@ -92,12 +92,16 @@ the target app.
 
 Dictation start, submit, and focused insertion also append a content-free line to
 `~/Library/Application Support/LocalTimeline/events.jsonl`.
-[LocalTimeline](../Sources/RillCore/LocalTimeline.swift) queues that append after
+AppBootstrap injects one [timeline writer](../Sources/RillCore/LocalTimeline.swift)
+into capture and focused insertion. Both use the [dictation rule](../Sources/RillCore/DictationTimeline.swift)
+on the workflow frozen for the run. Tests and other callers that supply no
+writer leave the shared file untouched. The writer queues each append after
 capture has started, after the stop task is scheduled, and after insertion has
 returned, so the write is not on the capture or paste path. The file stays on
 this Mac: no network connection, no transcript, and no audio. It keeps at most
 1 MiB by dropping the oldest lines. Another process reads the same file and
-orders lines by `t`. Record commit is unchanged.
+orders lines by `t`. Readers lock the file during the snapshot and skip malformed
+lines or lines over 511 bytes excluding the newline. Record commit is unchanged.
 
 ### Clipboard reuse
 
