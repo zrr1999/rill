@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 
-from file_input import read_regular_file
+from file_io import atomic_write, read_json, sha256, write_json
 
 PROJECT = Path(__file__).resolve().parent.parent
 RELEASE_ARGUMENTS = [
@@ -36,7 +36,6 @@ STALE_CACHE = re.compile(
     r"clang dependency scanning failure|unable to resolve module dependency|Failed to clone"
 )
 TEST_IDLE_SAMPLE_SECONDS = 300
-MAX_RECEIPT_BYTES = 32 * 1024 * 1024
 
 
 class BuildError(Exception):
@@ -57,11 +56,6 @@ def digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def capture(command: list[str], cwd: Path = PROJECT) -> str:
@@ -98,15 +92,6 @@ def sample_test_processes(root_pid: int) -> str:
                 path.read_text() if path.exists() else result.stdout + result.stderr
             )
     return "\n".join(samples)
-
-
-def write_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-        json.dump(value, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
-    os.replace(temporary, path)
 
 
 @contextmanager
@@ -333,7 +318,7 @@ def preflight_source(arguments: list[str]) -> None:
     expected = (
         preflight_source_state(root)
         if options.operation == "snapshot"
-        else json.loads(snapshot.read_text())
+        else read_json(snapshot)
     )
     if state != expected:
         raise BuildError("Source changed during preflight; retry from stable inputs")
@@ -444,7 +429,7 @@ class BuildContext:
         if (cached or has_products) and digest(environment) != cached:
             self.clean()
         self.scratch.mkdir(parents=True, exist_ok=True)
-        self.fingerprint_path.write_text(digest(environment) + "\n")
+        atomic_write(self.fingerprint_path, digest(environment) + "\n")
 
     def swift(
         self, subcommand: str, arguments: list[str], *, quiet: bool = False
@@ -614,9 +599,7 @@ def make_receipt(
 
 
 def receipt_products(path: Path, root: Path) -> dict[str, object]:
-    receipt = json.loads(
-        read_regular_file(path, max_bytes=MAX_RECEIPT_BYTES, follow_symlinks=True).decode("utf-8")
-    )
+    receipt = read_json(path, follow_symlinks=True)
     if (
         not isinstance(receipt, dict)
         or receipt.get("schemaVersion") != 1
@@ -956,7 +939,7 @@ def input_identity(root: Path, graph: dict, environment: dict) -> dict:
         "configuration": environment["configuration"],
         "settings": list(environment["settings"]),
         "driver": sha256(Path(__file__)),
-        "cacheImplementation": sha256(Path(__file__)),
+        "fileIO": sha256(Path(__file__).with_name("file_io.py")),
     }
 
 
@@ -1016,7 +999,7 @@ class WorkerCache:
         try:
             if entry.is_symlink():
                 return None
-            manifest = json.loads((entry / "manifest.json").read_text())
+            manifest = read_json(entry / "manifest.json")
             payload = entry / "products"
             if (
                 not isinstance(manifest, dict)

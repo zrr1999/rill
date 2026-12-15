@@ -6,13 +6,14 @@
 """Exercise one locally built preflight archive with a disposable profile."""
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
 import time
+
+from file_io import read_regular_file, sha256
 
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
@@ -50,9 +51,9 @@ def launch(executable: Path, profile: Path, key: bytes, phase: str, timeout: flo
 
 
 def smoke(archive: Path) -> None:
-    with archive.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-    if Path(f"{archive}.sha256").read_text().strip() != f"{digest}  {archive.name}":
+    digest = sha256(archive)
+    checksum = read_regular_file(Path(f"{archive}.sha256"), max_bytes=4096)
+    if checksum.decode("utf-8").strip() != f"{digest}  {archive.name}":
         raise SystemExit("Preflight archive checksum mismatch.")
     with tempfile.TemporaryDirectory(prefix="rill-launch-") as temporary:
         root = Path(temporary).resolve()

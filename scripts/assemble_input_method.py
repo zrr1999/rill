@@ -9,7 +9,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
-import json
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
@@ -21,25 +20,22 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
+from file_io import read_json, sha256
+
 ROOT = Path(__file__).resolve().parent.parent
-RIME_MANIFEST = json.loads((ROOT / "scripts/rime_runtime_manifest.json").read_text())
+RIME_MANIFEST = read_json(ROOT / "scripts/rime_runtime_manifest.json")
 DATA_MANIFEST_PATH = ROOT / "scripts/input_method_data_manifest.json"
-DATA_MANIFEST = json.loads(DATA_MANIFEST_PATH.read_text())
+DATA_MANIFEST = read_json(DATA_MANIFEST_PATH)
 DATA_CACHE = ROOT / ".artifacts/input-method/default-assets"
 DEFAULT_PROFILE = ROOT / "Resources/InputMethodDefaultProfile"
 CODESIGN = "/usr/bin/codesign"
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_runtime(directory: Path) -> bool:
     return all(
         (directory / name).is_file()
         and not (directory / name).is_symlink()
-        and checksum(directory / name) == digest
+        and sha256(directory / name) == digest
         for entry in RIME_MANIFEST["files"]
         for name, digest in [(entry["path"], entry["sha256"])]
     )
@@ -83,10 +79,10 @@ def asset(name: str) -> Path:
             download = Path(temporary) / "download"
             with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
                 shutil.copyfileobj(response, output)
-            if checksum(download) != entry["sha256"]:
+            if sha256(download) != entry["sha256"]:
                 raise ValueError(f"{name} download checksum mismatch")
             download.replace(target)
-    if target.is_symlink() or checksum(target) != entry["sha256"]:
+    if target.is_symlink() or sha256(target) != entry["sha256"]:
         raise ValueError(f"{name} cached asset checksum mismatch")
     return target
 
@@ -132,7 +128,7 @@ def assemble(executable: Path, output: Path) -> None:
         (contents / name).mkdir(parents=True, exist_ok=True)
     prepare_data(contents / "Resources")
     icon = ROOT / "Resources/AppIcon/RillInputMethodTemplate.tiff"
-    icon_name = f"RillInputMethod-{hashlib.sha256(icon.read_bytes()).hexdigest()[:16]}Template.tiff"
+    icon_name = f"RillInputMethod-{sha256(icon)[:16]}Template.tiff"
     shutil.copy2(icon, contents / "Resources" / icon_name)
     shutil.copy2(executable, contents / "MacOS/RillInputMethod")
     subprocess.run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks",

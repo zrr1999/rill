@@ -119,6 +119,7 @@ CI 把启动结果单独写入摘要和报告中的 `launch.log`。该步骤暂�
 
 脚本按职责使用，不按 CI 步骤各建一个入口：
 
+- 文件读写：`scripts/file_io.py` 统一校验 JSON 清单、计算文件摘要并原子替换输出。清单拒绝重复字段，读取时检查大小和文件变化。构建回执允许使用软链接，缓存清单必须是普通文件。
 - 仓库检查：`mise run check` 执行 prek；工作流、密钥和迁移边界使用同一个
   `scripts/check_repository.sh` 入口，分别由 jactionlint、Gitleaks 和仓库规则负责。
 - 构建与验证：`scripts/test.sh` 负责测试，`scripts/package_smoke.sh` 验证 Release 装配；`scripts/build_driver.py` 管 SwiftPM 构建、

@@ -13,6 +13,8 @@ import sys
 import time
 import tomllib
 
+from file_io import atomic_write
+
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / ".artifacts/docs/source"
@@ -43,9 +45,8 @@ def stage():
             content = re.sub(rb"(\]\((?:\.\./)*)LICENSE(?=[)#])", rb"\1LICENSE.txt", content)
         target = SOURCE / ("LICENSE.txt" if name == "LICENSE" else name)
         targets.add(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists() or target.read_bytes() != content:
-            target.write_bytes(content)
+            atomic_write(target, content, mode=0o644)
     for target in SOURCE.rglob("*"):
         if target.is_file() and target not in targets:
             target.unlink()
