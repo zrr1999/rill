@@ -27,20 +27,20 @@ struct DecisionRecordRankingProviderTests {
     #expect(body["model"] as? String == "jev-1.13.0")
   }
 
-  @Test(arguments: [DecisionModel.clef, .clefFlash])
-  func cloudflareUsesTheSelectedAccountModelAndEnvelope(model: DecisionModel) async throws {
+  @Test(arguments: [(DecisionModel.clef, "clef"), (.clef2, "clef-2"), (.clefFlash, "clef-flash")])
+  func cloudflareUsesTheSelectedAccountModelAndEnvelope(model: DecisionModel, modelID: String) async throws {
     JevFixtureProtocol.requests.withLock { $0 = [] }
     let account = String(repeating: "a", count: 32)
     let authorization = DecisionModelSettingsSource.Authorization(
       apiKey: "cloudflare-test-token", configuration: .init(model: model, accountID: account))
     let response = try await makeProvider().score(query: "query", candidates: ["one", "two"], authorization: authorization)
-    #expect(response.model == model.rawValue)
+    #expect(response.model == modelID)
     #expect(response.scores == [1.7, 0.2])
     let request = try #require(JevFixtureProtocol.requests.withLock { $0.first })
-    #expect(request.url?.absoluteString == "https://api.cloudflare.com/client/v4/accounts/\(account)/ai/run/@cf/cloudflare/\(model.rawValue)")
+    #expect(request.url?.absoluteString == "https://api.cloudflare.com/client/v4/accounts/\(account)/ai/run/@cf/cloudflare/\(modelID)")
     #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer cloudflare-test-token")
     let body = try #require(try JSONSerialization.jsonObject(with: JevFixtureProtocol.body(request)) as? [String: Any])
-    #expect(body["model"] as? String == model.rawValue)
+    #expect(body["model"] as? String == modelID)
     #expect(body["images"] == nil)
     for data in [
       "{\"success\":false,\"errors\":[],\"result\":null}",
