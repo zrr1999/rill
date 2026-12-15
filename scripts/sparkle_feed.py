@@ -62,13 +62,14 @@ def merge(current, previous):
 def publish(path):
     # Publish only after the immutable release assets are available. The feed branch
     # has its own history, with a fast-forward push to protect concurrent writers.
+    current = ET.parse(path).getroot()
     parent = []
     previous = None
     if git("ls-remote", "--refs", "origin", BRANCH):
         git("fetch", "--no-tags", "origin", BRANCH)
         parent = ["-p", git("rev-parse", "FETCH_HEAD")]
         previous = ET.fromstring(git("show", "FETCH_HEAD:appcast.xml"))
-    content = merge(ET.parse(path).getroot(), previous)
+    content = merge(current, previous)
     if content is None:
         return
     blob = git("hash-object", "-w", "--stdin", data=content)
@@ -79,11 +80,12 @@ def publish(path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["nightly"]:
+    args = sys.argv[1:]
+    if args == ["nightly"]:
         nightly()
-    elif sys.argv[1:2] == ["tag"]:
-        tag_nightly(*sys.argv[2:])
-    elif sys.argv[1:2] == ["publish"]:
-        publish(Path(sys.argv[2]))
+    elif len(args) == 3 and args[0] == "tag" and all(args[1:]):
+        tag_nightly(*args[1:])
+    elif len(args) == 2 and args[0] == "publish" and Path(args[1]).is_file():
+        publish(Path(args[1]))
     else:
-        sys.exit("Expected nightly, tag TAG COMMIT, or publish APPCAST")
+        sys.exit("Usage: sparkle_feed.py nightly | tag TAG COMMIT | publish APPCAST")

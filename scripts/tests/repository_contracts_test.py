@@ -42,6 +42,58 @@ class RepositoryContractsTests(unittest.TestCase):
                     self.assertIn("requires-python", metadata)
                     self.assertIn("dependencies", metadata)
 
+    def test_script_lane_runs_indexed_suites_once_and_stops_on_failure(self):
+        scripts = self.root / "scripts"
+        tests = scripts / "tests"
+        tests.mkdir(parents=True)
+        for name in ("test.sh", "stage_report.sh"):
+            (scripts / name).write_bytes((PROJECT / "scripts" / name).read_bytes())
+        (tests / "a space_test.sh").write_text("echo first\n")
+        (tests / "b_test.py").write_text('# /// script\n# dependencies = []\n# ///\nprint("second")\n')
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        for args in (["init", "-q"], ["add", "scripts"]):
+            subprocess.run(["git", *args], cwd=self.root, env=env, check=True)
+        (tests / "untracked_test.sh").write_text("exit 90\n")
+        command = ["bash", "scripts/test.sh", "--scripts"]
+        output = subprocess.check_output(command, cwd=self.root, env=env, text=True)
+        self.assertEqual([line for line in output.splitlines() if not line.startswith("Testing ")], ["first", "second"])
+        (tests / "a space_test.sh").write_text("exit 47\n")
+        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 47)
+        self.assertNotIn("second", result.stdout)
+
+    def test_invalid_commands_stop_before_invoking_external_tools(self):
+        for name in ("git", "codesign", "xcrun", "rsvg-convert", "swift", "osv-scanner"):
+            tool = self.root / name
+            tool.write_text('#!/bin/sh\ntouch "$SENTINEL"\nexit 99\n')
+            tool.chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "SENTINEL": str(self.root / "invoked")}
+        scripts = PROJECT / "scripts"
+        for command in (
+            ["bash", scripts / "sign_sparkle.sh", "Rill.app", "-", "extra"],
+            ["bash", scripts / "resolve_release_tag.sh", "v1.0.0", "sha", "extra"],
+            ["bash", scripts / "verify_release_dmg.sh", "Rill.dmg", "tag", "sha"],
+            ["bash", scripts / "assemble_app_bundle.sh", "render-brand", "extra"],
+            ["bash", scripts / "check_coverage.sh", "extra"],
+            [sys.executable, scripts / "build_dmg.py", "Rill.app"],
+            [sys.executable, scripts / "check_module_boundaries.py", "extra"],
+            [sys.executable, scripts / "audit_dependencies.py", "extra"],
+            [sys.executable, scripts / "sparkle_feed.py", "publish", "feed.xml", "extra"],
+            [sys.executable, scripts / "sparkle_feed.py", "tag", "missing-commit"],
+            [sys.executable, scripts / "assemble_input_method.py", "--sign-existing", "Rill.app", "--unsigned"],
+            [sys.executable, scripts / "assemble_input_method.py", "--executable", "missing", "--output", "out.app",
+             "--signing-identity", "unknown"],
+            [sys.executable, scripts / "assemble_input_method.py", "--executable", "x", "--output", "out.app",
+             "--unsigned", "--signing-identity", "-"],
+            [sys.executable, "-O", scripts / "validate_input_method.py", "bundle", "Rill.app"],
+        ):
+            with self.subTest(command=command):
+                result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("usage:", result.stderr.lower())
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse((self.root / "invoked").exists())
+
     def test_generated_toml_is_linted_and_only_authored_toml_is_formatted(self):
         paths = subprocess.check_output(
             ["git", "ls-files", "*.toml", "tools/uv.lock"], cwd=PROJECT, text=True,

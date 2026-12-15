@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Called on the CD workflow's main checkout. A manual rehearsal may use an unused version.
 set -euo pipefail
-tag="${1:?Expected vMAJOR.MINOR.PATCH}"
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "Usage: $0 vMAJOR.MINOR.PATCH [PUSHED_SHA]" >&2
+  exit 2
+fi
+tag="$1"
 pushed="${2:-}"
 [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
   echo 'Invalid release tag' >&2

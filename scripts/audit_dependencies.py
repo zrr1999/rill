@@ -5,6 +5,7 @@
 # ///
 """Adapt Swift commit pins for OSV-Scanner and reject incomplete scan reports."""
 
+import argparse
 import json
 import re
 import subprocess
@@ -150,4 +151,5 @@ def main():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     raise SystemExit(main())

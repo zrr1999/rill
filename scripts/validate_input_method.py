@@ -352,6 +352,8 @@ if __name__ == "__main__":
     migration.add_argument("--shared", type=Path, help="Defaults to the packaged Rill SharedData")
     migration.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("Input method validation requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
     if args.command == "bundle":
         check_bundle(args.bundle)
     else:

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
-uv run --no-build --script "$PROJECT_DIR/scripts/tests/cloudkit_schema_test.py"
-uv run --no-build --script "$PROJECT_DIR/scripts/tests/release_cd_test.py"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin"
@@ -27,7 +25,8 @@ case "$*" in
   'rev-parse HEAD') echo commit ;;
   'rev-parse refs/tags/v1.2.3^{commit}') echo "commit" ;;
   'rev-parse refs/tags/v1.2.3') echo tag-object ;;
-  'status --porcelain --untracked-files=all') : ;;
+  'status --porcelain --untracked-files=all')
+    if [[ "${BAD_STATUS:-}" == yes ]]; then exit 91; fi ;;
   *) exit 90 ;;
 esac
 MOCK
@@ -69,13 +68,14 @@ expect_no_upload() {
     exit 1
   fi
   grep -F -- "$expected" "$TEST_ROOT/output" >/dev/null
-  if grep -qx create "$EVENTS"; then
+  if [[ -f "$EVENTS" ]] && grep -qx create "$EVENTS"; then
     echo "Unexpected upload: $*" >&2
     exit 1
   fi
   echo "PASS: $* prevents upload"
 }
 
+expect_no_upload 'Cannot inspect the working tree' BAD_STATUS=yes
 CLOUDKIT_MANAGEMENT_TOKEN=fixture expect_no_upload 'Missing RillSyncItem fields' BAD_SCHEMA=yes
 test "$(cat "$EVENTS")" = schema
 expect_no_upload 'Rill.dmg: FAILED' BAD_HASH=yes
