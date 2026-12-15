@@ -165,6 +165,8 @@ codesign() {
   if [[ "$1" == --verify ]]; then
     if [[ "$FAIL_AT" == verify ]]; then return 48; fi
     echo verified >"${!#}/signature"
+  elif [[ "${!#}" == *.app ]]; then
+    printf '%s\\n' "$@" >"$REPORT_DIR/host-signing"
   fi
 }
 hdiutil() {
@@ -216,6 +218,9 @@ ditto() { cp "$5/signature" "$6"; }
                     ["toolchain", "build", "assemble", "verify", "dmg", "working-diff", "archive"],
                 )
                 revision = json.loads((report / "source.json").read_text())["revision"]
+                signing = (report / "host-signing").read_text().splitlines()
+                self.assertEqual(signing[signing.index("--sign") + 1], "-")
+                self.assertNotIn("runtime", signing)
                 archive = f"Rill-preflight-{revision}.zip"
                 self.assertEqual(outputs.read_text(), f"app_archive={archive}\n")
                 self.assertEqual((app / archive).read_text(), "verified\n")

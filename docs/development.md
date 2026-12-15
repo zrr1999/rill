@@ -103,7 +103,7 @@ CodeQL job 成功表示分析完成；PR 的漏洞阻断由仓库规则中的 Co
 
 ### 隔离启动验证
 
-在 macOS 上用本次归档的临时签名包复现 `Build Rill.app` 的启动检查。只对自己构建的包运行此命令。
+在 macOS 上用本次归档的临时签名包复现 `Build Rill.app` 的启动检查。只对自己构建的包运行此命令。临时签名没有团队标识，预检包的主程序不启用 Hardened Runtime，以便加载随包签名的 Sparkle。开发证书安装和正式发布仍启用 Hardened Runtime。
 
 ```bash
 archive_dir="$(mktemp -d)"
