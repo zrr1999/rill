@@ -44,8 +44,14 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   the Record back to the system clipboard counts as another copy and does not
   increment the use count. Delivery routing uses highest priority, then stable
   rule ID, and retains the rule's ordered collection list.
-- A successful delivery consumes only the leased origin membership. A failed
-  delivery releases the lease and records only a closed failure code.
+- After a payload read, the store rechecks that list in order. The first
+  eligible collection and its current selection policy determine the lease.
+  A request for a specific Record must still match the selected membership.
+  Cancellation during the read leaves the membership available.
+- The lease captures the consumption policy when the store grants it.
+  Successful delivery consumes only the leased membership when that policy
+  calls for consumption. A failed delivery releases the lease and records
+  only a closed failure code.
 - Workflow execution history remains `WorkflowResultRecord` plus
   `WorkflowRunReceipt`; Record delivery does not create a second timeline.
 - Collection membership events are published only after the graph commit and

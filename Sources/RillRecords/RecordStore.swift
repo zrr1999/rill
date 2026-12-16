@@ -945,51 +945,50 @@ public actor RecordStore {
     manualMembershipID: RecordMembershipID? = nil
   ) async throws -> RecordDeliveryLease {
     try await ensureInitialized()
-    for collectionID in sourceCollectionIDs {
-      guard let collection = graphState.collectionsByID[collectionID] else { continue }
-      let membership: RecordMembership?
-      if collection.selectionPolicy == .manual {
-        guard let manualMembershipID else { continue }
-        membership = graphState.membershipsByID[manualMembershipID].flatMap {
-          $0.collectionID == collectionID && $0.state == .active ? $0 : nil
-        }
-      } else {
-        let candidates = graphState.membershipIDsByCollectionID[collectionID, default: []]
-          .compactMap { graphState.membershipsByID[$0] }
-          .filter { $0.state == .active && !leasedMembershipIDs.contains($0.id) }
-        switch collection.selectionPolicy {
-        case .newestFirst: membership = candidates.max { $0.ordinal < $1.ordinal }
-        case .oldestFirst: membership = candidates.min { $0.ordinal < $1.ordinal }
-        case .manual: membership = nil
-        }
+    while let membership = deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) {
+      guard let record = try await materializedRecord(membership.recordID) else {
+        throw RecordStoreError.recordUnavailable
       }
-      guard let membership,
-        !leasedMembershipIDs.contains(membership.id),
-        let record = try await materializedRecord(membership.recordID),
-        graphState.membershipsByID[membership.id] == membership,
-        !leasedMembershipIDs.contains(membership.id)
-      else { continue }
-      let leaseID = UUID()
-      leasesByID[leaseID] = LeaseState(
-        membershipID: membership.id,
-        expectedRevision: membership.revision,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
-      leasedMembershipIDs.insert(membership.id)
-      return RecordDeliveryLease(
-        id: leaseID,
-        record: record,
-        membership: membership,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
+      // Loading a cold payload can let another request take the lease or change the route's selection.
+      guard deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) == membership else {
+        try Task.checkCancellation()
+        continue
+      }
+      return try reserveDelivery(of: record, membership: membership, sink: sink)
     }
     if manualMembershipID != nil { throw RecordStoreError.membershipUnavailable }
     if sourceCollectionIDs.contains(where: { graphState.collectionsByID[$0]?.selectionPolicy == .manual }) {
       throw RecordStoreError.manualSelectionRequired
     }
     throw RecordStoreError.membershipUnavailable
+  }
+
+  private func deliveryCandidate(
+    in sourceCollectionIDs: [RecordCollectionID],
+    manualMembershipID: RecordMembershipID?
+  ) -> RecordMembership? {
+    func available(_ id: RecordMembershipID) -> Bool {
+      graphState.membershipsByID[id]?.state == .active && !leasedMembershipIDs.contains(id)
+    }
+
+    for collectionID in sourceCollectionIDs {
+      guard let collection = graphState.collectionsByID[collectionID] else { continue }
+      // The collection index is ordered by increasing ordinal, including after a restart.
+      let ids = graphState.membershipIDsByCollectionID[collectionID, default: []]
+      let selected: RecordMembershipID?
+      switch collection.selectionPolicy {
+      case .newestFirst: selected = ids.last(where: available)
+      case .oldestFirst: selected = ids.first(where: available)
+      case .manual:
+        guard let manualMembershipID,
+          graphState.membershipsByID[manualMembershipID]?.collectionID == collectionID,
+          available(manualMembershipID)
+        else { continue }
+        selected = manualMembershipID
+      }
+      if let selected { return graphState.membershipsByID[selected] }
+    }
+    return nil
   }
 
   public func beginDelivery(
@@ -1011,6 +1010,15 @@ public actor RecordStore {
     guard !leasedMembershipIDs.contains(membership.id) else {
       throw RecordStoreError.membershipAlreadyInUse
     }
+    return try reserveDelivery(of: record, membership: membership, sink: sink)
+  }
+
+  private func reserveDelivery(
+    of record: Record,
+    membership: RecordMembership,
+    sink: RecordSinkIdentity
+  ) throws -> RecordDeliveryLease {
+    try Task.checkCancellation()
     guard let collection = graphState.collectionsByID[membership.collectionID] else {
       throw RecordStoreError.collectionUnavailable
     }
