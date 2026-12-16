@@ -28,12 +28,60 @@ final class PasteboardControllerTests: XCTestCase {
     XCTAssertEqual(board.string(forType: .string), "original")
   }
 
-  func testWritePlainTextMarksWrittenChangeAsOwned() async {
+  func testCancellingAReaderDoesNotReleaseTheNamedBoardUntilTheProviderReturns() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let provider = SuspendedPasteboardProvider()
+    let item = NSPasteboardItem()
+    XCTAssertTrue(item.setDataProvider(provider, forTypes: [.string]))
+    board.clearContents()
+    XCTAssertTrue(board.writeObjects([item]))
+
+    let reader = SystemClipboardPort(pasteboard: board)
+    let writer = SystemClipboardPort(pasteboard: NSPasteboard(name: board.name), readTimeout: .zero)
+    let reading = Task { await reader.readWorkflowText() }
+    defer { provider.release.signal() }
+    let started = await XCTWaiter.fulfillment(of: [provider.started], timeout: 2)
+    XCTAssertEqual(started, .completed)
+    reading.cancel()
+    let cancelled = await reading.value
+    XCTAssertNil(cancelled)
+
+    let descriptor = await writer.currentDescriptor()
+    XCTAssertNotEqual(descriptor.changeCount, reader.currentChangeCount())
+    do {
+      _ = try await writer.beginTemporaryWrite(
+        .init(plainText: "expired", changeCount: 0), ifChangeCountIs: descriptor.changeCount
+      )
+      XCTFail("An expired descriptor cannot authorize a temporary write")
+    } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {}
+    XCTAssertFalse(writer.copyVaultText("must not be deferred"))
+    do {
+      try await writer.writePlainText("must not race AppKit")
+      XCTFail("The provider still owns this board")
+    } catch let error as SystemClipboardPort.ConditionalWriteError {
+      XCTAssertEqual(error, .itemsUnavailable)
+      XCTAssertEqual(error.outputFailureDisposition, .notApplied)
+    }
+
+    let other = NSPasteboard.withUniqueName()
+    defer { other.releaseGlobally() }
+    try await SystemClipboardPort(pasteboard: other).writePlainText("independent")
+    XCTAssertEqual(other.string(forType: .string), "independent")
+
+    provider.release.signal()
+    let original = await reader.readWorkflowText()
+    XCTAssertEqual(original, "promised")
+    try await reader.writePlainText("next")
+    XCTAssertEqual(board.string(forType: .string), "next")
+  }
+
+  func testWritePlainTextMarksWrittenChangeAsOwned() async throws {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let controller = SystemClipboardPort(pasteboard: pasteboard)
 
-    let changeCount = controller.writePlainText("owned by Rill")
+    let changeCount = try await controller.writePlainText("owned by Rill")
 
     XCTAssertEqual(pasteboard.string(forType: .string), "owned by Rill")
     let owned = await controller.isOwnedChangeCount(changeCount)
@@ -495,7 +543,8 @@ final class PasteboardControllerTests: XCTestCase {
     XCTAssertEqual(pasteboard.string(forType: .string), "temporary")
     let owned = await controller.isOwnedChangeCount(transaction.temporaryChangeCount)
     XCTAssertTrue(owned)
-    XCTAssertEqual(controller.restore(transaction), .restored)
+    let outcome = await controller.restore(transaction)
+    XCTAssertEqual(outcome, .restored)
     XCTAssertEqual(rawContents(of: pasteboard), expectedContents)
   }
 
@@ -524,7 +573,8 @@ final class PasteboardControllerTests: XCTestCase {
       ifChangeCountIs: pasteboard.changeCount
     )
 
-    XCTAssertEqual(controller.restore(transaction), .restored)
+    let outcome = await controller.restore(transaction)
+    XCTAssertEqual(outcome, .restored)
     XCTAssertEqual(rawContents(of: pasteboard), expectedContents)
   }
 
@@ -532,7 +582,7 @@ final class PasteboardControllerTests: XCTestCase {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let controller = SystemClipboardPort(pasteboard: pasteboard)
-    let expectedChangeCount = controller.writePlainText("preserved")
+    let expectedChangeCount = try await controller.writePlainText("preserved")
     let transaction = try await controller.beginTemporaryWrite(
       SystemClipboardSnapshot(plainText: "temporary", changeCount: 0),
       ifChangeCountIs: expectedChangeCount
@@ -540,16 +590,17 @@ final class PasteboardControllerTests: XCTestCase {
     pasteboard.clearContents()
     pasteboard.setString("external winner", forType: .string)
 
-    XCTAssertEqual(controller.restore(transaction), .skippedChangeCount)
+    let outcome = await controller.restore(transaction)
+    XCTAssertEqual(outcome, .skippedChangeCount)
     XCTAssertEqual(pasteboard.string(forType: .string), "external winner")
   }
 
-  func testTemporaryWriteRejectsChangedPasteboardWithoutOverwritingIt() async {
+  func testTemporaryWriteRejectsChangedPasteboardWithoutOverwritingIt() async throws {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let controller = SystemClipboardPort(pasteboard: pasteboard)
-    let staleChangeCount = controller.writePlainText("stale")
-    _ = controller.writePlainText("external winner")
+    let staleChangeCount = try await controller.writePlainText("stale")
+    _ = try await controller.writePlainText("external winner")
 
     do {
       _ = try await controller.beginTemporaryWrite(
@@ -566,11 +617,11 @@ final class PasteboardControllerTests: XCTestCase {
     XCTAssertEqual(pasteboard.string(forType: .string), "external winner")
   }
 
-  func testTemporaryWriteRejectsProtectedPasteboardWithoutOverwritingIt() async {
+  func testTemporaryWriteRejectsProtectedPasteboardWithoutOverwritingIt() async throws {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let controller = SystemClipboardPort(pasteboard: pasteboard)
-    let expectedChangeCount = controller.writeSnapshot(
+    let expectedChangeCount = try await controller.writeSnapshot(
       SystemClipboardSnapshot(
         plainText: "protected winner",
         changeCount: 0,
@@ -811,7 +862,7 @@ final class PasteboardControllerTests: XCTestCase {
     XCTAssertTrue(descriptor.captureTags.isEmpty)
   }
 
-  func testWrittenPrivateMetadataCapsCaptureTagCountAndRetainsOwnershipMarker() async {
+  func testWrittenPrivateMetadataCapsCaptureTagCountAndRetainsOwnershipMarker() async throws {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     var limits = preservationLimits()
@@ -821,7 +872,7 @@ final class PasteboardControllerTests: XCTestCase {
       temporaryPreservationLimits: limits
     )
 
-    let changeCount = controller.writeSnapshot(
+    let changeCount = try await controller.writeSnapshot(
       SystemClipboardSnapshot(
         plainText: "bounded metadata",
         changeCount: 0,
@@ -941,6 +992,21 @@ private struct RawPasteboardItem: Equatable {
 private struct RawPasteboardRepresentation: Equatable {
   let typeName: String
   let data: Data?
+}
+
+private final class SuspendedPasteboardProvider: NSObject, NSPasteboardItemDataProvider {
+  let started = XCTestExpectation(description: "reading promised text")
+  let release = DispatchSemaphore(value: 0)
+
+  nonisolated func pasteboard(
+    _ pasteboard: NSPasteboard?,
+    item: NSPasteboardItem,
+    provideDataForType type: NSPasteboard.PasteboardType
+  ) {
+    started.fulfill()
+    guard release.wait(timeout: .now() + 5) == .success else { return }
+    item.setString("promised", forType: type)
+  }
 }
 
 private final class UnreadablePasteboardDataProvider: NSObject, NSPasteboardItemDataProvider {

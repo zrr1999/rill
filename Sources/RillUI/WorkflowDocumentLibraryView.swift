@@ -250,8 +250,11 @@ struct WorkflowDocumentLibraryView: View {
     Button(L10n.workflowDocument(workflow.inputKind == .audio ? .labelRun : .labelRunClipboardText, language: model.settings.language)) {
       if workflow.inputKind == .audio {
         model.runWorkflow(workflow)
-      } else if workflow.inputKind == .text, let text = NSPasteboard.general.string(forType: .string) {
-        model.runWorkflowText(text, workflow: workflow)
+      } else if workflow.inputKind == .text {
+        Task {
+          guard let text = await model.readClipboardTextAction() else { return }
+          model.runWorkflowText(text, workflow: workflow)
+        }
       }
     }.disabled(
       workflow.inputKind == .record || !model.isWorkflowEnabled(workflow) || model.voice.isRunning

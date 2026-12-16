@@ -201,6 +201,7 @@ public final class AppModel {
     @Sendable (
       WorkflowDefinition
     ) async throws -> AuthorizedWorkflowRunContext
+  let readClipboardTextAction: @MainActor () async -> String?
   let writeClipboardTextAction: @MainActor (String) -> Void
   let deliverNextRecordAction: () -> Void
   let refreshPermissionsAction: () -> Void
@@ -308,6 +309,7 @@ public final class AppModel {
       @escaping @Sendable (
         WorkflowResolvedExecutionPlan
       ) async throws -> WorkflowExplanationReceipt,
+    readClipboardTextAction: @escaping @MainActor () async -> String? = { nil },
     writeClipboardTextAction: @escaping @MainActor (String) -> Void,
     deliverNextRecordAction: @escaping () -> Void,
     permissionSnapshot: PermissionSnapshot,
@@ -441,6 +443,7 @@ public final class AppModel {
       reader: corpusArchiveReader, exporter: corpusExporter,
       refresh: refreshCorpusRecordingArchiveAction, clear: clearCorpusRecordingArchiveAction)
     self.authorizeWorkflowRunAction = authorizeWorkflowRunAction
+    self.readClipboardTextAction = readClipboardTextAction
     self.writeClipboardTextAction = writeClipboardTextAction
     self.deliverNextRecordAction = deliverNextRecordAction
     self.refreshPermissionsAction = refreshPermissionsAction
