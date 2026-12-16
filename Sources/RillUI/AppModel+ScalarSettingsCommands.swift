@@ -2,7 +2,7 @@ import RillCore
 
 extension AppModel {
   func setLauncherShortcutEnabled(_ enabled: Bool) {
-    guard settings.canMutateScalarSettings(in: .input) else { return }
+    guard settings.canMutateScalarSettings(in: .launcher) else { return }
     launcher.configureShortcut(enabled: enabled)
     persistStringSetting(enabled ? "true" : "false", for: .launcherShortcutEnabled)
   }

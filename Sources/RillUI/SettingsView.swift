@@ -182,7 +182,7 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
-          LauncherSettingsSection(model: model)
+          launcherSettingsSection
           if let input = model.inputMethod {
             InputMethodSettingsView(
               input: input, language: model.settings.language,
@@ -329,6 +329,33 @@ public struct SettingsView: View {
 }
 
 extension SettingsView {
+  var launcherSettingsSection: some View {
+    func text(_ key: LauncherText) -> String { L10n.launcher(key, language: model.settings.language) }
+    return Section(text(.title)) {
+      if model.settings.hasUnavailableScalarSettings(in: .launcher) {
+        unavailableScalarSettingsWarning(.launcher)
+      }
+      Group {
+        Toggle(
+          text(.shortcut),
+          isOn: Binding(get: { model.launcher.shortcutEnabled }, set: model.setLauncherShortcutEnabled)
+        )
+        .accessibilityIdentifier("settings.launcher.shortcut")
+        if model.launcher.shortcutUnavailable {
+          HStack {
+            Label(text(.conflict), systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
+              .font(.caption).foregroundStyle(.orange)
+            Spacer()
+            Button(text(.retry)) { model.launcher.configureShortcut(enabled: true) }
+          }
+        } else {
+          Text(text(.shortcutHelp)).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .disabled(!model.settings.canMutateScalarSettings(in: .launcher))
+    }
+  }
+
   private var recordPanelSection: some View {
     settingsDisclosure(.recordPanel) {
       if model.settings.hasUnavailableScalarSettings(in: .systemClipboard) {

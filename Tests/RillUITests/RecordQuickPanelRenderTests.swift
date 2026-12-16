@@ -229,13 +229,17 @@ final class RecordQuickPanelRenderTests: XCTestCase {
           to: output.appending(path: "launcher-\(actions ? "actions" : "apps")-\(style).png"), settle: true)
       }
       if dark { launcher.configureShortcut(enabled: true) }
-      let settings = NSHostingView(
-        rootView: Form { LauncherSettingsSection(model: model) }
-          .formStyle(.grouped)
-          .environment(\.colorScheme, dark ? .dark : .light))
-      try await render(
-        settings, size: NSSize(width: 520, height: 180), dark: dark,
-        to: output.appending(path: "launcher-settings-\(style).png"), settle: true)
+      for unavailable in [false, true] where !unavailable || !dark {
+        if unavailable { model.settings.unavailableScalarSettingKeys.insert(.launcherShortcutEnabled) }
+        let settings = NSHostingView(
+          rootView: Form { SettingsView(model: model, pane: .input).launcherSettingsSection }
+            .formStyle(.grouped)
+            .environment(\.colorScheme, dark ? .dark : .light))
+        let scene = unavailable ? "settings-unavailable" : "settings"
+        try await render(
+          settings, size: NSSize(width: 520, height: unavailable ? 210 : 180), dark: dark,
+          to: output.appending(path: "launcher-\(scene)-\(style).png"), settle: true)
+      }
       launcher.shutdown()
       await model.recordWorkspace.shutdown()
     }
