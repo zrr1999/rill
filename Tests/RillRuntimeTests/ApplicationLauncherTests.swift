@@ -31,7 +31,8 @@ final class ApplicationLauncherTests: XCTestCase {
     _ = try makeApp("Apps/Worker.app", background: true)
     _ = try makeApp("Apps/.Hidden.app")
     let apps = try await ApplicationLauncher.catalog(roots: [root.appending(path: "Apps")], running: [extra, first])
-    XCTAssertEqual(apps.map(\.id), [first, second, extra])
+    let commands = apps.map { LauncherCommand.open(.application($0)) }
+    XCTAssertEqual(commands.map { $0.target.id }, [.application(first), .application(second), .application(extra)])
     XCTAssertEqual(apps.map(\.isRunning), [true, false, true])
     XCTAssertTrue(apps.allSatisfy { $0.name == "Application" })
   }
@@ -39,7 +40,7 @@ final class ApplicationLauncherTests: XCTestCase {
   func testMissingTargetCannotOpenOrRevealAnotherInstallation() async {
     let url = URL(filePath: "/nonexistent/RillTest.app")
     let app = LauncherApplication(url: url, bundleIdentifier: "test.rill.launcher", name: "Test", isRunning: false)
-    for command in [LauncherCommand.openApplication(app), .reveal(url)] {
+    for command in [LauncherCommand.open(.application(app)), .reveal(.application(app))] {
       do {
         try await ApplicationLauncher.perform(command)
         XCTFail("A missing URL must not fall back to a different target")
@@ -100,6 +101,14 @@ final class ApplicationLauncherTests: XCTestCase {
 
   func testRemoteTargetsUseTheSelectedEditorsSchemeAndEncodeOnlyPathData() async throws {
     let project = try XCTUnwrap(RecentProject(uri: "vscode-remote://ssh-remote%2Bbuild/project%20A/%23sample%3F"))
+    let remote = LauncherTarget.project(project, using: .cursor, sources: [.cursor])
+    XCTAssertNil(remote.localURL)
+    do {
+      try await ApplicationLauncher.perform(.reveal(remote))
+      XCTFail("A remote path must never be interpreted as a local Finder target")
+    } catch let error as CocoaError {
+      XCTAssertEqual(error.code, .fileNoSuchFile)
+    }
     for editor in ProjectEditor.allCases {
       let target = try await ApplicationLauncher.projectURL(project, editor: editor)
       XCTAssertEqual(target.scheme, editor == .cursor ? "cursor" : "vscode")
@@ -122,6 +131,10 @@ final class ApplicationLauncherTests: XCTestCase {
       XCTAssertEqual(error.code, .fileNoSuchFile)
     }
     try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    let source = LauncherTarget.project(folder, using: .cursor, sources: [.cursor])
+    let alternate = LauncherTarget.project(folder, using: .vsCode, sources: [.cursor, .vsCode])
+    XCTAssertEqual(source.id, alternate.id)
+    XCTAssertEqual(alternate.localURL, folder.localURL)
     let openedFolder = try await ApplicationLauncher.projectURL(folder, editor: .cursor)
     XCTAssertEqual(openedFolder.path, root.path)
     let file = root.appending(path: "team α.code-workspace")

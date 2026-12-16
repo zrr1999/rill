@@ -89,18 +89,18 @@ package enum ApplicationLauncher {
   package static func perform(_ command: LauncherCommand) async throws {
     let workspace = NSWorkspace.shared
     switch command {
-    case .openApplication(let app):
+    case .open(.application(let app)):
       guard FileManager.default.fileExists(atPath: app.url.path),
         Bundle(url: app.url)?.bundleIdentifier == app.bundleIdentifier
       else { throw CocoaError(.fileNoSuchFile) }
       _ = try await workspace.openApplication(at: app.url, configuration: .init())
-    case .openProject(let project, let editor):
+    case .open(.project(let project, let editor, _)):
       guard let application = editorURL(editor) else { throw CocoaError(.fileNoSuchFile) }
       let target = try await projectURL(project, editor: editor)
       try Task.checkCancellation()
       _ = try await workspace.open([target], withApplicationAt: application, configuration: .init())
-    case .reveal(let url):
-      guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
+    case .reveal(let target):
+      guard let url = target.localURL, FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
       workspace.activateFileViewerSelecting([url])
     }
   }

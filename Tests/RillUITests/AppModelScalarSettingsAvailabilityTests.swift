@@ -34,6 +34,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .speechRoute))
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .localSpeech))
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .input))
+    XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .launcher))
     let activity = await store.activitySnapshot()
     XCTAssertEqual(activity.storage, initialStorage)
     XCTAssertTrue(activity.setCounts.isEmpty)
@@ -103,8 +104,45 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertTrue(activity.removeCounts.isEmpty)
   }
 
+  func testAnUnreadableLauncherPreferenceDoesNotLockRecordingAndViceVersa() async {
+    for unavailable: AppSettingKey in [.launcherShortcutEnabled, .longRecordingModeEnabled] {
+      let store = UITestSettingsStore(
+        storage: [.launcherShortcutEnabled: "false", .longRecordingModeEnabled: "false"],
+        unavailableKeys: [unavailable])
+      let model = makeHarness(settingsStore: store).model
+      await waitUntil { !model.settings.isLoading }
+      model.setLauncherShortcutEnabled(true)
+      XCTAssertEqual(model.launcher.shortcutEnabled, unavailable != .launcherShortcutEnabled)
+      XCTAssertEqual(model.setLongRecordingModeEnabled(true), unavailable != .longRecordingModeEnabled)
+      await model.flushPendingPersistenceWrites()
+      let activity = await store.activitySnapshot()
+      XCTAssertNil(activity.setCounts[unavailable])
+      let writable: AppSettingKey = unavailable == .launcherShortcutEnabled ? .longRecordingModeEnabled : .launcherShortcutEnabled
+      XCTAssertEqual(activity.storage[writable], "true")
+      model.beginApplicationShutdown()
+      await model.recordWorkspace.shutdown()
+    }
+  }
+
+  func testLauncherWaitsForReadablePreferencesBeforeEnablingHistory() async {
+    let store = UITestSettingsStore(
+      storage: [.launcherCursorProjectsEnabled: "true", .launcherVSCodeProjectsEnabled: "false"],
+      unavailableKeys: [.launcherVSCodeProjectsEnabled])
+    let model = makeHarness(settingsStore: store).model
+    await waitUntil { !model.settings.isLoading }
+    XCTAssertTrue(model.launcher.projectEditors.isEmpty)
+    XCTAssertTrue(model.setLongRecordingModeEnabled(true))
+    await store.setUnavailableKeys([])
+    model.retryUnavailableScalarSettings(in: .launcher)
+    await waitUntil { model.settings.canMutateScalarSettings(in: .launcher) }
+    XCTAssertEqual(model.launcher.projectEditors, [.cursor])
+    model.beginApplicationShutdown()
+    await model.recordWorkspace.shutdown()
+  }
+
   func testRecoveredScalarDomainsAcceptProductionCommandsAndPersist() async {
     let storedValues: [AppSettingKey: String] = [
+      .launcherShortcutEnabled: "true",
       .interfaceLanguage: AppLanguage.english.rawValue,
       .systemClipboardCaptureEnabled: "false",
       .preferredSpeechEngine: PreferredSpeechEngine.local.rawValue,
@@ -120,12 +158,14 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     )
     await waitUntil { !harness.model.settings.isLoading }
 
+    XCTAssertFalse(harness.model.launcher.shortcutEnabled)
     await store.setUnavailableKeys([])
     for domain in [
       ScalarSettingsDomain.interface,
       .systemClipboard,
       .speechRoute,
       .input,
+      .launcher,
     ] {
       harness.model.retryUnavailableScalarSettings(in: domain)
       await waitUntil {
@@ -134,6 +174,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       XCTAssertFalse(harness.model.settings.hasUnavailableScalarSettings(in: domain))
     }
 
+    XCTAssertTrue(harness.model.launcher.shortcutEnabled)
     XCTAssertTrue(harness.model.setInterfaceLanguage(.simplifiedChinese))
     XCTAssertTrue(harness.model.setSystemClipboardCaptureEnabled(true))
     XCTAssertTrue(harness.model.setLongRecordingModeEnabled(true))
@@ -596,6 +637,10 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertEqual(
       ScalarSettingsDomain.input.unavailableWarning(language: .simplifiedChinese),
       "部分已保存的输入设置无法读取。相关控件已锁定，以保留原始存储值。"
+    )
+    XCTAssertEqual(
+      ScalarSettingsDomain.launcher.unavailableWarning(language: .simplifiedChinese),
+      "部分已保存的启动器设置无法读取。相关控件已锁定，以保留原始存储值。"
     )
   }
 

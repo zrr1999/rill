@@ -126,7 +126,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     XCTAssertTrue(panel.performKeyEquivalent(with: digit))
     await Task.yield()
     XCTAssertFalse(panel.isVisible)
-    XCTAssertEqual(performed, [.openApplication(app)])
+    XCTAssertEqual(performed, [.open(.application(app))])
     await controller.shutdown()
   }
 
@@ -165,7 +165,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     XCTAssertTrue(panel.performKeyEquivalent(with: actions))
     XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("2", code: 19, panel: panel)))
     await waitForMainRunLoopDefaultMode()
-    XCTAssertEqual(performed, [.openApplication(app), .reveal(app.url)])
+    XCTAssertEqual(performed, [.open(.application(app)), .reveal(.application(app))])
     XCTAssertFalse(panel.isVisible)
     await controller.shutdown()
   }

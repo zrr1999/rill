@@ -62,8 +62,8 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
   case speechRoute
   case localSpeech
   case openAI
-
   case input
+  case launcher
 
   public var id: String { rawValue }
 
@@ -93,13 +93,9 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
       [.openAIBaseURL, .openAIModel]
 
     case .input:
-      [
-        .launcherCursorProjectsEnabled,
-        .launcherVSCodeProjectsEnabled,
-        .launcherShortcutEnabled,
-        .longRecordingModeEnabled,
-        .recordingDurationLimit,
-      ]
+      [.longRecordingModeEnabled, .recordingDurationLimit]
+    case .launcher:
+      [.launcherShortcutEnabled, .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled]
     }
   }
 
@@ -119,6 +115,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .openAI: L10n.resource("models.service.llm")
 
     case .input: L10n.resource("settings.domain.input")
+    case .launcher: L10n.resource("launcher.title")
     }
   }
 }
@@ -328,6 +325,11 @@ extension AppModel {
     self.settings.isRestoringSettings = true
     applyStoredWorkflowSettings(settings, workflowFiles: workflowFiles)
     applyStoredInterfaceSettings(settings)
+    let available = settings.values.filter { shouldApplyStoredSetting($0.key) }
+    applyScalarSettings(available, in: .input)
+    if !self.settings.hasUnavailableScalarSettings(in: .launcher) {
+      applyScalarSettings(available, in: .launcher)
+    }
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -573,34 +575,6 @@ extension AppModel {
         ttsModelOptions.contains(where: { $0.id == storedModel })
           ? (storedModel ?? defaultTTSModelIdentifier)
           : defaultTTSModelIdentifier)
-    }
-
-    for editor in ProjectEditor.allCases where shouldApplyStoredSetting(editor.projectSourceKey) {
-      if let raw = settings.values[editor.projectSourceKey], let enabled = AppSettingsCodec.storedBooleanIfValid(raw) {
-        launcher.configureProjects(editor, enabled: enabled)
-      }
-    }
-
-    if shouldApplyStoredSetting(.launcherShortcutEnabled),
-      let rawValue = settings.values[.launcherShortcutEnabled],
-      let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue)
-    {
-      launcher.configureShortcut(enabled: enabled)
-    }
-
-    if shouldApplyStoredSetting(.longRecordingModeEnabled),
-      let rawLongRecordingMode = settings.values[.longRecordingModeEnabled]
-    {
-      applyLongRecordingModeEnabled(
-        AppSettingsCodec.storedBoolean(
-          rawLongRecordingMode, defaultValue: false))
-    }
-
-    if shouldApplyStoredSetting(.recordingDurationLimit),
-      let rawDurationLimit = settings.values[.recordingDurationLimit],
-      let durationLimit = RecordingDurationLimit(rawValue: rawDurationLimit)
-    {
-      applyRecordingDurationLimit(durationLimit)
     }
   }
 
@@ -947,15 +921,16 @@ extension AppModel {
       if let model = values[AppSettingKey.openAIModel] {
         applyLanguageModelIdentifier(model)
       }
-    case .input:
+    case .launcher:
       for editor in ProjectEditor.allCases {
-        if let raw = values[editor.projectSourceKey], let enabled = AppSettingsCodec.storedBooleanIfValid(raw) {
+        if let enabled = values[editor.projectSourceKey].flatMap(AppSettingsCodec.storedBooleanIfValid) {
           launcher.configureProjects(editor, enabled: enabled)
         }
       }
       if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
         launcher.configureShortcut(enabled: enabled)
       }
+    case .input:
       if let rawValue = values[.longRecordingModeEnabled],
         let value = AppSettingsCodec.storedBooleanIfValid(rawValue)
       {

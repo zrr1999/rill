@@ -2,42 +2,6 @@ import AppKit
 import RillCore
 import SwiftUI
 
-struct LauncherSettingsSection: View {
-  let model: AppModel
-
-  private func text(_ key: LauncherText) -> String { L10n.launcher(key, language: model.settings.language) }
-
-  var body: some View {
-    Section(text(.title)) {
-      Toggle(
-        text(.shortcut),
-        isOn: Binding(get: { model.launcher.shortcutEnabled }, set: model.setLauncherShortcutEnabled)
-      )
-      .accessibilityIdentifier("settings.launcher.shortcut")
-      if model.launcher.shortcutUnavailable {
-        HStack {
-          Label(text(.conflict), systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
-            .font(.caption).foregroundStyle(.orange)
-          Spacer()
-          Button(text(.retry)) { model.launcher.configureShortcut(enabled: true) }
-        }
-      } else {
-        Text(text(.shortcutHelp)).font(.caption).foregroundStyle(.secondary)
-      }
-      ForEach(ProjectEditor.allCases, id: \.self) { editor in
-        Toggle(
-          String(format: text(.source), editor.rawValue),
-          isOn: Binding(
-            get: { model.launcher.projectEditors.contains(editor) },
-            set: { model.setLauncherProjects(editor, enabled: $0) })
-        )
-      }
-      Text(text(.projectsHelp)).font(.caption).foregroundStyle(.secondary)
-    }
-    .disabled(!model.settings.canMutateScalarSettings(in: .input))
-  }
-}
-
 package struct LauncherPanelView: View {
   private let launcher: LauncherModel
   private let settings: SettingsPersistenceModel
@@ -97,8 +61,8 @@ package struct LauncherPanelView: View {
         ).font(.callout).foregroundStyle(.secondary).padding(.bottom, 8)
       }
       Group {
-        if let index = launcher.actionIndex, let item = launcher.selected {
-          actions(item, selected: index)
+        if let actions = launcher.actions, let item = launcher.selected {
+          actionList(item, commands: actions.commands, selected: actions.index)
         } else {
           results
         }
@@ -121,18 +85,19 @@ package struct LauncherPanelView: View {
       ScrollView {
         LazyVStack(spacing: 2) {
           ForEach(launcher.results.enumerated(), id: \.element.id) { index, entry in
-            row(at: index, selected: index == launcher.selection) {
+            row(at: index, command: entry.primaryCommand, selected: index == launcher.selection) {
               icon(entry)
               VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
-                if case .project = entry.id {
+                if case .project = entry.target {
                   Text(verbatim: entry.detail).font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(entry.detail)
                 }
               }
               Spacer(minLength: 10)
-              if entry.isRunning {
-                Text(text(.running)).font(.caption).foregroundStyle(.secondary)
-              } else if case .openProject(let project, let editor) = entry.commands.first {
+              switch entry.target {
+              case .application(let app):
+                if app.isRunning { Text(text(.running)).font(.caption).foregroundStyle(.secondary) }
+              case .project(let project, let editor, _):
                 if project.isWorkspace { Text(text(.workspace)).font(.caption).foregroundStyle(.secondary) }
                 Text(verbatim: editor.rawValue).font(.callout).foregroundStyle(.secondary).fixedSize()
               }
@@ -150,24 +115,24 @@ package struct LauncherPanelView: View {
           }
         }
       }
-      .onChange(of: launcher.selected?.id) { _, id in
+      .onChange(of: launcher.selected?.id, initial: true) { _, id in
         if let id { proxy.scrollTo(id) }
       }
     }
   }
 
-  private func actions(_ entry: LauncherEntry, selected: Int) -> some View {
+  private func actionList(_ entry: LauncherEntry, commands: [LauncherCommand], selected: Int) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       HStack {
         icon(entry)
         Text(entry.title).font(.headline).lineLimit(1)
       }.padding(12)
       Divider().padding(.bottom, 6)
-      ForEach(entry.commands.enumerated(), id: \.offset) { index, command in
-        row(at: index, selected: index == selected) {
+      ForEach(commands.enumerated(), id: \.offset) { index, command in
+        row(at: index, command: command, selected: index == selected) {
           switch command {
-          case .openApplication: Label(text(.open), systemImage: RillSystemSymbol.arrowForward.rawValue)
-          case .openProject(_, let editor):
+          case .open(.application): Label(text(.open), systemImage: RillSystemSymbol.arrowForward.rawValue)
+          case .open(.project(_, let editor, _)):
             Label(String(format: text(.openIn), editor.rawValue), systemImage: RillSystemSymbol.arrowForward.rawValue)
           case .reveal: Label(text(.reveal), systemImage: RillSystemSymbol.folder.rawValue)
           }
@@ -179,20 +144,24 @@ package struct LauncherPanelView: View {
 
   @ViewBuilder
   private func icon(_ entry: LauncherEntry) -> some View {
-    switch entry.id {
-    case .application(let url):
-      Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+    switch entry.target {
+    case .application(let app):
+      Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
         .resizable().scaledToFit().frame(width: 30, height: 30).accessibilityHidden(true)
-    case .project(let project):
+    case .project(let project, _, _):
       let symbol: RillSystemSymbol = project.remoteAuthority != nil ? .network : (project.isWorkspace ? .doc : .folder)
       Image(systemName: symbol.rawValue)
         .font(.title2).foregroundStyle(Color.accentColor).frame(width: 30, height: 30).accessibilityHidden(true)
     }
   }
 
-  private func row<Content: View>(at index: Int, selected: Bool, @ViewBuilder content: () -> Content) -> some View {
+  private func row<Content: View>(
+    at index: Int, command: LauncherCommand, selected: Bool, @ViewBuilder content: () -> Content
+  ) -> some View {
     Button {
-      submit(index)
+      // A directory refresh can reorder rows between mouse-down and mouse-up.
+      guard launcher.command(at: index) == command else { return }
+      onSubmit(command)
     } label: {
       HStack(spacing: 10) {
         content()
@@ -240,9 +209,9 @@ package struct LauncherPanelView: View {
 
 private extension LauncherEntry {
   var detail: String {
-    switch id {
-    case .application(let url): return (url.path as NSString).abbreviatingWithTildeInPath
-    case .project(let project):
+    switch target {
+    case .application(let app): return (app.url.path as NSString).abbreviatingWithTildeInPath
+    case .project(let project, _, _):
       if let name = project.remoteName { return name + " · " + project.path }
       let home = FileManager.default.homeDirectoryForCurrentUser.path
       return project.path.hasPrefix(home + "/") ? "~" + project.path.dropFirst(home.count) : project.path

@@ -11,13 +11,13 @@ extension ProjectEditor {
 
 extension AppModel {
   func setLauncherProjects(_ editor: ProjectEditor, enabled: Bool) {
-    guard settings.canMutateScalarSettings(in: .input) else { return }
+    guard settings.canMutateScalarSettings(in: .launcher) else { return }
     launcher.configureProjects(editor, enabled: enabled)
     persistStringSetting(enabled ? "true" : "false", for: editor.projectSourceKey)
   }
 
   func setLauncherShortcutEnabled(_ enabled: Bool) {
-    guard settings.canMutateScalarSettings(in: .input) else { return }
+    guard settings.canMutateScalarSettings(in: .launcher) else { return }
     launcher.configureShortcut(enabled: enabled)
     persistStringSetting(enabled ? "true" : "false", for: .launcherShortcutEnabled)
   }

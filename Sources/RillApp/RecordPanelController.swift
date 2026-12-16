@@ -183,10 +183,17 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   private static let autoHideSuppressionInterval: Duration = .milliseconds(200)
   private static let focusRestoreSettleInterval: Duration = .milliseconds(80)
 
+  private enum Page {
+    case records(FloatingRecordContent)
+    case launcher(LauncherModel)
+  }
+
   private var panel: FloatingRecordPanel?
-  private var launcher: LauncherModel?
+  private var page: Page?
+  private var launcher: LauncherModel? {
+    if case .launcher(let model) = page { model } else { nil }
+  }
   private var launchTask: Task<Void, Never>?
-  private var pageContent: FloatingRecordContent?
   let presentation = RecordPanelPresentation()
   private weak var appModel: AppModel? {
     didSet {
@@ -364,8 +371,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   /// Digit-key hook wired to the panel while it is shown; resolves a
   /// zero-based visible record index to a delivery through the same target
   /// locking path as the Insert button. Exposed for tests.
-  private(set) var digitSelectionHandler: ((Int) -> Bool)?
-  private(set) var quickPanelModel: RecordQuickPanelModel?
+  var digitSelectionHandler: ((Int) -> Bool)? { quickPanelModel == nil ? nil : panel?.onDigitPressed }
+  var quickPanelModel: RecordQuickPanelModel? {
+    if case .records(let content) = page { content.session } else { nil }
+  }
 
   func show(
     model: AppModel,
@@ -377,10 +386,8 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     restoring comparison: RecordComparisonReturn? = nil
   ) {
     guard !hasBegunShutdown else { return }
-    pendingComparisonResume = nil
-    model.discardComparisonReturn()
     let mode = mode ?? presentation.mode
-    if isVisible, launcher == nil, panelHideTask == nil {
+    if isVisible, quickPanelModel != nil, panelHideTask == nil {
       if let comparison { quickPanelModel?.restoreComparison(comparison) }
       if toggle && presentation.mode == mode {
         handleEscape()
@@ -389,19 +396,13 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       }
       return
     }
-    guard prepareNewPage() else { return }
-    launcher?.stop()
-    launcher = nil
-    appModel = model
+    guard prepareNewPage(model: model) else { return }
     presentation.mode = mode
     rememberPreviousApplication()
     if mode == .drafts { model.recordWorkspace.buffers.editor.open() }
-    retireRecordSession()
     let session = model.recordWorkspace.makeQuickPanelModel()
     session.start(sourceBundleIdentifier: previousApplication?.bundleIdentifier)
     if let comparison { session.restoreComparison(comparison) }
-    quickPanelModel = session
-    updatePasteTargetPresentation()
     let useSelectedRecord: @MainActor @Sendable (RecordReuseSubject) -> Void = { [weak self] subject in
       self?.useSelectedItem { [weak self] target in
         let result = await deliverSelection(subject, target)
@@ -418,7 +419,6 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       useSelectedRecord(subject)
       return true
     }
-    digitSelectionHandler = digitSelection
     let copyRecord: (RecordReuseSubject) -> Void = { [weak self] subject in
       guard let self,
         let reservation = self.pasteTaskOwner.reserve(
@@ -442,7 +442,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     }
     let content: FloatingRecordContent
     let replacesPage: Bool
-    if let previous = pageContent, previous.model === model {
+    if case .records(let previous) = page, previous.model === model {
       previous.session = session
       previous.deliverSelection = useSelectedRecord
       previous.copySelection = copyRecord
@@ -453,9 +453,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       content = FloatingRecordContent(
         model: model, session: session, deliverSelection: useSelectedRecord,
         copySelection: copyRecord, onConfigureJev: configureJev)
-      pageContent = content
       replacesPage = true
     }
+    page = .records(content)
+    updatePasteTargetPresentation()
     let hostingController: FloatingRecordHostingController<FloatingRecordView>
     if let existing = panel?.contentViewController as? FloatingRecordHostingController<FloatingRecordView>, !replacesPage {
       hostingController = existing
@@ -477,30 +478,30 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     showPage(hostingController, language: model.settings.language, digitSelection: digitSelection)
   }
 
-  private func retireRecordSession() {
-    if let previousSession = quickPanelModel {
-      quickPanelModel = nil
-      previousSession.stop()
-      let id = UUID()
-      retiringSessionTasks[id] = Task { [weak self] in
-        await previousSession.shutdown()
-        self?.retiringSessionTasks[id] = nil
-      }
-    }
-  }
-
   // A switch is a new visit. Never replace a sheet, a marked input composition
   // or an in-flight cleanup. The record editor's mode survives the switch.
-  private func prepareNewPage() -> Bool {
+  private func prepareNewPage(model: AppModel) -> Bool {
     guard !hasMarkedText, panel?.attachedSheet == nil, quickPanelModel?.cleanup.isWorking != true else { return false }
     if isVisible {
       panel?.makeFirstResponder(nil)
       panel?.orderOut(nil)
-      if launcher == nil {
+      if quickPanelModel != nil {
         appModel?.recordWorkspace.buffers.editor.close()
         editingActivity(false)
       }
     }
+    if let session = quickPanelModel {
+      session.stop()
+      let id = UUID()
+      retiringSessionTasks[id] = Task { [weak self] in
+        await session.shutdown()
+        self?.retiringSessionTasks[id] = nil
+      }
+    }
+    launcher?.stop()
+    pendingComparisonResume = nil
+    model.discardComparisonReturn()
+    appModel = model
     return true
   }
 
@@ -510,15 +511,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       dismiss()
       return
     }
-    guard prepareNewPage() else { return }
-    pendingComparisonResume = nil
-    model.discardComparisonReturn()
-    retireRecordSession()
-    pageContent = nil
-    digitSelectionHandler = nil
-    appModel = model
+    // A pending Send still owns the dismissal and its captured output target.
+    guard appModel?.recordWorkspace.buffers.editor.isBusy != true, prepareNewPage(model: model) else { return }
     let launcher = model.launcher
-    self.launcher = launcher
+    page = .launcher(launcher)
     launcher.start()
     let content = LauncherPanelView(
       model: model, onSubmit: { [weak self] in self?.submitLauncher($0) },

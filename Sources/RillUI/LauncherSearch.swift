@@ -1,12 +1,19 @@
 import Foundation
 import RillCore
 
-extension LauncherCommand {
-  var entryID: LauncherEntry.ID? {
+extension LauncherTarget {
+  var title: String {
     switch self {
-    case .openApplication(let app): .application(app.url)
-    case .openProject(let project, _): .project(project)
-    case .reveal: nil
+    case .application(let app): app.name
+    case .project(let project, _, _): project.name
+    }
+  }
+
+  func permitted(by editors: Set<ProjectEditor>) -> Bool {
+    switch self {
+    case .application: true
+    case .project(_, let editor, let sources):
+      editors.contains(editor) && !sources.isDisjoint(with: editors)
     }
   }
 }
@@ -14,32 +21,31 @@ extension LauncherCommand {
 /// Searchable names are prepared off the main actor once per directory refresh.
 /// The record store keeps its own matching policy, filters and cache.
 struct LauncherEntry: Identifiable, Sendable {
-  enum ID: Hashable, Sendable {
-    case application(URL)
-    case project(RecentProject)
-  }
-
-  let id: ID
-  let title: String
-  let commands: [LauncherCommand]
+  let target: LauncherTarget
   private let names: [String]
   private let initials: String
   private let approximation: SearchApproximation
   private let context: String
 
-  var isRunning: Bool {
-    if case .openApplication(let app) = commands.first { return app.isRunning }
-    return false
+  var id: LauncherTarget.ID { target.id }
+  var title: String { target.title }
+  var primaryCommand: LauncherCommand { .open(target) }
+
+  func commands(editors: [ProjectEditor]) -> [LauncherCommand] {
+    var actions = [primaryCommand]
+    if case .project(let project, let preferred, let sources) = target {
+      for editor in editors where editor != preferred {
+        actions.append(.open(.project(project, using: editor, sources: sources)))
+      }
+    }
+    if target.localURL != nil { actions.append(.reveal(target)) }
+    return actions
   }
 
-  private init(
-    id: ID, title: String, stem: String, context: String = "", commands: [LauncherCommand]
-  ) throws {
-    self.id = id
-    self.title = title
-    self.commands = commands
+  private init(target: LauncherTarget, stem: String, context: String = "") throws {
+    self.target = target
     self.context = SearchText.fold(context)
-    var aliases = Set([title, stem])
+    var aliases = Set([target.title, stem])
     let parts = stem.split { !$0.isLetter && !$0.isNumber }
     if parts.count > 2, let last = parts.last {
       // Visual Studio Code → vscode
@@ -66,53 +72,50 @@ struct LauncherEntry: Identifiable, Sendable {
   @concurrent
   static func prepare(_ apps: [LauncherApplication]) async throws -> [Self] {
     try apps.map { app in
-      try Self(
-        id: .application(app.url), title: app.name, stem: app.url.deletingPathExtension().lastPathComponent,
-        commands: [.openApplication(app), .reveal(app.url)])
+      try Self(target: .application(app), stem: app.url.deletingPathExtension().lastPathComponent)
     }
   }
 
-  /// Histories contain an ordering, not comparable timestamps. Interleave by
-  /// position, preferring Cursor on ties, regardless of which read finished first.
+  // Only ranks are comparable. Interleave by rank, with Cursor first on ties.
   @concurrent
-  static func projects(_ sources: [ProjectEditor: [RecentProject]], recent: [LauncherCommand]) async throws -> [Self] {
-    let editors = ProjectEditor.allCases.filter { sources[$0] != nil }
-    var origin: [RecentProject: ProjectEditor] = [:]
+  static func projects(
+    _ histories: [ProjectEditor: [RecentProject]], recent: [LauncherTarget]
+  ) async throws -> [Self] {
+    let editors = ProjectEditor.allCases.filter { histories[$0] != nil }
+    var preferred: [RecentProject: ProjectEditor] = [:]
+    for case .project(let project, let editor, _) in recent where editors.contains(editor) {
+      preferred[project] = editor
+    }
+    var sources: [RecentProject: Set<ProjectEditor>] = [:]
     var ordered: [RecentProject] = []
-    for rank in 0..<(sources.values.map(\.count).max() ?? 0) {
+    for rank in 0..<(histories.values.map(\.count).max() ?? 0) {
+      try Task.checkCancellation()
       for editor in editors {
-        guard let history = sources[editor], history.indices.contains(rank) else { continue }
+        guard let history = histories[editor], history.indices.contains(rank) else { continue }
         let project = history[rank]
-        if origin[project] == nil {
-          ordered.append(project)
-          origin[project] = editor
-        } else if editor == .cursor {
-          origin[project] = editor
-        }
+        if sources[project] == nil { ordered.append(project) }
+        sources[project, default: []].insert(editor)
       }
     }
-    return try ordered.map { project in
-      try Task.checkCancellation()
-      let id = ID.project(project)
-      let preferred = recent.first { $0.entryID == id } ?? origin[project].map { .openProject(project, using: $0) }
-      var choices = editors.map { LauncherCommand.openProject(project, using: $0) }
-      if let preferred, let index = choices.firstIndex(of: preferred), index != 0 {
-        choices.insert(choices.remove(at: index), at: 0)
-      }
-      if let local = project.localURL { choices.append(.reveal(local)) }
+    return try ordered.compactMap { project in
+      guard let origins = sources[project], let editor = preferred[project] ?? editors.first(where: origins.contains)
+      else { return nil }
       return try Self(
-        id: id, title: project.name, stem: project.name,
-        context: (project.remoteName ?? "") + project.path, commands: choices)
+        target: .project(project, using: editor, sources: origins), stem: project.name,
+        context: (project.remoteName ?? "") + project.path)
     }
   }
 
   @concurrent
-  static func search(_ entries: [Self], query: String, recent: [LauncherCommand]) async throws -> [Self] {
+  static func search(
+    _ apps: [Self], projects: [Self] = [], query: String, recent: [LauncherTarget]
+  ) async throws -> [Self] {
+    let ranks = Dictionary(uniqueKeysWithValues: recent.enumerated().map { ($0.element.id, $0.offset) })
     let text = SearchText.fold(query).trimmingCharacters(in: .whitespacesAndNewlines)
     let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)
     var ranked: [(entry: Self, score: Int, recency: Int)] = []
-    var projects = 0
-    for entry in entries {
+    var projectCount = 0
+    for entry in [apps, projects].joined() {
       try Task.checkCancellation()
       var score = 0
       if !text.isEmpty && !entry.names.contains(text) {
@@ -121,13 +124,13 @@ struct LauncherEntry: Identifiable, Sendable {
         score = scores.reduce(1, +)
       }
       let priority: Int
-      switch entry.id {
-      case .application: priority = entry.isRunning ? 0 : 2
+      switch entry.target {
+      case .application(let app): priority = app.isRunning ? 0 : 2
       case .project:
-        priority = !text.isEmpty || projects < 5 ? 1 : 3
-        projects += 1
+        priority = !text.isEmpty || projectCount < 5 ? 1 : 3
+        projectCount += 1
       }
-      let recency = recent.firstIndex { $0.entryID == entry.id } ?? (recent.count + priority)
+      let recency = ranks[entry.id] ?? (recent.count + priority)
       ranked.append((entry, score, recency))
     }
     // Swift's stable sort preserves catalog order for equal matches.

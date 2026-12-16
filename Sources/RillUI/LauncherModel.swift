@@ -9,36 +9,45 @@ public final class LauncherModel {
   private let perform: @MainActor (LauncherCommand) async throws -> Void
   private let setShortcut: ((@MainActor () -> Void)?) -> Bool
   private var catalog: [LauncherEntry] = []
-  private var recent: [LauncherCommand] = []
+  private var recent: [LauncherTarget] = []
+  private var reads: [ProjectEditor: Task<Void, Never>] = [:]
+  private var histories: [ProjectEditor: [RecentProject]] = [:]
   private var projects: [LauncherEntry] = []
   private var projectRefresh: Task<Void, Never>?
   private(set) var projectEditors: Set<ProjectEditor> = []
-  private(set) var unavailableEditors: Set<ProjectEditor> = []
   private(set) var projectsOnly = false
-  private(set) var isLoadingProjects = false
+
+  var isLoadingProjects: Bool { !reads.isEmpty || projectRefresh != nil }
+  var unavailableEditors: Set<ProjectEditor> {
+    guard state == .open else { return [] }
+    return projectEditors.subtracting(histories.keys).subtracting(reads.keys)
+  }
+
   private var refresh: Task<Void, Never>?
   private var search: Task<Void, Never>?
-  private var stopped = false
-  private var active = false
-  private var selectionWasMoved = false
+  private enum State { case closed, open, shutdown }
+  private var state = State.closed
+  // An untouched selection follows the best match as fresh results arrive.
+  private var chosenIndex: Int?
 
   package var showPanel: (() -> Void)?
   private(set) var shortcutEnabled = false
   private(set) var shortcutUnavailable = false
-  private(set) var isRefreshing = false
-  private(set) var isSearching = false
+  var isRefreshing: Bool { refresh != nil }
+  var isSearching: Bool { search != nil }
   private(set) var openFailed = false
   private(set) var results: [LauncherEntry] = []
-  private(set) var selection = 0
-  private(set) var actionIndex: Int?
+  var selection: Int { chosenIndex ?? 0 }
+  // Keep the visible action list stable while a second history arrives.
+  private(set) var actions: (commands: [LauncherCommand], index: Int)?
+  var actionIndex: Int? { actions?.index }
   private(set) var query = ""
 
   func setQuery(_ text: String) {
-    guard active, text != query else { return }
+    guard state == .open, text != query else { return }
     query = text
     openFailed = false
-    actionIndex = nil
-    filter(keepingSelection: false)
+    filter(resetSelection: true)
   }
 
   package init(
@@ -54,133 +63,128 @@ public final class LauncherModel {
   }
 
   func configureShortcut(enabled: Bool) {
-    guard !stopped else { return }
+    guard state != .shutdown else { return }
     shortcutEnabled = enabled
     let callback: @MainActor () -> Void = { [weak self] in self?.showPanel?() }
     shortcutUnavailable = !setShortcut(enabled ? callback : nil) && enabled
   }
 
   func configureProjects(_ editor: ProjectEditor, enabled: Bool) {
-    guard !stopped, projectEditors.contains(editor) != enabled else { return }
+    guard state != .shutdown, projectEditors.contains(editor) != enabled else { return }
     if enabled {
       projectEditors.insert(editor)
+      if state == .open { readHistory(editor) }
     } else {
       projectEditors.remove(editor)
-      recent.removeAll {
-        // A project from this source may have been opened in another editor.
-        if case .openProject = $0 { return true }
-        return false
-      }
+      recent.removeAll { !$0.permitted(by: projectEditors) }
+      guard state == .open else { return }
+      reads.removeValue(forKey: editor)?.cancel()
+      histories[editor] = nil
+      // Remove revoked targets immediately, before re-ranking the remaining sources.
+      results.removeAll { !$0.target.permitted(by: projectEditors) }
+      projects.removeAll { !$0.target.permitted(by: projectEditors) }
+      filter(resetSelection: true)
+      updateProjects()
     }
-    guard active else { return }
-    projectRefresh?.cancel()
-    projectRefresh = nil
-    projects = []
-    unavailableEditors = []
-    actionIndex = nil
-    results = []
-    filter(keepingSelection: false)
-    refreshProjects()
   }
 
   package func toggleProjects() {
-    guard active else { return }
+    guard state == .open else { return }
     projectsOnly.toggle()
-    actionIndex = nil
     openFailed = false
-    filter(keepingSelection: false)
+    filter(resetSelection: true)
   }
 
-  private func refreshProjects() {
-    isLoadingProjects = !projectEditors.isEmpty
-    guard isLoadingProjects else { return }
-    projectRefresh = Task { [weak self, projectEditors, recentProjects, recent] in
-      let sources = await withTaskGroup(of: (ProjectEditor, [RecentProject]?).self) { group in
-        for editor in projectEditors {
-          group.addTask { (editor, try? await recentProjects(editor)) }
-        }
-        var histories: [ProjectEditor: [RecentProject]] = [:]
-        for await (editor, history) in group { histories[editor] = history }
-        return histories
-      }
-      guard !Task.isCancelled, let entries = try? await LauncherEntry.projects(sources, recent: recent),
+  private func readHistory(_ editor: ProjectEditor) {
+    reads[editor] = Task { [weak self, recentProjects] in
+      let history = try? await recentProjects(editor)
+      guard let self, !Task.isCancelled else { return }
+      self.reads[editor] = nil
+      self.histories[editor] = history
+      if history != nil { self.updateProjects() }
+    }
+  }
+
+  private func updateProjects() {
+    projectRefresh?.cancel()
+    projectRefresh = nil
+    guard !histories.isEmpty else { return }
+    projectRefresh = Task { [weak self, histories, recent] in
+      guard let entries = try? await LauncherEntry.projects(histories, recent: recent),
         let self, !Task.isCancelled
       else { return }
-      self.unavailableEditors = projectEditors.subtracting(sources.keys)
+      self.projectRefresh = nil
       self.projects = entries
-      self.isLoadingProjects = false
-      self.filter(keepingSelection: true)
+      self.filter()
     }
   }
 
   package func start() {
-    guard !stopped else { return }
+    guard state != .shutdown else { return }
     stop()
     openFailed = false
-    active = true
-    isRefreshing = true
-    refreshProjects()
-    if !catalog.isEmpty { filter(keepingSelection: false) }
+    state = .open
+    for editor in projectEditors { readHistory(editor) }
+    if !catalog.isEmpty { filter() }
     refresh = Task { [weak self, applications] in
       let updated = try? await LauncherEntry.prepare(applications())
       guard let self, !Task.isCancelled else { return }
-      self.isRefreshing = false
+      self.refresh = nil
       guard let updated else { return }
       self.catalog = updated
-      self.filter(keepingSelection: true)
+      if !self.projectsOnly { self.filter() }
     }
   }
 
-  private func filter(keepingSelection: Bool) {
+  private func filter(resetSelection: Bool = false) {
     search?.cancel()
-    if !keepingSelection { selectionWasMoved = false }
-    let previous = selectionWasMoved ? selected?.id : nil
-    isSearching = true
-    let entries = projectsOnly ? projects : catalog + projects
-    search = Task { [weak self, query, recent] in
-      guard let rows = try? await LauncherEntry.search(entries, query: query, recent: recent),
+    if resetSelection {
+      chosenIndex = nil
+      actions = nil
+    }
+    let chosen = chosenIndex == nil ? nil : selected?.id
+    let apps = projectsOnly ? [] : catalog
+    search = Task { [weak self, projects, query, recent] in
+      guard let rows = try? await LauncherEntry.search(apps, projects: projects, query: query, recent: recent),
         !Task.isCancelled, let self
       else { return }
       self.results = rows
-      self.selection = rows.firstIndex { $0.id == previous } ?? 0
-      if self.selected?.id != previous {
-        self.selectionWasMoved = false
-        self.actionIndex = nil
-      }
-      self.isSearching = false
+      self.chosenIndex = chosen.flatMap { id in rows.firstIndex { $0.id == id } }
+      if self.chosenIndex == nil { self.actions = nil }
+      self.search = nil
     }
   }
 
   func waitForSearch() async {
     await refresh?.value
+    for read in reads.values { await read.value }
     await projectRefresh?.value
     await search?.value
   }
 
   package func stop() {
-    active = false
+    guard state == .open else { return }
+    state = .closed
     query = ""
-    refresh?.cancel()
+    for read in reads.values { read.cancel() }
+    reads = [:]
+    histories = [:]
     projectRefresh?.cancel()
     projectRefresh = nil
-    projectsOnly = false
     projects = []
-    isLoadingProjects = false
-    unavailableEditors = []
+    projectsOnly = false
+    refresh?.cancel()
     search?.cancel()
     refresh = nil
     search = nil
-    isRefreshing = false
-    isSearching = false
-    selection = 0
-    selectionWasMoved = false
-    actionIndex = nil
+    chosenIndex = nil
+    actions = nil
     results = []
   }
 
   package func shutdown() {
-    stopped = true
     stop()
+    state = .shutdown
     showPanel = nil
     recent = []
     catalog = []
@@ -190,24 +194,24 @@ public final class LauncherModel {
   var selected: LauncherEntry? { results.indices.contains(selection) ? results[selection] : nil }
 
   func move(_ amount: Int) {
-    guard !isSearching, let selected else { return }
-    if let actionIndex {
-      self.actionIndex = min(max(0, actionIndex + amount), selected.commands.count - 1)
+    guard !isSearching, selected != nil else { return }
+    if let actions {
+      self.actions?.index = min(max(0, actions.index + amount), actions.commands.count - 1)
     } else {
-      selection = min(max(0, selection + amount), results.count - 1)
-      selectionWasMoved = true
+      chosenIndex = min(max(0, selection + amount), results.count - 1)
     }
   }
 
   package func toggleActions() {
-    guard !isSearching, selected != nil else { return }
-    selectionWasMoved = true
-    actionIndex = actionIndex == nil ? 0 : nil
+    guard !isSearching, let selected else { return }
+    chosenIndex = selection
+    let editors = ProjectEditor.allCases.filter { histories[$0] != nil }
+    actions = actions == nil ? (selected.commands(editors: editors), 0) : nil
   }
 
   package func dismissLayer() -> Bool {
-    if actionIndex != nil {
-      actionIndex = nil
+    if actions != nil {
+      actions = nil
     } else if projectsOnly {
       toggleProjects()
     } else {
@@ -218,28 +222,24 @@ public final class LauncherModel {
 
   package func command(at index: Int? = nil) -> LauncherCommand? {
     guard !isSearching else { return nil }
-    if let actionIndex, let selected {
-      let target = index ?? actionIndex
-      return selected.commands.indices.contains(target) ? selected.commands[target] : nil
+    if let actions {
+      let target = index ?? actions.index
+      return actions.commands.indices.contains(target) ? actions.commands[target] : nil
     }
     let target = index ?? selection
-    return results.indices.contains(target) ? results[target].commands.first : nil
+    return results.indices.contains(target) ? results[target].primaryCommand : nil
   }
 
   package func execute(_ command: LauncherCommand) async throws {
-    guard !stopped else { throw CancellationError() }
+    let target = command.target
+    guard state != .shutdown, target.permitted(by: projectEditors) else { throw CancellationError() }
     try Task.checkCancellation()
-    func permitted() -> Bool {
-      if case .openProject(_, let editor) = command { return projectEditors.contains(editor) }
-      return true
-    }
-    guard permitted() else { throw CancellationError() }
     try await perform(command)
-    if !stopped, permitted(), let id = command.entryID {
-      recent.removeAll { $0.entryID == id }
-      recent.insert(command, at: 0)
-      recent = Array(recent.prefix(32))
-    }
+    try Task.checkCancellation()
+    guard state != .shutdown, case .open = command, target.permitted(by: projectEditors) else { return }
+    recent.removeAll { $0.id == target.id }
+    recent.insert(target, at: 0)
+    recent = Array(recent.prefix(32))
   }
 
   package func reportFailure() {
