@@ -1,17 +1,14 @@
 import AppKit
 import RillCore
+import RillTestSupport
 import SwiftUI
 import XCTest
 @testable import RillUI
 
 @MainActor
 final class RecordRouteEditorTests: NativeAccessibilityTestCase {
-  func testScrollingReachesLowestPriorityDeliveryRuleWithoutMountingEveryCard() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning {
-      NSApp.setActivationPolicy(.accessory)
-      NSApp.finishLaunching()
-    }
+  func testDesktopScrollingReachesLowestPriorityDeliveryRuleWithoutMountingEveryCard() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     let model = makeHarness().model
     let workspace = model.recordWorkspace
     await workspace.refresh()
@@ -23,15 +20,13 @@ final class RecordRouteEditorTests: NativeAccessibilityTestCase {
     }
     await workspace.replaceDeliveryRules(rules)
     XCTAssertEqual(workspace.snapshot.deliveryRules.count, rules.count)
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640), styleMask: .titled, backing: .buffered, defer: false)
+    let window = desktopTestPanel(size: NSSize(width: 760, height: 640))
     window.setAccessibilityIdentifier("route-\(UUID().uuidString)")
-    window.isReleasedWhenClosed = false
     defer { window.close() }
     let view = NSHostingView(rootView: RecordRouteEditorView(workspace: workspace, language: .english))
     view.sizingOptions = []
     window.contentView = view
-    window.makeKeyAndOrderFront(nil)
-    await settle(window)
+    await present(window)
     func labels() -> Set<String> { Set(accessibilityText(window).components(separatedBy: "\n")) }
     let initial = labels()
     XCTAssertTrue(initial.contains("org.example.source120"))

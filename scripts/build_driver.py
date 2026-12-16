@@ -26,12 +26,10 @@ import tempfile
 from file_io import atomic_write, read_json, sha256, write_json
 
 PROJECT = Path(__file__).resolve().parent.parent
-RELEASE_ARGUMENTS = [
-    "--build-system",
-    "swiftbuild",
-    "--arch",
-    "arm64",
-]
+# Target the same macOS floor as Package.swift, including dependency resources.
+# Otherwise SwiftBuild compiles MLX's Metal sources for macOS 14 with an older dialect.
+APP_TARGET = ["--triple", "arm64-apple-macosx26.0"]
+RELEASE_ARGUMENTS = ["--build-system", "swiftbuild", *APP_TARGET]
 STALE_CACHE = re.compile(
     r"clang dependency scanning failure|unable to resolve module dependency|Failed to clone"
 )
@@ -140,6 +138,8 @@ def parse_build_arguments(arguments: list[str]) -> tuple[dict[str, str], list[st
                 if value is None:
                     raise BuildError(f"Missing value for {argument}")
                 forwarded.append(value)
+            elif name in {"--arch", "--triple", "--swift-sdk"}:
+                options["destination"] = name
             elif argument in {"--show-bin-path", "--help", "-h", "--help-hidden"}:
                 options[argument] = ""
     return options, forwarded
@@ -812,10 +812,14 @@ def main(arguments: list[str] | None = None) -> None:
         subcommand = "test"
     # The native engine copies .xcstrings without compiling localized resources.
     # Builds and tests share the arena and must use the same resource compiler.
-    if "--build-system" in options:
-        arguments = ["--build-system", options["--build-system"], *arguments]
-    elif subcommand in ("build", "test") and not domain_tests:
-        arguments = ["--build-system", "swiftbuild", "--manifest-cache", "none", *arguments]
+    engine = options.get("--build-system")
+    if engine is None and subcommand in ("build", "test") and not domain_tests:
+        engine = "swiftbuild"
+        arguments = ["--manifest-cache", "none", *arguments]
+    if engine == "swiftbuild" and "destination" not in options:
+        arguments = [*APP_TARGET, *arguments]
+    if engine:
+        arguments = ["--build-system", engine, *arguments]
     context = BuildContext(root, configuration, arguments, scratch_path=scratch_path)
     with context.lock():
         if subcommand == "clean":
@@ -833,7 +837,14 @@ def main(arguments: list[str] | None = None) -> None:
         ):
             context.swift(subcommand, arguments)
         else:
-            context.build(subcommand, arguments, context.environment())
+            environment = context.environment()
+            if engine == "swiftbuild" and subcommand == "test":
+                # swiftlang/swift-package-manager#10394 ships with Xcode 27.1.
+                xcode = environment["toolchain"]["xcode"]
+                version = re.match(r"Xcode (\d+)(?:\.(\d+))?", xcode)
+                provides_rpath = version is not None and tuple(map(int, version.groups("0"))) >= (27, 1)
+                os.environ["RILL_SWIFTPM_PROVIDES_TEST_RPATH"] = "1" if provides_rpath else "0"
+            context.build(subcommand, arguments, environment)
 
 
 WORKER = "RillSpeechWorker"

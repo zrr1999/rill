@@ -29,7 +29,7 @@ public final class RimeEngine {
       let engine = try RimeEngine(library: library, directory: directory)
       defer {
         engine.shutdown()
-        close(engine.lockDescriptor)
+        RimeEngineLock.release(engine.lockDescriptor)
       }
       try engine.refreshDictionaries()
     }
@@ -37,7 +37,7 @@ public final class RimeEngine {
 
   private static func withStartupLock<T>(in directory: URL, _ operation: () throws -> T) throws -> T {
     let fd = try RimeEngineLock.startup.acquire(in: directory)
-    defer { close(fd) }
+    defer { RimeEngineLock.release(fd) }
     return try operation()
   }
 
@@ -60,7 +60,7 @@ public final class RimeEngine {
       FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
     }
     guard rill_rime_open(library.path, directory.path, usesWanxiangCorrector ? Bundle.main.resourcePath : nil) != 0 else {
-      close(lockDescriptor)
+      RimeEngineLock.release(lockDescriptor)
       throw EngineError.libraryUnavailable
     }
   }

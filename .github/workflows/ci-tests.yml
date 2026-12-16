@@ -183,12 +183,12 @@ jobs:
 
       - name: Show toolchain versions
         run: |
-          uv --version
+          source scripts/stage_report.sh
+          verify_uv_toolchain
           swift --version
           sw_vers
           xcodebuild -version
           grep -F '.macOS(.v26)' Package.swift
-          uv run --quiet --no-project --python '>=3.11' python --version
 
       - name: Check Swift module boundaries and script behavior
         if: ${{ matrix.lane == 'tests' }}

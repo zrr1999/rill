@@ -1,5 +1,6 @@
 import AppKit
 import RillInputMethodContracts
+import RillTestSupport
 import SwiftUI
 import Testing
 import XCTest
@@ -9,12 +10,8 @@ import XCTest
 
 @MainActor
 final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
-  func testOnlyConfirmedUpdateOpensSettingsAfterDismissalAndAllowsRetry() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning {
-      NSApp.setActivationPolicy(.accessory)
-      NSApp.finishLaunching()
-    }
+  func testDesktopOnlyConfirmedUpdateOpensSettingsAfterDismissalAndAllowsRetry() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
     var learning = TypingVocabularyState()
     learning.suggestions = (1...1_000).map { count in
       TypingVocabularySuggestion(
@@ -27,10 +24,7 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
     let language = model.settings.language
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
-      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
+    let window = desktopTestPanel(size: NSSize(width: 760, height: 640), style: [.resizable, .fullSizeContentView])
     window.setAccessibilityIdentifier("update-\(UUID().uuidString)")
     var attempts = 0
     var actual = InputMethodInstallationState.updateAvailable(installed: 2, bundled: 3)
@@ -48,7 +42,7 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     let view = NSHostingView(rootView: MainShellView(model: model))
     view.sizingOptions = []
     window.contentView = view
-    window.orderFront(nil)
+    window.makeKeyAndOrderFront(nil)
     addTeardownBlock { @MainActor in
       window.close()
       await input.shutdown()
@@ -62,9 +56,13 @@ final class InputMethodUpdatePromptTests: NativeAccessibilityTestCase {
     await wait(window) { window.attachedSheet != nil && self.button(later, in: window) != nil }
     XCTAssertTrue(press(try XCTUnwrap(button(later, in: window))))
     await wait(window) { window.attachedSheet == nil }
+    XCTAssertFalse(input.shouldPromptForUpdate)
     XCTAssertFalse(model.isShowingSettings)
     XCTAssertEqual(attempts, 0)
 
+    // A sheet can return focus to the active app instead of the test runner.
+    // Establish the next offer's key window independently of the dismissal.
+    await present(window)
     actual = .updateAvailable(installed: 3, bundled: 4)
     input.refreshInstallationState()
     let title = L10n.inputMethod(.update, language: language)

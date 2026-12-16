@@ -12,7 +12,7 @@ struct LocalInputMethodChannelTests {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     let lock = try RimeEngineLock.startup.acquire(in: directory)
-    defer { close(lock) }
+    defer { RimeEngineLock.release(lock) }
     await #expect(throws: RimeProfileImportError.installationBusy) {
       _ = try await RimeEngine.startInputMethod(library: directory, directory: directory, timeout: .zero)
     }
