@@ -99,8 +99,9 @@ writer leave the shared file untouched. The writer queues each append after
 capture has started, after the stop task is scheduled, and after insertion has
 returned, so the write is not on the capture or paste path. The file stays on
 this Mac: no network connection, no transcript, and no audio. It keeps at most
-1 MiB by dropping the oldest lines. Another process reads the same file and
-orders lines by `t`. Readers lock the file during the snapshot and skip malformed
+1 MiB. When the file exceeds that limit, it drops the oldest whole lines to
+leave at least 16 KiB free for new events. Another process reads the same file
+and orders lines by `t`. Readers lock the file during the snapshot and skip malformed
 lines or lines over 511 bytes excluding the newline. Record commit is unchanged.
 
 ### Clipboard reuse

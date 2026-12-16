@@ -209,6 +209,26 @@ final class LocalTimelineTests: XCTestCase {
     XCTAssertFalse(LocalTimeline.recordsDictation(titleKey: .recordDelivery, recognizesSpeech: true))
   }
 
+  func testDefaultRotationLeavesRoomForMoreWholeLines() throws {
+    let url = try temporaryFile()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let line = #"{"v":1,"t":10,"src":"weft","kind":"page.opened"}"#.padding(toLength: 127, withPad: " ", startingAt: 0) + "\n"
+    let next = #"{"v":1,"t":20,"src":"rill","kind":"dictation.started"}"#.padding(toLength: 127, withPad: " ", startingAt: 0) + "\n"
+    let limit = 1 << 20
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(String(repeating: line, count: limit / 128 - 1).utf8).write(to: url)
+    try LocalTimeline.append(line, to: url)
+    XCTAssertEqual(try Data(contentsOf: url).count, limit)
+
+    try LocalTimeline.append(next, to: url)
+    let rotated = try Data(contentsOf: url)
+    XCTAssertEqual(rotated.count, limit - 16 * 1024)
+    XCTAssertTrue(rotated.starts(with: line.utf8))
+    XCTAssertTrue(rotated.suffix(128).elementsEqual(next.utf8))
+    try LocalTimeline.append(line, to: url)
+    XCTAssertEqual(try Data(contentsOf: url).count, rotated.count + 128)
+  }
+
   func testAppendDropsTheOldestLinesPastTheLimit() throws {
     let url = try temporaryFile()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

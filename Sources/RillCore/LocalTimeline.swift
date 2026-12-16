@@ -139,7 +139,9 @@ public struct LocalTimeline: Sendable {
       guard written == payload.count else { throw LocalTimelineError.unwritable }
       let size = Int(end) + written
       if size > limit {
-        try trimOldest(descriptor, size: size, limit: limit)
+        // Leave space for a batch of appends instead of rewriting 1 MiB per event.
+        let retained = limit == maximumFileBytes ? limit - rotationHeadroom : limit
+        try trimOldest(descriptor, size: size, limit: retained)
       }
     #else
       throw LocalTimelineError.unwritable
@@ -147,6 +149,7 @@ public struct LocalTimeline: Sendable {
   }
 
   public static let maximumFileBytes = 1 << 20
+  private static let rotationHeadroom = 16 * 1024
   private static let maximumLineBytes = 511  // Excludes the terminating newline.
 
   #if canImport(Darwin)
