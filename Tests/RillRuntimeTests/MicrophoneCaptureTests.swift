@@ -23,6 +23,36 @@ final class MicrophoneCaptureTests: XCTestCase {
     }
   }
 
+  func testLateDeviceChangeCannotInvalidateTheNextCapture() throws {
+    let center = DelayedConfigurationCenter()
+    let engine = AVAudioEngine()
+    let state = AppleVoiceProcessingConfigurationReuseState(notifications: center)
+    let failures = OSAllocatedUnfairLock(initialState: [AppleVoiceProcessingAudioError]())
+    let report: @Sendable (AppleVoiceProcessingAudioError) -> Void = { error in
+      failures.withLock { $0.append(error) }
+    }
+    state.markConfigured()
+    state.observeChanges(on: engine, failureHandler: report)
+    let change = Notification(name: .AVAudioEngineConfigurationChange, object: engine)
+    let revision = state.revision
+    center.post(change)
+    XCTAssertFalse(state.completeStartValidation(ifRevisionMatches: revision))
+    XCTAssertTrue(state.completeStartValidation(ifRevisionMatches: state.revision))
+    let oldDelivery = try XCTUnwrap(center.delivery.withLock { $0 })
+    state.stopObserving()
+
+    state.observeChanges(on: engine, failureHandler: report)
+    defer { state.stopObserving() }
+    XCTAssertTrue(state.completeStartValidation(ifRevisionMatches: state.revision))
+    oldDelivery(change)
+    XCTAssertTrue(state.isConfigured)
+    XCTAssertEqual(failures.withLock { $0 }, [])
+
+    center.post(change)
+    XCTAssertFalse(state.isConfigured)
+    XCTAssertEqual(failures.withLock { $0 }, [.inputConfigurationChanged])
+  }
+
   func testRawCaptureDeliversTheStrongestChannelWithoutVoiceProcessing() async throws {
     let engine = AVAudioEngine()
     let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2))
@@ -46,6 +76,9 @@ final class MicrophoneCaptureTests: XCTestCase {
     engine.connect(engine.inputNode, to: engine.mainMixerNode, format: format)
     let session = LiveRawMicrophoneAudioEngineSession(inputDeviceID: nil, engine: engine)
     defer { session.stop() }
+    XCTAssertThrowsError(try MicrophoneInput.readyForStart(in: engine, configured: false)) { error in
+      XCTAssertEqual(error as? AppleVoiceProcessingAudioError, .engineWasNotConfigured)
+    }
     try session.configureVoiceProcessing()
     let received = expectation(description: "Captured PCM")
     let samples = OSAllocatedUnfairLock(initialState: [Float]())
@@ -62,6 +95,9 @@ final class MicrophoneCaptureTests: XCTestCase {
       },
       failureHandler: { failure in failures.withLock { $0.append(failure) } }
     )
+    XCTAssertThrowsError(try MicrophoneInput.readyForStart(in: engine, configured: true)) { error in
+      XCTAssertEqual(error as? AppleVoiceProcessingAudioError, .engineMustBeStopped)
+    }
     XCTAssertFalse(engine.inputNode.isVoiceProcessingEnabled)
     let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
     for _ in 0..<16 {
@@ -73,5 +109,18 @@ final class MicrophoneCaptureTests: XCTestCase {
     XCTAssertFalse(first.isEmpty)
     XCTAssertTrue(first.allSatisfy { $0 == 0.25 })
     XCTAssertEqual(failures.withLock { $0 }, [])
+  }
+}
+
+// Keep a delivery that NotificationCenter has already dispatched when the session stops.
+private final class DelayedConfigurationCenter: NotificationCenter, @unchecked Sendable {
+  let delivery = OSAllocatedUnfairLock<(@Sendable (Notification) -> Void)?>(initialState: nil)
+
+  override func addObserver(
+    forName name: Notification.Name?, object: Any?, queue: OperationQueue?,
+    using block: @escaping @Sendable (Notification) -> Void
+  ) -> NSObjectProtocol {
+    delivery.withLock { $0 = block }
+    return super.addObserver(forName: name, object: object, queue: queue, using: block)
   }
 }

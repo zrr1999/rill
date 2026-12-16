@@ -222,6 +222,16 @@ enum MicrophoneInput {
     }
   }
 
+  static func readyForStart(
+    in engine: AVAudioEngine, configured: Bool
+  ) throws -> (node: AVAudioInputNode, format: AVAudioFormat) {
+    guard configured else { throw AppleVoiceProcessingAudioError.engineWasNotConfigured }
+    guard !engine.isRunning else { throw AppleVoiceProcessingAudioError.engineMustBeStopped }
+    let node = engine.inputNode
+    guard let format = format(on: node) else { throw AppleVoiceProcessingAudioError.invalidInputFormat }
+    return (node, format)
+  }
+
   static func format(on node: AVAudioInputNode) -> AVAudioFormat? {
     let format = node.outputFormat(forBus: 0)
     return format.sampleRate > 0 && format.channelCount > 0 ? format : nil
@@ -432,6 +442,57 @@ struct AppleVoiceProcessingConfigurationChangePolicy: Equatable, Sendable {
 final class AppleVoiceProcessingConfigurationReuseState: @unchecked Sendable {
   private let lock = NSLock()
   private var configured = false
+  private let notifications: NotificationCenter
+  private var observer: NSObjectProtocol?
+  private var generation: UInt64 = 0
+  private var changes = AppleVoiceProcessingConfigurationChangePolicy()
+
+  init(notifications: NotificationCenter = .default) {
+    self.notifications = notifications
+  }
+
+  // A retained engine may be started again before a notification from the previous
+  // capture finishes. Check the generation and invalidate the graph under one lock.
+  func observeChanges(
+    on engine: AVAudioEngine, failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void
+  ) {
+    replaceObserver { generation in
+      notifications.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+      ) { [weak self] _ in
+        guard let self else { return }
+        let shouldFail = self.lock.withLock {
+          guard self.generation == generation, self.changes.observeConfigurationChange() else { return false }
+          self.configured = false
+          return true
+        }
+        if shouldFail { failureHandler(.inputConfigurationChanged) }
+      }
+    }
+  }
+
+  func stopObserving() {
+    replaceObserver { _ in nil }
+  }
+
+  private func replaceObserver(_ register: (UInt64) -> NSObjectProtocol?) {
+    let previous = lock.withLock {
+      let previous = observer
+      generation &+= 1
+      changes = AppleVoiceProcessingConfigurationChangePolicy()
+      observer = register(generation)
+      return previous
+    }
+    if let previous { notifications.removeObserver(previous) }
+  }
+
+  var revision: UInt64 {
+    lock.withLock { changes.revision }
+  }
+
+  func completeStartValidation(ifRevisionMatches revision: UInt64) -> Bool {
+    lock.withLock { changes.completeStartValidation(ifRevisionMatches: revision) }
+  }
 
   var isConfigured: Bool {
     lock.withLock { configured }
@@ -793,10 +854,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
   private let startedStateValidator = AppleVoiceProcessingStartedStateValidator()
   private let configurationReuseState = AppleVoiceProcessingConfigurationReuseState()
   private let tearDownLock = NSLock()
-  private let configurationChangeLock = NSLock()
   private var isTapInstalled = false
-  private var configurationChangeObserver: NSObjectProtocol?
-  private var configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
 
   init(inputDeviceID: AppleVoiceProcessingInputDeviceID?) {
     let engine = AVAudioEngine()
@@ -874,17 +932,9 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     bufferHandler: @escaping @Sendable ([Float]) -> Void,
     failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void
   ) throws {
-    guard configurationReuseState.isConfigured else {
-      throw AppleVoiceProcessingAudioError.engineWasNotConfigured
-    }
-    guard !engine.isRunning else {
-      throw AppleVoiceProcessingAudioError.engineMustBeStopped
-    }
-
-    let inputNode = engine.inputNode
-    guard let inputFormat = MicrophoneInput.format(on: inputNode) else {
-      throw AppleVoiceProcessingAudioError.invalidInputFormat
-    }
+    let (inputNode, inputFormat) = try MicrophoneInput.readyForStart(
+      in: engine, configured: configurationReuseState.isConfigured
+    )
     let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
       format: format,
       bufferHandler: bufferHandler,
@@ -898,23 +948,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     isTapInstalled = true
 
     do {
-      configurationChangeLock.withLock {
-        configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-      }
-      configurationChangeObserver = NotificationCenter.default.addObserver(
-        forName: .AVAudioEngineConfigurationChange,
-        object: engine,
-        queue: nil
-      ) { [weak self] _ in
-        guard let self else { return }
-        let shouldFailCapture = self.configurationChangeLock.withLock {
-          self.configurationChangePolicy.observeConfigurationChange()
-        }
-        if shouldFailCapture {
-          self.configurationReuseState.invalidate()
-          failureHandler(.inputConfigurationChanged)
-        }
-      }
+      configurationReuseState.observeChanges(on: engine, failureHandler: failureHandler)
       enableRecordingOtherAudioDucking()
       engine.prepare()
       let preparedInputFormat = AppleVoiceProcessingIOFormat(
@@ -929,9 +963,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
       try engine.start()
       var didCommitStableStartedState = false
       for _ in 0..<4 {
-        let observedRevision = configurationChangeLock.withLock {
-          configurationChangePolicy.revision
-        }
+        let observedRevision = configurationReuseState.revision
         let startedInputFormat = AppleVoiceProcessingIOFormat(
           audioFormat: inputNode.outputFormat(forBus: 0)
         )
@@ -949,17 +981,10 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
             )
           )
         } catch {
-          let changedDuringValidation = configurationChangeLock.withLock {
-            configurationChangePolicy.revision != observedRevision
-          }
-          if changedDuringValidation { continue }
+          if configurationReuseState.revision != observedRevision { continue }
           throw error
         }
-        didCommitStableStartedState = configurationChangeLock.withLock {
-          configurationChangePolicy.completeStartValidation(
-            ifRevisionMatches: observedRevision
-          )
-        }
+        didCommitStableStartedState = configurationReuseState.completeStartValidation(ifRevisionMatches: observedRevision)
         if didCommitStableStartedState { break }
       }
       guard didCommitStableStartedState else {
@@ -983,13 +1008,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     tearDownLock.lock()
     defer { tearDownLock.unlock() }
 
-    if let configurationChangeObserver {
-      NotificationCenter.default.removeObserver(configurationChangeObserver)
-      self.configurationChangeObserver = nil
-    }
-    configurationChangeLock.withLock {
-      configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-    }
+    configurationReuseState.stopObserving()
     engine.stop()
     minimizeOtherAudioDucking()
     if isTapInstalled {
