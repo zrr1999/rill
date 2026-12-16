@@ -90,6 +90,12 @@ the target app.
 6. AppBootstrap-supplied platform output inserts into an authorized target; on
    failure the saved record remains.
 
+### Application launcher
+
+[LauncherModel](../Sources/RillUI/LauncherModel.swift) owns the query, selection and session-only ordering. Refreshes follow the best match until the user moves the selection or opens its actions. That choice then follows the target across reordering. Dismissal cancels directory refresh and search. Records and the launcher share text folding, pinyin and word matching in [SearchText](../Sources/RillCore/SearchText.swift). Each owns its own results and ranking.
+
+[RecordPanelController](../Sources/RillApp/RecordPanelController.swift) presents one page at a time. A draft command retains the window until it finishes. A launcher visit skips record loading and target capture. An explicit selection dispatches a typed command only after dismissal, with no paste or foreground restoration. [ApplicationLauncher](../Sources/RillPlatform/ApplicationLauncher.swift) discovers bundles and opens the selected URL via macOS. AppBootstrap injects those operations and the optional system shortcut. These actions do not start workflow runs or produce records.
+
 ### Clipboard reuse
 
 Native check: enable capture, copy non-sensitive text, find it under All Records,

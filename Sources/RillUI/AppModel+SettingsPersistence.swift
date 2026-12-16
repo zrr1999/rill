@@ -62,8 +62,8 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
   case speechRoute
   case localSpeech
   case openAI
-
   case input
+  case launcher
 
   public var id: String { rawValue }
 
@@ -93,10 +93,9 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
       [.openAIBaseURL, .openAIModel]
 
     case .input:
-      [
-        .longRecordingModeEnabled,
-        .recordingDurationLimit,
-      ]
+      [.longRecordingModeEnabled, .recordingDurationLimit]
+    case .launcher:
+      [.launcherShortcutEnabled]
     }
   }
 
@@ -116,6 +115,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .openAI: L10n.resource("models.service.llm")
 
     case .input: L10n.resource("settings.domain.input")
+    case .launcher: L10n.resource("launcher.title")
     }
   }
 }
@@ -325,6 +325,9 @@ extension AppModel {
     self.settings.isRestoringSettings = true
     applyStoredWorkflowSettings(settings, workflowFiles: workflowFiles)
     applyStoredInterfaceSettings(settings)
+    let available = settings.values.filter { shouldApplyStoredSetting($0.key) }
+    applyScalarSettings(available, in: .input)
+    applyScalarSettings(available, in: .launcher)
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -570,21 +573,6 @@ extension AppModel {
         ttsModelOptions.contains(where: { $0.id == storedModel })
           ? (storedModel ?? defaultTTSModelIdentifier)
           : defaultTTSModelIdentifier)
-    }
-
-    if shouldApplyStoredSetting(.longRecordingModeEnabled),
-      let rawLongRecordingMode = settings.values[.longRecordingModeEnabled]
-    {
-      applyLongRecordingModeEnabled(
-        AppSettingsCodec.storedBoolean(
-          rawLongRecordingMode, defaultValue: false))
-    }
-
-    if shouldApplyStoredSetting(.recordingDurationLimit),
-      let rawDurationLimit = settings.values[.recordingDurationLimit],
-      let durationLimit = RecordingDurationLimit(rawValue: rawDurationLimit)
-    {
-      applyRecordingDurationLimit(durationLimit)
     }
   }
 
@@ -930,6 +918,10 @@ extension AppModel {
       }
       if let model = values[AppSettingKey.openAIModel] {
         applyLanguageModelIdentifier(model)
+      }
+    case .launcher:
+      if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
+        launcher.configureShortcut(enabled: enabled)
       }
     case .input:
       if let rawValue = values[.longRecordingModeEnabled],

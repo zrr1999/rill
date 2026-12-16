@@ -697,6 +697,7 @@ func makeHarness(
   writeClipboardTextAction: @escaping @MainActor (String) -> Void = { _ in },
   showRecordPanelAction: @escaping @Sendable () async -> Void = {},
   voiceResourceServices: VoiceResourceServices = makeVoiceResourceServicesForTesting(),
+  launcher: LauncherModel? = nil,
   recordInteractionServices: RecordInteractionServices = makeRecordInteractionServicesForTesting()
 ) -> AppModelTestHarness {
   let eventBus = EventBus()
@@ -802,6 +803,7 @@ func makeHarness(
     openAccessibilitySettingsAction: {},
     openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {},
     voiceResourceServices: voiceResourceServices,
+    launcher: launcher,
     recordInteractionServices: recordInteractionServices
   )
   model.installRecordPanelAction {

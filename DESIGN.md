@@ -204,9 +204,13 @@ The floating workspace uses a quiet text action for finishing editing or adding 
 
 ### Search and text input
 
-`RecordSearchField` and the global-search bridge retain `NSSearchField` focus and keyboard handling. The panel search height and padding are extracted above; draft search uses the opaque text background. Global search remains navigation and does not paste a selected result. Empty states group their explanation and recovery action in `ContentUnavailableView`; search fits the available viewport so source-failure notices do not push Clear Search out of view. Failure symbols carry warning color while explanations use semantic text colors.
+`PanelSearchField` and the global-search bridge retain `NSSearchField` focus and keyboard handling. The panel search height and padding are extracted above; draft search uses the opaque text background. Global search remains navigation and does not paste a selected result. Empty states group their explanation and recovery action in `ContentUnavailableView`; search fits the available viewport so source-failure notices do not push Clear Search out of view. Failure symbols carry warning color while explanations use semantic text colors.
 
 Drafts uses one mounted `NSTextView` with native selection, undo, scrolling, and IME composition. Return inserts a newline in the editor; Command-Return sends explicitly outside composition. The list's Return action, layered Escape, and target handoff follow [continuous output](docs/continuous-output.md). Preserve the editor, query, selection, and undo state across panel mode changes.
+
+### Launcher
+
+The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. A launch runs after the panel has closed.
 
 ### Unified panel
 
