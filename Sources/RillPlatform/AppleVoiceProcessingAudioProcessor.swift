@@ -199,7 +199,33 @@ protocol AppleVoiceProcessingEngineConfigurationTarget: AnyObject {
   func establishVoiceProcessingOutputPath(matching format: AppleVoiceProcessingIOFormat) -> Bool
 }
 
+extension AVAudioEngine {
+  func selectCaptureDevice(_ inputDeviceID: AppleVoiceProcessingInputDeviceID?) throws {
+    guard let inputDeviceID else { return }
+    guard let audioUnit = inputNode.audioUnit else {
+      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
+    }
+    var mutableInputDeviceID = inputDeviceID
+    let status = AudioUnitSetProperty(
+      audioUnit,
+      kAudioOutputUnitProperty_CurrentDevice,
+      kAudioUnitScope_Global,
+      0,
+      &mutableInputDeviceID,
+      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
+    )
+    guard status == noErr else {
+      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
+    }
+  }
+}
+
 struct AppleVoiceProcessingIOFormat: Equatable, @unchecked Sendable {
+  static func input(on node: AVAudioInputNode) -> AVAudioFormat? {
+    let format = node.outputFormat(forBus: 0)
+    return format.sampleRate > 0 && format.channelCount > 0 ? format : nil
+  }
+
   let audioFormat: AVAudioFormat
 
   init(audioFormat: AVAudioFormat) {
@@ -241,9 +267,8 @@ final class AppleVoiceProcessingOutputPath: @unchecked Sendable {
   }
 
   var inputFormat: AppleVoiceProcessingIOFormat? {
-    let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { return nil }
-    return AppleVoiceProcessingIOFormat(audioFormat: inputFormat)
+    AppleVoiceProcessingIOFormat.input(on: engine.inputNode)
+      .map(AppleVoiceProcessingIOFormat.init(audioFormat:))
   }
 
   func establish(matching format: AppleVoiceProcessingIOFormat) -> Bool {
@@ -443,10 +468,21 @@ struct AppleVoiceProcessingChannelSelection: Equatable, Sendable {
   let channelRMS: [Float]
 }
 
+private func captureRMS(_ samples: some RandomAccessCollection<Float>) -> Float {
+  guard !samples.isEmpty else { return 0 }
+  var squaredSum = 0.0
+  for sample in samples {
+    let value = Double(sample)
+    squaredSum += value * value
+  }
+  let result = Float((squaredSum / Double(samples.count)).squareRoot())
+  return result.isFinite ? result : 0
+}
+
 enum AppleVoiceProcessingChannelSelector {
   static func select(channelSamples: [[Float]]) -> AppleVoiceProcessingChannelSelection? {
     guard !channelSamples.isEmpty else { return nil }
-    return selection(channelRMS: channelSamples.map(rms))
+    return selection(channelRMS: channelSamples.map(captureRMS))
   }
 
   static func select(
@@ -471,27 +507,10 @@ enum AppleVoiceProcessingChannelSelector {
     var channelRMS: [Float] = []
     channelRMS.reserveCapacity(channelCount)
     for channelIndex in 0..<channelCount {
-      var squaredSum = 0.0
-      let samples = channelData[channelIndex]
-      for frameIndex in 0..<frameLength {
-        let sample = Double(samples[frameIndex])
-        squaredSum += sample * sample
-      }
-      let value = Float((squaredSum / Double(frameLength)).squareRoot())
-      channelRMS.append(value.isFinite ? value : 0)
+      let samples = UnsafeBufferPointer(start: channelData[channelIndex], count: frameLength)
+      channelRMS.append(captureRMS(samples))
     }
     return selection(channelRMS: channelRMS)
-  }
-
-  private static func rms(_ samples: [Float]) -> Float {
-    guard !samples.isEmpty else { return 0 }
-    var squaredSum = 0.0
-    for sample in samples {
-      let value = Double(sample)
-      squaredSum += value * value
-    }
-    let result = Float((squaredSum / Double(samples.count)).squareRoot())
-    return result.isFinite ? result : 0
   }
 
   private static func selection(
@@ -518,6 +537,13 @@ struct AppleVoiceProcessingCaptureDiagnostics: Equatable, Sendable {
   let selectedChannel: Int
   let channelRMS: [Float]
   let outputRMS: Float
+
+  func log(to logger: Logger, source: String) {
+    let levels = channelRMS.map { String(format: "%.6f", $0) }.joined(separator: ",")
+    logger.debug(
+      "\(source, privacy: .public) input format=\(inputFormatDescription, privacy: .public) selectedChannel=\(selectedChannel, privacy: .public) channelRMS=[\(levels, privacy: .public)] outputRMS=\(outputRMS, privacy: .public)"
+    )
+  }
 }
 
 struct AppleVoiceProcessingCaptureConversion: Sendable {
@@ -536,6 +562,37 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
 
   init(outputFormat: AVAudioFormat) {
     self.outputFormat = outputFormat
+  }
+
+  static func makeTap(
+    format: AppleVoiceProcessingCaptureFormat,
+    bufferHandler: @escaping @Sendable ([Float]) -> Void,
+    failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void,
+    diagnostics: @escaping @Sendable (AppleVoiceProcessingCaptureConversion) -> Void
+  ) throws -> AVAudioNodeTapBlock {
+    guard
+      let outputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: format.sampleRate,
+        channels: format.channelCount,
+        interleaved: false
+      )
+    else {
+      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
+    }
+    let captureConverter = Self(outputFormat: outputFormat)
+
+    return { buffer, _ in
+      do {
+        let conversion = try captureConverter.convert(buffer)
+        diagnostics(conversion)
+        bufferHandler(conversion.samples)
+      } catch let error as AppleVoiceProcessingAudioError {
+        failureHandler(error)
+      } catch {
+        failureHandler(.audioConversionFailed(error.localizedDescription))
+      }
+    }
   }
 
   func convert(_ buffer: AVAudioPCMBuffer) throws -> AppleVoiceProcessingCaptureConversion {
@@ -584,7 +641,7 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
         inputChannelCount: buffer.format.channelCount,
         selectedChannel: selection.selectedChannel,
         channelRMS: selection.channelRMS,
-        outputRMS: Self.rms(samples)
+        outputRMS: captureRMS(samples)
       ),
       shouldReportDiagnostics: shouldReportDiagnostics
     )
@@ -665,17 +722,6 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
       )
     }
     return outputBuffer
-  }
-
-  private static func rms(_ samples: [Float]) -> Float {
-    guard !samples.isEmpty else { return 0 }
-    var squaredSum = 0.0
-    for sample in samples {
-      let value = Double(sample)
-      squaredSum += value * value
-    }
-    let result = Float((squaredSum / Double(samples.count)).squareRoot())
-    return result.isFinite ? result : 0
   }
 }
 
@@ -800,7 +846,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
   }
 
   func configureVoiceProcessingInputDevice() throws {
-    try configureInputDeviceIfNeeded()
+    try engine.selectCaptureDevice(inputDeviceID)
   }
 
   func establishVoiceProcessingOutputPath(
@@ -833,45 +879,19 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     }
 
     let inputNode = engine.inputNode
-    let inputFormat = inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+    guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: inputNode) else {
       throw AppleVoiceProcessingAudioError.invalidInputFormat
     }
-    guard
-      let outputFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: format.sampleRate,
-        channels: format.channelCount,
-        interleaved: false
-      )
-    else {
-      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
-    }
-    let captureConverter = AppleVoiceProcessingCaptureConverter(outputFormat: outputFormat)
-
-    inputNode.installTap(
-      onBus: 0,
-      bufferSize: format.bufferFrameCount,
-      format: nil
-    ) { buffer, _ in
-      do {
-        let conversion = try captureConverter.convert(buffer)
-        if conversion.shouldReportDiagnostics {
-          let diagnostics = conversion.diagnostics
-          let channelRMS = diagnostics.channelRMS
-            .map { String(format: "%.6f", $0) }
-            .joined(separator: ",")
-          Self.logger.debug(
-            "VPIO input format=\(diagnostics.inputFormatDescription, privacy: .public) selectedChannel=\(diagnostics.selectedChannel, privacy: .public) channelRMS=[\(channelRMS, privacy: .public)] outputRMS=\(diagnostics.outputRMS, privacy: .public)"
-          )
-        }
-        bufferHandler(conversion.samples)
-      } catch let error as AppleVoiceProcessingAudioError {
-        failureHandler(error)
-      } catch {
-        failureHandler(.audioConversionFailed(error.localizedDescription))
+    let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
+      format: format,
+      bufferHandler: bufferHandler,
+      failureHandler: failureHandler
+    ) { conversion in
+      if conversion.shouldReportDiagnostics {
+        conversion.diagnostics.log(to: Self.logger, source: "VPIO")
       }
     }
+    inputNode.installTap(onBus: 0, bufferSize: format.bufferFrameCount, format: nil, block: tap)
     isTapInstalled = true
 
     do {
@@ -954,25 +974,6 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     // Failed configuration/start and route-change paths invalidate the state
     // before stopping, so those still receive a full teardown below.
     tearDownEngine(preserveConfiguration: configurationReuseState.isConfigured)
-  }
-
-  private func configureInputDeviceIfNeeded() throws {
-    guard let inputDeviceID else { return }
-    guard let audioUnit = engine.inputNode.audioUnit else {
-      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
-    }
-    var mutableInputDeviceID = inputDeviceID
-    let status = AudioUnitSetProperty(
-      audioUnit,
-      kAudioOutputUnitProperty_CurrentDevice,
-      kAudioUnitScope_Global,
-      0,
-      &mutableInputDeviceID,
-      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
-    )
-    guard status == noErr else {
-      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
-    }
   }
 
   private func tearDownEngine(preserveConfiguration: Bool) {

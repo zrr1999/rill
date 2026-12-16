@@ -1,5 +1,4 @@
 @preconcurrency import AVFoundation
-import AudioToolbox
 import Foundation
 import OSLog
 
@@ -52,9 +51,8 @@ private final class LiveRawMicrophoneAudioEngineSession:
     }
 
     do {
-      try configureInputDeviceIfNeeded()
-      let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+      try engine.selectCaptureDevice(inputDeviceID)
+      guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: engine.inputNode) else {
         throw AppleVoiceProcessingAudioError.invalidInputFormat
       }
       configuredInputFormat = AppleVoiceProcessingIOFormat(audioFormat: inputFormat)
@@ -79,49 +77,23 @@ private final class LiveRawMicrophoneAudioEngineSession:
     }
 
     let inputNode = engine.inputNode
-    let inputFormat = inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+    guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: inputNode) else {
       throw AppleVoiceProcessingAudioError.invalidInputFormat
     }
     guard configuredInputFormat?.matches(inputFormat) == true else {
       configurationReuseState.invalidate()
       throw AppleVoiceProcessingAudioError.inputConfigurationChanged
     }
-    guard
-      let outputFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: format.sampleRate,
-        channels: format.channelCount,
-        interleaved: false
-      )
-    else {
-      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
-    }
-    let captureConverter = AppleVoiceProcessingCaptureConverter(outputFormat: outputFormat)
-
-    inputNode.installTap(
-      onBus: 0,
-      bufferSize: format.bufferFrameCount,
-      format: nil
-    ) { [weak self] buffer, _ in
-      do {
-        let conversion = try captureConverter.convert(buffer)
-        if self?.shouldReportDiagnostics(conversion) == true {
-          let diagnostics = conversion.diagnostics
-          let channelRMS = diagnostics.channelRMS
-            .map { String(format: "%.6f", $0) }
-            .joined(separator: ",")
-          Self.logger.debug(
-            "Raw input format=\(diagnostics.inputFormatDescription, privacy: .public) selectedChannel=\(diagnostics.selectedChannel, privacy: .public) channelRMS=[\(channelRMS, privacy: .public)] outputRMS=\(diagnostics.outputRMS, privacy: .public)"
-          )
-        }
-        bufferHandler(conversion.samples)
-      } catch let error as AppleVoiceProcessingAudioError {
-        failureHandler(error)
-      } catch {
-        failureHandler(.audioConversionFailed(error.localizedDescription))
+    let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
+      format: format,
+      bufferHandler: bufferHandler,
+      failureHandler: failureHandler
+    ) { [weak self] conversion in
+      if self?.shouldReportDiagnostics(conversion) == true {
+        conversion.diagnostics.log(to: Self.logger, source: "Raw")
       }
     }
+    inputNode.installTap(onBus: 0, bufferSize: format.bufferFrameCount, format: nil, block: tap)
     isTapInstalled = true
 
     do {
@@ -179,25 +151,6 @@ private final class LiveRawMicrophoneAudioEngineSession:
 
   func stop() {
     tearDownEngine(preserveConfiguration: configurationReuseState.isConfigured)
-  }
-
-  private func configureInputDeviceIfNeeded() throws {
-    guard let inputDeviceID else { return }
-    guard let audioUnit = engine.inputNode.audioUnit else {
-      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
-    }
-    var mutableInputDeviceID = inputDeviceID
-    let status = AudioUnitSetProperty(
-      audioUnit,
-      kAudioOutputUnitProperty_CurrentDevice,
-      kAudioUnitScope_Global,
-      0,
-      &mutableInputDeviceID,
-      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
-    )
-    guard status == noErr else {
-      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
-    }
   }
 
   private func shouldReportDiagnostics(
