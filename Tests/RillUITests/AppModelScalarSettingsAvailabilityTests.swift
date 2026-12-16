@@ -103,6 +103,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
 
   func testRecoveredScalarDomainsAcceptProductionCommandsAndPersist() async {
     let storedValues: [AppSettingKey: String] = [
+      .launcherShortcutEnabled: "true",
       .interfaceLanguage: AppLanguage.english.rawValue,
       .systemClipboardCaptureEnabled: "false",
       .preferredSpeechEngine: PreferredSpeechEngine.local.rawValue,
@@ -118,6 +119,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     )
     await waitUntil { !harness.model.settings.isLoading }
 
+    XCTAssertFalse(harness.model.launcher.shortcutEnabled)
     await store.setUnavailableKeys([])
     for domain in [
       ScalarSettingsDomain.interface,
@@ -132,6 +134,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       XCTAssertFalse(harness.model.settings.hasUnavailableScalarSettings(in: domain))
     }
 
+    XCTAssertTrue(harness.model.launcher.shortcutEnabled)
     XCTAssertTrue(harness.model.setInterfaceLanguage(.simplifiedChinese))
     XCTAssertTrue(harness.model.setSystemClipboardCaptureEnabled(true))
     XCTAssertTrue(harness.model.setLongRecordingModeEnabled(true))

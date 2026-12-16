@@ -90,7 +90,7 @@ package struct LauncherPanelView: View {
       ScrollView {
         LazyVStack(spacing: 2) {
           ForEach(launcher.results.enumerated(), id: \.element.id) { index, entry in
-            row(at: index, selected: index == launcher.selection) {
+            row(at: index, command: entry.primaryCommand, selected: index == launcher.selection) {
               icon(entry)
               Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
               if entry.application.isRunning {
@@ -107,7 +107,7 @@ package struct LauncherPanelView: View {
           ContentUnavailableView(text(.empty), systemImage: RillSystemSymbol.magnifyingglass.rawValue)
         }
       }
-      .onChange(of: launcher.selected?.id) { _, id in
+      .onChange(of: launcher.selected?.id, initial: true) { _, id in
         if let id { proxy.scrollTo(id) }
       }
     }
@@ -121,7 +121,7 @@ package struct LauncherPanelView: View {
       }.padding(12)
       Divider().padding(.bottom, 6)
       ForEach(entry.commands.enumerated(), id: \.offset) { index, command in
-        row(at: index, selected: index == selected) {
+        row(at: index, command: command, selected: index == selected) {
           switch command {
           case .openApplication: Label(text(.open), systemImage: RillSystemSymbol.arrowForward.rawValue)
           case .reveal: Label(text(.reveal), systemImage: RillSystemSymbol.folder.rawValue)
@@ -137,9 +137,13 @@ package struct LauncherPanelView: View {
       .resizable().scaledToFit().frame(width: 30, height: 30).accessibilityHidden(true)
   }
 
-  private func row<Content: View>(at index: Int, selected: Bool, @ViewBuilder content: () -> Content) -> some View {
+  private func row<Content: View>(
+    at index: Int, command: LauncherCommand, selected: Bool, @ViewBuilder content: () -> Content
+  ) -> some View {
     Button {
-      submit(index)
+      // A directory refresh can reorder rows between mouse-down and mouse-up.
+      guard launcher.command(at: index) == command else { return }
+      onSubmit(command)
     } label: {
       HStack(spacing: 10) {
         content()

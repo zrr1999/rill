@@ -9,9 +9,10 @@ struct LauncherEntry: Identifiable, Sendable {
   private let initials: String
   private let approximation: SearchApproximation
 
-  var id: URL { application.url }
+  var id: URL { application.id }
   var title: String { application.name }
-  var commands: [LauncherCommand] { [.openApplication(application), .reveal(application.url)] }
+  var primaryCommand: LauncherCommand { .openApplication(application) }
+  var commands: [LauncherCommand] { [primaryCommand, .reveal(application.url)] }
 
   init(application: LauncherApplication) throws {
     self.application = application

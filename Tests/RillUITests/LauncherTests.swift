@@ -73,6 +73,51 @@ final class LauncherTests: XCTestCase {
     launcher.shutdown()
   }
 
+  func testRefreshFollowsTheBestMatchUntilTheUserChoosesARow() async {
+    let prefix = app("Terminal Pro")
+    let exact = app("Terminal")
+    for chooseRow in [false, true] {
+      var pending: CheckedContinuation<[LauncherApplication], Never>?
+      var visits = 0
+      let launcher = LauncherModel(
+        applications: {
+          visits += 1
+          if visits == 1 { return [prefix] }
+          return await withCheckedContinuation { pending = $0 }
+        }, perform: { _ in }, setShortcut: { _ in true })
+      launcher.start()
+      await launcher.waitForSearch()
+      launcher.start()
+      launcher.setQuery("terminal")
+      while pending == nil || launcher.isSearching { await Task.yield() }
+      XCTAssertEqual(launcher.command(), .openApplication(prefix))
+      if chooseRow { launcher.toggleActions() }
+      pending?.resume(returning: [prefix, exact])
+      await launcher.waitForSearch()
+      XCTAssertEqual(launcher.command(), .openApplication(chooseRow ? prefix : exact))
+      XCTAssertEqual(launcher.actionIndex, chooseRow ? 0 : nil)
+      launcher.shutdown()
+    }
+  }
+
+  func testCancelledOpenCannotReorderTheNextVisit() async {
+    let apps = [app("First"), app("Second")]
+    var pending: CheckedContinuation<Void, Never>?
+    let launcher = LauncherModel(
+      applications: { apps },
+      perform: { _ in await withCheckedContinuation { pending = $0 } },
+      setShortcut: { _ in true })
+    let open = Task { try await launcher.execute(.openApplication(apps[1])) }
+    while pending == nil { await Task.yield() }
+    open.cancel()
+    pending?.resume()
+    _ = await open.result
+    launcher.start()
+    await launcher.waitForSearch()
+    XCTAssertEqual(launcher.command(), .openApplication(apps[0]))
+    launcher.shutdown()
+  }
+
   func testLateDirectoryRefreshCannotReplaceANewerVisit() async {
     var pending: CheckedContinuation<[LauncherApplication], Never>?
     var visits = 0

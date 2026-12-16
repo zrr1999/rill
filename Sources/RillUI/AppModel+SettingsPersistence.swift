@@ -326,6 +326,7 @@ extension AppModel {
     self.settings.isRestoringSettings = true
     applyStoredWorkflowSettings(settings, workflowFiles: workflowFiles)
     applyStoredInterfaceSettings(settings)
+    applyScalarSettings(settings.values.filter { shouldApplyStoredSetting($0.key) }, in: .input)
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -571,28 +572,6 @@ extension AppModel {
         ttsModelOptions.contains(where: { $0.id == storedModel })
           ? (storedModel ?? defaultTTSModelIdentifier)
           : defaultTTSModelIdentifier)
-    }
-
-    if shouldApplyStoredSetting(.launcherShortcutEnabled),
-      let rawValue = settings.values[.launcherShortcutEnabled],
-      let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue)
-    {
-      launcher.configureShortcut(enabled: enabled)
-    }
-
-    if shouldApplyStoredSetting(.longRecordingModeEnabled),
-      let rawLongRecordingMode = settings.values[.longRecordingModeEnabled]
-    {
-      applyLongRecordingModeEnabled(
-        AppSettingsCodec.storedBoolean(
-          rawLongRecordingMode, defaultValue: false))
-    }
-
-    if shouldApplyStoredSetting(.recordingDurationLimit),
-      let rawDurationLimit = settings.values[.recordingDurationLimit],
-      let durationLimit = RecordingDurationLimit(rawValue: rawDurationLimit)
-    {
-      applyRecordingDurationLimit(durationLimit)
     }
   }
 

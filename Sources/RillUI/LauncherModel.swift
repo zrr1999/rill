@@ -11,26 +11,27 @@ public final class LauncherModel {
   private var recent: [URL] = []
   private var refresh: Task<Void, Never>?
   private var search: Task<Void, Never>?
-  private var stopped = false
-  private var active = false
+  private enum State { case closed, open, shutdown }
+  private var state = State.closed
+  // An untouched selection follows the best match as fresh results arrive.
+  private var chosenIndex: Int?
 
   package var showPanel: (() -> Void)?
   private(set) var shortcutEnabled = false
   private(set) var shortcutUnavailable = false
-  private(set) var isRefreshing = false
-  private(set) var isSearching = false
+  var isRefreshing: Bool { refresh != nil }
+  var isSearching: Bool { search != nil }
   private(set) var openFailed = false
   private(set) var results: [LauncherEntry] = []
-  private(set) var selection = 0
+  var selection: Int { chosenIndex ?? 0 }
   private(set) var actionIndex: Int?
   private(set) var query = ""
 
   func setQuery(_ text: String) {
-    guard active, text != query else { return }
+    guard state == .open, text != query else { return }
     query = text
     openFailed = false
-    actionIndex = nil
-    filter(keepingSelection: false)
+    filter(resetSelection: true)
   }
 
   package init(
@@ -44,41 +45,43 @@ public final class LauncherModel {
   }
 
   func configureShortcut(enabled: Bool) {
-    guard !stopped else { return }
+    guard state != .shutdown else { return }
     shortcutEnabled = enabled
     let callback: @MainActor () -> Void = { [weak self] in self?.showPanel?() }
     shortcutUnavailable = !setShortcut(enabled ? callback : nil) && enabled
   }
 
   package func start() {
-    guard !stopped else { return }
+    guard state != .shutdown else { return }
     stop()
     openFailed = false
-    active = true
-    isRefreshing = true
-    if !catalog.isEmpty { filter(keepingSelection: false) }
+    state = .open
+    if !catalog.isEmpty { filter() }
     refresh = Task { [weak self, applications] in
       let updated = try? await LauncherEntry.prepare(applications())
       guard let self, !Task.isCancelled else { return }
-      self.isRefreshing = false
+      self.refresh = nil
       guard let updated else { return }
       self.catalog = updated
-      self.filter(keepingSelection: true)
+      self.filter()
     }
   }
 
-  private func filter(keepingSelection: Bool) {
+  private func filter(resetSelection: Bool = false) {
     search?.cancel()
-    isSearching = true
+    if resetSelection {
+      chosenIndex = nil
+      actionIndex = nil
+    }
+    let chosen = chosenIndex == nil ? nil : selected?.id
     search = Task { [weak self, catalog, query, recent] in
       guard let rows = try? await LauncherEntry.search(catalog, query: query, recent: recent),
         !Task.isCancelled, let self
       else { return }
-      let previous = keepingSelection ? self.selected?.id : nil
       self.results = rows
-      self.selection = rows.firstIndex { $0.id == previous } ?? 0
-      if self.selected?.id != previous { self.actionIndex = nil }
-      self.isSearching = false
+      self.chosenIndex = chosen.flatMap { id in rows.firstIndex { $0.id == id } }
+      if self.chosenIndex == nil { self.actionIndex = nil }
+      self.search = nil
     }
   }
 
@@ -88,23 +91,24 @@ public final class LauncherModel {
   }
 
   package func stop() {
-    active = false
+    guard state == .open else { return }
+    state = .closed
     query = ""
     refresh?.cancel()
     search?.cancel()
     refresh = nil
     search = nil
-    isRefreshing = false
-    isSearching = false
-    selection = 0
+    chosenIndex = nil
     actionIndex = nil
     results = []
   }
 
   package func shutdown() {
-    stopped = true
     stop()
+    state = .shutdown
     showPanel = nil
+    recent = []
+    catalog = []
     _ = setShortcut(nil)
   }
 
@@ -115,12 +119,13 @@ public final class LauncherModel {
     if let actionIndex {
       self.actionIndex = min(max(0, actionIndex + amount), selected.commands.count - 1)
     } else {
-      selection = min(max(0, selection + amount), results.count - 1)
+      chosenIndex = min(max(0, selection + amount), results.count - 1)
     }
   }
 
   package func toggleActions() {
     guard !isSearching, selected != nil else { return }
+    chosenIndex = selection
     actionIndex = actionIndex == nil ? 0 : nil
   }
 
@@ -137,13 +142,15 @@ public final class LauncherModel {
       return selected.commands.indices.contains(target) ? selected.commands[target] : nil
     }
     let target = index ?? selection
-    return results.indices.contains(target) ? results[target].commands.first : nil
+    return results.indices.contains(target) ? results[target].primaryCommand : nil
   }
 
   package func execute(_ command: LauncherCommand) async throws {
-    guard !stopped else { throw CancellationError() }
+    guard state != .shutdown else { throw CancellationError() }
     try Task.checkCancellation()
     try await perform(command)
+    try Task.checkCancellation()
+    guard state != .shutdown else { return }
     if case .openApplication(let app) = command {
       recent.removeAll { $0 == app.id }
       recent.insert(app.id, at: 0)
