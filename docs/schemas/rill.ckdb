@@ -1,0 +1,7 @@
+DEFINE SCHEMA
+    RECORD TYPE RillSyncItem (
+        removed ENCRYPTED INT64,
+        mutation ENCRYPTED STRING,
+        body ENCRYPTED BYTES,
+        attachment ASSET
+    );

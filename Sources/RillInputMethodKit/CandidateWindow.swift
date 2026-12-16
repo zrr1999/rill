@@ -37,8 +37,8 @@ final class CandidateWindow {
       return
     }
     let visible = anchor.visibleFrame
-    let content = candidateContentView()
-    let stack = NSStackView()
+    let content = OpaqueCandidateSurface()
+    let stack = CandidateStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 2
@@ -58,7 +58,8 @@ final class CandidateWindow {
       button.cell?.lineBreakMode = .byTruncatingTail
       button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       let isSelected = index == snapshot.selected
-      button.contentTintColor = isSelected ? .controlAccentColor : .labelColor
+      if isSelected { stack.selectedButton = button }
+      button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
       button.setAccessibilityLabel(
         InputMethodAppearance.defaults.candidateTitle(
           at: index, text: candidate.text, comment: candidate.comment))
@@ -101,9 +102,9 @@ final class CandidateWindow {
     if body is NSScrollView {
       content.layoutSubtreeIfNeeded()
       stack.layoutSubtreeIfNeeded()
-      let index = stack.arrangedSubviews.indices.contains(snapshot.selected) ? snapshot.selected : 0
-      let selected = stack.arrangedSubviews[index]
-      selected.scrollToVisible(selected.bounds)
+      if let selected = stack.selectedButton ?? stack.arrangedSubviews.first {
+        selected.scrollToVisible(selected.bounds)
+      }
     }
     panel.orderFrontRegardless()
   }
@@ -113,25 +114,22 @@ final class CandidateWindow {
     placement.reset()
   }
   @objc private func choose(_ sender: NSButton) { selected?(sender.tag) }
+}
 
-  private func candidateContentView() -> NSView {
-    let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    if reduceTransparency || increaseContrast {
-      return OpaqueCandidateSurface()
-    }
-    let content = NSVisualEffectView()
-    content.material = .popover
-    content.state = .active
-    content.wantsLayer = true
-    content.layer?.cornerRadius = 9
-    return content
+@MainActor
+private final class CandidateStackView: NSStackView {
+  weak var selectedButton: NSButton?
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard let selectedButton else { return }
+    // Extend into the stack's margins without shifting the number or reducing the title width.
+    let row = convert(selectedButton.bounds, from: selectedButton).insetBy(dx: -5, dy: 0)
+    NSColor.selectedContentBackgroundColor.setFill()
+    NSBezierPath(roundedRect: row, xRadius: 4, yRadius: 4).fill()
   }
 }
 
-/// Opaque fallback for Reduce Transparency and Increase Contrast. The semantic
-/// color is resolved while drawing so an appearance change does not keep a
-/// stale layer color. The radius matches the existing candidate chrome.
 @MainActor
 private final class OpaqueCandidateSurface: NSView {
   override var isOpaque: Bool { false }

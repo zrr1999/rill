@@ -4,6 +4,27 @@ import Testing
 
 @MainActor
 struct JevPolishingSettingsTests {
+  @Test func switchingToClef2RetainsTheAccountButRequiresNewAuthorization() throws {
+    let fixture = JevPanelFixture()
+    let model = JevAPISettingsModel(service: fixture.service)
+    let source = fixture.service.settings
+    let account = String(repeating: "a", count: 32)
+    model.selectModel(.clef)
+    model.setAccountID(account)
+    model.setKey("previous-test-key")
+    model.isPolishingEnabled = true
+    let previous = try #require(source.currentAuthorization())
+
+    model.selectModel(.clef2)
+    #expect(model.configuration.accountID == account)
+    #expect(!model.isConfigured && !model.isPolishingEnabled)
+    #expect(!source.isCurrent(previous))
+    #expect(source.rankingAuthorization() == nil)
+    model.setKey("new-test-key")
+    #expect(source.rankingAuthorization()?.configuration.model == .clef2)
+    #expect(source.currentAuthorization() == nil)
+  }
+
   @Test func oneCredentialHasIndependentPolishingConsentAndSynchronousRevocation() throws {
     let fixture = JevPanelFixture()
     let model = JevAPISettingsModel(service: fixture.service)

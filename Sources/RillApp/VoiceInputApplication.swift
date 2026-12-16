@@ -17,6 +17,18 @@ private enum RillEntryPoint {
         exit(1)
       }
     }
+    if arguments.contains("--smoke-launch") {
+      guard Bundle.main.object(forInfoDictionaryKey: "RillBuildKind") as? String == "preflight",
+        arguments.count == 3, arguments[1] == "--smoke-launch",
+        let phase = LaunchSmoke(rawValue: arguments[2])
+      else { exit(2) }
+      do {
+        try phase.run()
+      } catch {
+        FileHandle.standardError.write(Data("Cannot initialize isolated launch storage.\n".utf8))
+        exit(1)
+      }
+    }
     RillApplication.main()
   }
 }
@@ -26,6 +38,7 @@ struct RillApplication: App {
 
   @NSApplicationDelegateAdaptor(VoiceInputApplicationDelegate.self)
   private var applicationDelegate
+  private let updater = AppUpdater()
   @State private var container: AppContainer
   private let recordPanelController: RecordPanelController
   private let liveSubtitlePanelController: LiveSubtitlePanelController
@@ -62,6 +75,10 @@ struct RillApplication: App {
         }
       )
     }
+    container.model.launcher.showPanel = { [weak recordPanelController, weak model = container.model] in
+      guard let model, !model.isApplicationShuttingDown else { return }
+      recordPanelController?.showLauncher(model: model)
+    }
     container.model.installRecordPanelAction { showPanel(nil, true) }
     container.model.recordWorkspace.buffers.openEditorAction = { showPanel(.drafts, false) }
     container.model.voice.installLiveSubtitlePanelAction {
@@ -95,6 +112,7 @@ struct RillApplication: App {
   var body: some Scene {
     Window(container.model.localizedWindowTitle, id: Self.mainWindowID) {
       MainShellView(model: container.model)
+        .environment(updater?.settings)
         .environment(\.locale, container.model.settings.language.formattingLocale)
     }
     .defaultSize(width: 960, height: 720)

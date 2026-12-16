@@ -141,7 +141,10 @@ The editor's exact font and text insets come from [BufferDraftTextEditor](Source
 Input-method candidates default to the 20pt system font. Their text, numbers and
 comments may use a user-selected installed font and size from 10–48pt. This is a
 candidate-panel preference; settings controls retain system typography and the
-panel retains its semantic colors and selected-candidate accessibility state.
+panel uses an opaque system control background in both appearances. The selected
+row pairs the system selection background with its contrasting text color and
+exposes its selected state to accessibility. The highlight extends into the side
+margins so numbers and text stay aligned as the selection moves.
 Candidate lists that exceed the visible display height scroll, keeping the
 selected row in view.
 
@@ -162,7 +165,7 @@ Spacing follows [RillSpacing](Sources/RillUI/RillCard.swift): compact inline gap
 | Unified panel | Centered on the pointer screen; preferred size scales with body text and shrinks to the visible frame | [RecordPanelController](Sources/RillApp/RecordPanelController.swift) |
 | Recording overlay | Fixed compact/expanded surface sizes in frontmatter; shadow insets are outside those surfaces | [LiveSubtitleOverlay](Sources/RillUI/LiveSubtitleOverlay.swift) |
 
-Settings has six sidebar pages: General, Input, Model services, Vocabulary & Memory, Privacy, and Data. Model services contains four expandable modules: speech recognition, classification and scoring, language model, and speech synthesis. Their titles follow the interface language without bilingual suffixes. The initial overview shows all four modules collapsed; a service deep link expands and focuses its module. Input owns Fn, wake listening, and panel shortcuts; each service owns its connection or local model resources. Settings replaces the main sidebar until Back. The selected pane is the window subtitle; mounted hidden panes preserve drafts while remaining outside hit testing and accessibility navigation.
+Settings has six sidebar pages: General, Input, Model services, Vocabulary & Memory, Privacy, and Data. Model services contains four expandable modules: speech recognition, classification and scoring, language model, and speech synthesis. Their titles follow the interface language without bilingual suffixes. The initial overview shows all four modules collapsed; a service deep link expands and focuses its module. Input owns Fn, wake listening, and panel shortcuts; each service owns its connection or local model resources. Settings replaces the main sidebar until Back. The selected pane is the window subtitle; pages mount on first visit and preserve drafts while hidden while remaining outside hit testing and accessibility navigation.
 
 Main-window navigation keeps All Records, Activity, and Workflows in one top group, Collections below, and a glass Settings button in the bottom safe-area bar. `ToolbarSpacer` separates global search from the contextual toolbar actions. A single toolbar search opens grouped results. The Records compact Back path preserves selection; exact record navigation opens detail again even for the same selected record.
 
@@ -201,9 +204,13 @@ The floating workspace uses a quiet text action for finishing editing or adding 
 
 ### Search and text input
 
-`RecordSearchField` and the global-search bridge retain `NSSearchField` focus and keyboard handling. The panel search height and padding are extracted above; draft search uses the opaque text background. Global search remains navigation and does not paste a selected result. Empty states group their explanation and recovery action in `ContentUnavailableView`; search fits the available viewport so source-failure notices do not push Clear Search out of view. Failure symbols carry warning color while explanations use semantic text colors.
+`PanelSearchField` and the global-search bridge retain `NSSearchField` focus and keyboard handling. The panel search height and padding are extracted above; draft search uses the opaque text background. Global search remains navigation and does not paste a selected result. Empty states group their explanation and recovery action in `ContentUnavailableView`; search fits the available viewport so source-failure notices do not push Clear Search out of view. Failure symbols carry warning color while explanations use semantic text colors.
 
 Drafts uses one mounted `NSTextView` with native selection, undo, scrolling, and IME composition. Return inserts a newline in the editor; Command-Return sends explicitly outside composition. The list's Return action, layered Escape, and target handoff follow [continuous output](docs/continuous-output.md). Preserve the editor, query, selection, and undo state across panel mode changes.
+
+### Launcher
+
+The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. A launch runs after the panel has closed.
 
 ### Unified panel
 
@@ -223,11 +230,15 @@ The panel opens at the center of the pointer's screen, within a 12pt margin. Its
 
 `rillCard` uses the frontmatter padding and radius by default, with prominent, regular, and subdued quaternary fills. Use it for existing grouped or actionable content. Native lists and forms do not need additional card wrappers. `RillHoverButtonStyle` supplies the shared hover cue: a border and small press response for cards, a stroke for chips, a quiet fill for settings rows, and a tint for compact navigation labels. Reduce Motion disables those transitions.
 
-Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. Setup sheets fit their missing-condition content with a bounded scroll area and a visible skip action.
+Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. The first-run sheet keeps permission and model actions in a bounded scroll area with a visible way to defer. When ready, the same sheet invites a hold-to-talk trial and shows the resulting transcript. A compact panel accompanies System Settings while the user grants access.
 
 ### Recording overlay
 
+The foreground startup sheet owns the first microphone request for Fn dictation. If permission is missing when the shortcut is pressed, the overlay points to Rill’s Privacy settings without opening a dialog over the target app.
+
 Preserve the incumbent compact/expanded composition, measured waveform, streaming text, network disclosure, monospaced timer, Esc hint, and near-limit continue action. It remains an active-recording surface, not the Drafts editor. The waveform stays neutral until measured levels arrive; its environment-resolved semantic color follows the current appearance. See [LiveSubtitleOverlay](Sources/RillUI/LiveSubtitleOverlay.swift), [VoiceActivityIndicator](Sources/RillUI/VoiceActivityIndicator.swift), and [LiveSubtitlePanelController](Sources/RillApp/LiveSubtitlePanelController.swift).
+
+When the recording shortcut has no runnable workflow, reuse the expanded surface for a five-second notice. A failure symbol, headline and localized recovery hint replace the recording controls. The notice passes clicks through, leaves keyboard focus with the target and yields immediately to the next recording.
 
 ## Do's and Don'ts
 

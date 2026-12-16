@@ -1,10 +1,26 @@
 import AppKit
 import ApplicationServices
+import RillTestSupport
 import XCTest
 @testable import RillUI
 
 @MainActor
 class NativeAccessibilityTestCase: XCTestCase {
+  final func requireAccessibilityDesktop(file: StaticString = #filePath, line: UInt = #line) async throws -> Bool {
+    _ = NSApplication.shared
+    if !NSApp.isRunning {
+      NSApp.setActivationPolicy(.accessory)
+      NSApp.finishLaunching()
+    }
+    return try await requireInteractiveDesktop(file: file, line: line)
+  }
+
+  final func present(_ window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async {
+    window.makeKeyAndOrderFront(nil)
+    await settle(window)
+    XCTAssertTrue(window.isKeyWindow, file: file, line: line)
+  }
+
   final func settle(_ window: NSWindow) async {
     for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
     window.layoutIfNeeded()
@@ -12,10 +28,19 @@ class NativeAccessibilityTestCase: XCTestCase {
   }
 
   @nonobjc
-  final func wait(_ window: NSWindow, until predicate: () -> Bool) async {
+  final func wait(
+    _ window: NSWindow, file: StaticString = #filePath, line: UInt = #line, until predicate: () -> Bool
+  ) async {
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-    while !predicate() && ContinuousClock.now < deadline { await settle(window) }
-    XCTAssertTrue(predicate())
+    let failures = testRun?.failureCount
+    while !predicate() {
+      // An AX tree assertion has already failed. Polling it again floods the report.
+      guard testRun?.failureCount == failures else { return }
+      guard ContinuousClock.now < deadline else {
+        return XCTFail("Timed out waiting for the window", file: file, line: line)
+      }
+      await settle(window)
+    }
     await settle(window)
   }
 
@@ -76,5 +101,18 @@ class NativeAccessibilityTestCase: XCTestCase {
 
   final func button(_ label: String, in window: NSWindow) -> AXUIElement? {
     buttons(label, in: window).first
+  }
+}
+
+@MainActor
+final class NativeAccessibilityWaitTests: NativeAccessibilityTestCase {
+  func testWaitStopsAtTheFirstMatchingObservation() async {
+    let window = NSWindow()
+    var checks = 0
+    await wait(window) {
+      checks += 1
+      return checks == 2
+    }
+    XCTAssertEqual(checks, 2)
   }
 }

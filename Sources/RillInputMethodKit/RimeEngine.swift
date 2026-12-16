@@ -9,13 +9,19 @@ public final class RimeEngine {
   private let lockDescriptor: Int32
   private let exchange: RimeDictionaryExchange
   private var observing = false
-  fileprivate static var activeSessions = 0
+  fileprivate(set) static var activeSessions = 0
 
-  // A new input source can launch just as the one-shot dictionary helper
-  // starts. Let it wait for that finite operation, while still rejecting a
-  // second long-lived input method that already owns engine.lock.
-  public static func startInputMethod(library: URL, directory: URL) throws -> RimeEngine {
-    try withStartupLock(in: directory) { try RimeEngine(library: library, directory: directory) }
+  // Leave the input event loop responsive if a dictionary refresh owns the startup lock.
+  public static func startInputMethod(library: URL, directory: URL, timeout: Duration = .seconds(5)) async throws -> RimeEngine {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while true {
+      try Task.checkCancellation()
+      do {
+        return try withStartupLock(in: directory) { try RimeEngine(library: library, directory: directory) }
+      } catch RimeProfileImportError.installationBusy where ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+    }
   }
 
   public static func refreshInHelper(library: URL, directory: URL) throws {
@@ -23,17 +29,15 @@ public final class RimeEngine {
       let engine = try RimeEngine(library: library, directory: directory)
       defer {
         engine.shutdown()
-        close(engine.lockDescriptor)
+        RimeEngineLock.release(engine.lockDescriptor)
       }
       try engine.refreshDictionaries()
     }
   }
 
   private static func withStartupLock<T>(in directory: URL, _ operation: () throws -> T) throws -> T {
-    let fd = open(directory.appendingPathComponent(".rill-engine-start.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-    guard fd >= 0 else { throw EngineError.dataUnavailable }
-    defer { close(fd) }
-    guard flock(fd, LOCK_EX) == 0 else { throw EngineError.dataUnavailable }
+    let fd = try RimeEngineLock.startup.acquire(in: directory)
+    defer { RimeEngineLock.release(fd) }
     return try operation()
   }
 
@@ -45,16 +49,18 @@ public final class RimeEngine {
     else {
       throw EngineError.dataUnavailable
     }
-    lockDescriptor = open(
-      directory.appendingPathComponent("engine.lock").path,
-      O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-    guard lockDescriptor >= 0 else { throw EngineError.dataUnavailable }
-    guard flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 else {
-      close(lockDescriptor)
+    do {
+      lockDescriptor = try RimeEngineLock.engine.acquire(in: directory)
+    } catch RimeProfileImportError.installationBusy {
       throw EngineError.alreadyRunning
+    } catch {
+      throw EngineError.dataUnavailable
     }
-    guard rill_rime_open(library.path, directory.path) != 0 else {
-      close(lockDescriptor)
+    let usesWanxiangCorrector = ["wanxiang.schema.yaml", "lua/typo_corrector.lua"].allSatisfy {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+    }
+    guard rill_rime_open(library.path, directory.path, usesWanxiangCorrector ? Bundle.main.resourcePath : nil) != 0 else {
+      RimeEngineLock.release(lockDescriptor)
       throw EngineError.libraryUnavailable
     }
   }

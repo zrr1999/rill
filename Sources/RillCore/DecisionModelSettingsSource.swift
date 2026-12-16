@@ -4,6 +4,7 @@ import Synchronization
 public enum DecisionModel: String, Codable, CaseIterable, Identifiable, Sendable {
   case jev
   case clef
+  case clef2 = "clef-2"
   case clefFlash = "clef-flash"
 
   public var id: String { rawValue }
@@ -12,6 +13,7 @@ public enum DecisionModel: String, Codable, CaseIterable, Identifiable, Sendable
     switch self {
     case .jev: "TypeSafe · Jev"
     case .clef: "Cloudflare · Clef"
+    case .clef2: "Cloudflare · Clef 2"
     case .clefFlash: "Cloudflare · Clef Flash"
     }
   }

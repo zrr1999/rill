@@ -6,6 +6,7 @@ import Foundation
 import RillInputMethodContracts
 
 public struct RimeProfileInstaller: Sendable {
+  private let deployer = RimeHelper()
   public let helperBundle: URL
   public let dataDirectory: URL
   public let application: URL
@@ -25,13 +26,23 @@ public struct RimeProfileInstaller: Sendable {
     let hasProfile = files.fileExists(atPath: dataDirectory.path)
     let hasApplication = files.fileExists(atPath: application.path)
     guard hasProfile || hasApplication else { return .notInstalled }
-    guard hasProfile, hasApplication,
-      let data = try? Data(contentsOf: application.appendingPathComponent("Contents/Info.plist")),
+    guard hasProfile, hasApplication, let installed = componentBuild(at: application) else { return .needsRepair }
+    if let bundled = componentBuild(at: helperBundle), bundled > installed {
+      return .updateAvailable(installed: installed, bundled: bundled)
+    }
+    return InputMethodRegistration.state()
+  }
+
+  // Read the current file after an atomic replacement. Bundle can cache the previous Info.plist.
+  func componentBuild(at bundle: URL) -> UInt? {
+    guard FileManager.default.isExecutableFile(atPath: bundle.appendingPathComponent("Contents/MacOS/RillInputMethod").path),
+      let data = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist")),
       let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
         as? [String: Any],
-      info["CFBundleIdentifier"] as? String == InputMethodPaths.bundleIdentifier
-    else { return .needsRepair }
-    return InputMethodRegistration.state()
+      info["CFBundleIdentifier"] as? String == InputMethodPaths.bundleIdentifier,
+      let build = info["CFBundleVersion"] as? String
+    else { return nil }
+    return UInt(build)
   }
 
   @MainActor
@@ -43,6 +54,7 @@ public struct RimeProfileInstaller: Sendable {
   @concurrent
   func prepareInstallation(
     importing source: URL?, to destination: URL, application: URL,
+    update: InputMethodUpdate? = nil,
     sourceIsStopped: @MainActor @Sendable () -> Bool = {
       NSRunningApplication.runningApplications(withBundleIdentifier: "im.rime.inputmethod.Squirrel")
         .isEmpty
@@ -77,6 +89,11 @@ public struct RimeProfileInstaller: Sendable {
       throw RimeProfileImportError.alreadyImported
     }
     try await checkWriters()
+    if let update {
+      guard source == nil, files.fileExists(atPath: destination.path) else { throw RimeProfileImportError.sourceChanged }
+      try await exchangeUpdate(update, registration: { try InputMethodRegistration.register($0) })
+      return
+    }
     if source == nil, files.fileExists(atPath: destination.path) {
       try await replaceApplication(at: application, inputMethodIsStopped: inputMethodIsStopped)
       return
@@ -100,11 +117,8 @@ public struct RimeProfileInstaller: Sendable {
       throw RimeProfileImportError.incompleteSource
     }
     let staging = parent.appendingPathComponent("InputMethod-import-\(UUID().uuidString)")
-    try files.createDirectory(
-      at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-    defer {
-      try? files.removeItem(at: staging)
-    }
+    let directory = try RimeHelper.StagingDirectory(staging)
+    defer { withExtendedLifetime(directory) {} }
     let excluded: Set<String> = [
       ".git", ".DS_Store", "build", "sync", "installation.yaml", "sync_rime.sh", "engine.lock",
     ]
@@ -138,18 +152,11 @@ public struct RimeProfileInstaller: Sendable {
       """
     try (installation + "\n").write(
       to: staging.appendingPathComponent("installation.yaml"), atomically: true, encoding: .utf8)
-    let deploy = Process()
-    deploy.executableURL = helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer")
-    deploy.arguments = [
-      "--build", staging.path, staging.path, staging.appendingPathComponent("build").path,
-    ]
-    deploy.currentDirectoryURL = staging
-    // Rime diagnostics can contain user phrases. Do not forward them to the app log.
-    deploy.standardOutput = FileHandle.nullDevice
-    deploy.standardError = FileHandle.nullDevice
-    try deploy.run()
-    deploy.waitUntilExit()
-    guard deploy.terminationStatus == 0,
+    let deployed = try await deployer.run(
+      helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer"),
+      arguments: ["--build", staging.path, staging.path, staging.appendingPathComponent("build").path],
+      directory: directory, timeout: .seconds(120))
+    guard deployed,
       files.fileExists(
         atPath: staging.appendingPathComponent("build/\(schemaID).schema.yaml").path),
       files.fileExists(
@@ -163,6 +170,7 @@ public struct RimeProfileInstaller: Sendable {
     try await checkWriters()
     try JSONEncoder().encode(expected).write(
       to: staging.appendingPathComponent("import-fingerprints.json"), options: .atomic)
+    try Task.checkCancellation()
     try files.moveItem(at: staging, to: destination)
     do {
       try await replaceApplication(at: application, inputMethodIsStopped: inputMethodIsStopped)
@@ -177,23 +185,35 @@ public struct RimeProfileInstaller: Sendable {
     at application: URL, inputMethodIsStopped: @MainActor @Sendable () -> Bool
   ) async throws {
     let files = FileManager.default
-    guard
-      files.fileExists(
-        atPath: helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer").path)
+    let staged = try stageApplication(beside: application)
+    defer { try? files.removeItem(at: staged) }
+    guard await inputMethodIsStopped() else { throw RimeProfileImportError.inputMethodRunning }
+    if files.fileExists(atPath: application.path) {
+      try swap(staged, application)
+    } else {
+      try files.moveItem(at: staged, to: application)
+    }
+  }
+
+  func stageApplication(beside application: URL) throws -> URL {
+    let files = FileManager.default
+    guard files.fileExists(atPath: helperBundle.appendingPathComponent("Contents/Helpers/rime_deployer").path)
     else { throw RimeProfileImportError.helperMissing }
     let parent = application.deletingLastPathComponent()
     try files.createDirectory(at: parent, withIntermediateDirectories: true)
     let staged = parent.appendingPathComponent(".RillInputMethod-\(UUID().uuidString).app")
-    defer { try? files.removeItem(at: staged) }
-    try files.copyItem(at: helperBundle, to: staged)
-    guard await inputMethodIsStopped() else { throw RimeProfileImportError.inputMethodRunning }
-    if files.fileExists(atPath: application.path) {
-      guard
-        renameatx_np(AT_FDCWD, staged.path, AT_FDCWD, application.path, UInt32(RENAME_SWAP)) == 0
-      else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    } else {
-      try files.moveItem(at: staged, to: application)
+    do {
+      try files.copyItem(at: helperBundle, to: staged)
+      return staged
+    } catch {
+      try? files.removeItem(at: staged)
+      throw error
     }
+  }
+
+  func swap(_ staged: URL, _ application: URL) throws {
+    guard renameatx_np(AT_FDCWD, staged.path, AT_FDCWD, application.path, UInt32(RENAME_SWAP)) == 0
+    else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
   }
 
   public static func fingerprints(_ root: URL, excluding: Set<String> = []) throws -> [String:

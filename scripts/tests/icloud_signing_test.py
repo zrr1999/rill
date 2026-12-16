@@ -4,7 +4,10 @@
 # ///
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+import plistlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -48,6 +51,24 @@ class CloudKitSigningTests(unittest.TestCase):
         allowed["com.apple.developer.icloud-container-identifiers"] = ["iCloud.dev.other"]
         with self.assertRaises(ValueError):
             self.configure()
+
+    def test_verify_packaged_signature_requires_the_exact_production_grants(self):
+        script = Path(__file__).resolve().parents[1] / "configure_icloud_signing.py"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile, signed, certificate = (root / name for name in ("profile", "signed", "certificate"))
+            profile.write_bytes(plistlib.dumps(self.profile))
+            certificate.write_bytes(self.certificate)
+            good = self.configure()
+            for values, expected in ((good, True), ({}, False), (self.configure(environment="Development"), False),
+                                     ({**good, "com.apple.developer.icloud-container-identifiers": ["iCloud.dev.other"]}, False)):
+                with self.subTest(values=values):
+                    original = plistlib.dumps(values)
+                    signed.write_bytes(original)
+                    result = subprocess.run([sys.executable, script, "--verify", profile, signed, "dev.zrr.Rill",
+                                             certificate, "Production"], capture_output=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+                    self.assertEqual(signed.read_bytes(), original)
 
     def test_service_grant_must_match_the_whole_name(self):
         for grant in ("CloudDocuments", "NotCloudKit", ["CloudDocuments"]):

@@ -1,15 +1,24 @@
 import AppKit
 import XCTest
 
+/// Host fixtures the same way as the desktop probe. The XCTest runner is not a foreground
+/// application, so an ordinary window can be visible to accessibility without ever becoming key.
+@MainActor
+public func desktopTestPanel(size: NSSize, style: NSWindow.StyleMask = []) -> NSPanel {
+  let panel = NSPanel(
+    contentRect: NSRect(origin: .zero, size: size),
+    styleMask: style.union([.titled, .nonactivatingPanel]), backing: .buffered, defer: false)
+  panel.isReleasedWhenClosed = false
+  return panel
+}
+
 /// Probe the desktop independently of the application under test, before it opens any windows.
 @MainActor
 public func requireInteractiveDesktop(file: StaticString = #filePath, line: UInt = #line) async throws
   -> Bool
 {
   _ = NSApplication.shared
-  let probe = NSPanel(
-    contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
-    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+  let probe = desktopTestPanel(size: NSSize(width: 200, height: 100))
   defer { probe.orderOut(nil) }
   probe.makeKeyAndOrderFront(nil)
   let deadline = ContinuousClock.now.advanced(by: .seconds(1))

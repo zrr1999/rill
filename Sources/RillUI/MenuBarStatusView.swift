@@ -351,6 +351,16 @@ public struct MenuBarStatusView: View {
         Divider()
 
         Button {
+          model.launcher.showPanel?()
+        } label: {
+          Label(
+            L10n.launcher(.menu, language: model.settings.language),
+            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-launcher")
+
+        Button {
           model.recordWorkspace.buffers.openEditorAction()
         } label: {
           Label(
@@ -505,6 +515,8 @@ public struct MenuBarStatusView: View {
       MenuBarFixedWidthText(text: statusDetail)
         .accessibilityIdentifier("menu.status.detail")
     }
+
+    InputMethodUpdateButton(model: model) { openSettings(.inputMethod) }
 
     if let persistenceTitle = panelState.persistenceStatusTitle,
       let persistenceSystemImage = panelState.persistenceStatusSystemImage,

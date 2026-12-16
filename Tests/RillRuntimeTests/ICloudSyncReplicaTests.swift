@@ -4,7 +4,7 @@ import RillCore
 import RillDomainTestSupport
 import RillInputMethodContracts
 import RillPersistence
-import RillPlatform
+@testable import RillPlatform
 import RillRecords
 import Testing
 
@@ -93,10 +93,16 @@ struct ICloudSyncReplicaTests {
     #expect(try await second.index().count == 1)
     let exchange = RimeDictionaryExchange(profile: destination)
     #expect(exchange.hasRequest)
+    second.waitForExport = {}
     await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await second.finish() }
     #expect(throws: CocoaError.self) { try exchange.handleRequest { false } }
     #expect(exchange.hasRequest)
-    try exchange.handleRequest { true }
+    second.waitForExport = { throw CancellationError() }
+    await #expect(throws: CancellationError.self) { try await second.prepare() }
+    #expect(exchange.hasRequest)
+    second.waitForExport = { try exchange.handleRequest { true } }
+    try await second.prepare()
+    #expect(!exchange.hasRequest)
     try await second.finish()
     #expect(!exchange.hasRequest)
     let wrong = source.appendingPathComponent("sync/rill-" + firstID.uuidString.lowercased() + "/pinyin_simp.userdb.txt")
@@ -116,16 +122,7 @@ struct ICloudSyncReplicaTests {
     defer { if inherited >= 0 { close(inherited) } }
 
     func holdDescriptor() throws {
-      var lock = stat()
-      let status = lstat(exchange.directory.appendingPathComponent(".rill-exchange-lock").path, &lock)
-      guard status == 0 else { throw CocoaError(.fileReadUnknown) }
-      let existing = (0..<getdtablesize()).first { descriptor in
-        var file = stat()
-        return fstat(descriptor, &file) == 0 && file.st_dev == lock.st_dev && file.st_ino == lock.st_ino
-      }
-      guard let descriptor = existing else { throw CocoaError(.fileNoSuchFile) }
-      inherited = dup(descriptor)
-      guard inherited >= 0 else { throw CocoaError(.fileReadUnknown) }
+      inherited = try duplicateRimeLock(at: exchange.directory.appendingPathComponent(".rill-exchange-lock"))
       #expect(throws: CocoaError(.fileLocking)) { try exchange.withLock {} }
       if actionThrows { throw ActionFailure.stopped }
     }

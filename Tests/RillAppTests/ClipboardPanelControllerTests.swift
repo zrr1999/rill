@@ -93,7 +93,8 @@ private actor RecordPanelOperationGate {
 
 @MainActor
 final class RecordPanelControllerTests: XCTestCase {
-  func testUnifiedPanelPreservesEditorUndoAndCompositionAcrossModesAndReopening() async throws {
+  func testDesktopUnifiedPanelPreservesEditorUndoAndCompositionAcrossModesAndReopening() async throws {
+    guard try await requireInteractiveDesktop() else { return }
     let workspace = RecordWorkspaceModel(store: RecordStore())
     let model = makeModel(recordWorkspace: workspace)
     let controller = RecordPanelController(pasteTargetProvider: { nil }, pasteTargetRestorer: { _ in false }, reduceMotionProvider: { true })
@@ -119,6 +120,7 @@ final class RecordPanelControllerTests: XCTestCase {
     let deadline = ContinuousClock.now.advanced(by: .seconds(2))
     while nativeEditor(in: content) == nil, ContinuousClock.now < deadline { await waitForMainRunLoopDefaultMode() }
     let native = try XCTUnwrap(nativeEditor(in: content))
+    XCTAssertTrue(window.isKeyWindow)
     XCTAssertTrue(window.makeFirstResponder(native))
     native.insertText("保留这段编辑", replacementRange: NSRange(location: 0, length: 0))
     native.breakUndoCoalescing()
@@ -142,10 +144,11 @@ final class RecordPanelControllerTests: XCTestCase {
       model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {})
     await editor.waitForPendingWrites()
     let focusDeadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while (window.firstResponder !== native || !native.isEditable), controller.isVisible, ContinuousClock.now < focusDeadline {
+    while (!window.isKeyWindow || window.firstResponder !== native || !native.isEditable), controller.isVisible, ContinuousClock.now < focusDeadline {
       await waitForMainRunLoopDefaultMode()
     }
     XCTAssertTrue(controller.isVisible)
+    XCTAssertTrue(window.isKeyWindow)
     XCTAssertTrue(window.firstResponder === native)
     XCTAssertTrue(native.isEditable)
     XCTAssertEqual(controller.presentation.mode, .drafts)

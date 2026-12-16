@@ -1,14 +1,14 @@
 min_version = "2026.11.0"
 
 [tools]
-uv = "0.13.10"
-prek = "0.5.12"
+uv = "0.13.15"
+prek = "0.6.1"
 gitleaks = "8.30.1"
 osv-scanner = "2.7.1"
-node = "26.13.1"
+node = "26.15.0"
 
 [hooks]
-postinstall = 'if [ "${CI:-}" != "true" ]; then prek install --prepare-hooks; fi'
+postinstall = 'if [ "${CI:-}" != "true" ]; then prek install --scope repo --prepare-hooks; fi'
 
 # An explicit help flag makes mise reject extra arguments on fixed commands.
 [task_templates.no-args]

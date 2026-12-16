@@ -42,6 +42,58 @@ class RepositoryContractsTests(unittest.TestCase):
                     self.assertIn("requires-python", metadata)
                     self.assertIn("dependencies", metadata)
 
+    def test_script_lane_runs_indexed_suites_once_and_stops_on_failure(self):
+        scripts = self.root / "scripts"
+        tests = scripts / "tests"
+        tests.mkdir(parents=True)
+        for name in ("test.sh", "stage_report.sh"):
+            (scripts / name).write_bytes((PROJECT / "scripts" / name).read_bytes())
+        (tests / "a space_test.sh").write_text("echo first\n")
+        (tests / "b_test.py").write_text('# /// script\n# dependencies = []\n# ///\nprint("second")\n')
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        for args in (["init", "-q"], ["add", "scripts"]):
+            subprocess.run(["git", *args], cwd=self.root, env=env, check=True)
+        (tests / "untracked_test.sh").write_text("exit 90\n")
+        command = ["bash", "scripts/test.sh", "--scripts"]
+        output = subprocess.check_output(command, cwd=self.root, env=env, text=True)
+        self.assertEqual([line for line in output.splitlines() if not line.startswith("Testing ")], ["first", "second"])
+        (tests / "a space_test.sh").write_text("exit 47\n")
+        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 47)
+        self.assertNotIn("second", result.stdout)
+
+    def test_invalid_commands_stop_before_invoking_external_tools(self):
+        for name in ("git", "codesign", "xcrun", "rsvg-convert", "swift", "osv-scanner"):
+            tool = self.root / name
+            tool.write_text('#!/bin/sh\ntouch "$SENTINEL"\nexit 99\n')
+            tool.chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "SENTINEL": str(self.root / "invoked")}
+        scripts = PROJECT / "scripts"
+        for command in (
+            ["bash", scripts / "sign_sparkle.sh", "Rill.app", "-", "extra"],
+            ["bash", scripts / "resolve_release_tag.sh", "v1.0.0", "sha", "extra"],
+            ["bash", scripts / "verify_release_dmg.sh", "Rill.dmg", "tag", "sha"],
+            ["bash", scripts / "assemble_app_bundle.sh", "render-brand", "extra"],
+            ["bash", scripts / "check_coverage.sh", "extra"],
+            [sys.executable, scripts / "build_dmg.py", "Rill.app"],
+            [sys.executable, scripts / "check_module_boundaries.py", "extra"],
+            [sys.executable, scripts / "audit_dependencies.py", "extra"],
+            [sys.executable, scripts / "sparkle_feed.py", "publish", "feed.xml", "extra"],
+            [sys.executable, scripts / "sparkle_feed.py", "tag", "missing-commit"],
+            [sys.executable, scripts / "assemble_input_method.py", "--sign-existing", "Rill.app", "--unsigned"],
+            [sys.executable, scripts / "assemble_input_method.py", "--executable", "missing", "--output", "out.app",
+             "--signing-identity", "unknown"],
+            [sys.executable, scripts / "assemble_input_method.py", "--executable", "x", "--output", "out.app",
+             "--unsigned", "--signing-identity", "-"],
+            [sys.executable, "-O", scripts / "validate_input_method.py", "bundle", "Rill.app"],
+        ):
+            with self.subTest(command=command):
+                result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("usage:", result.stderr.lower())
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse((self.root / "invoked").exists())
+
     def test_generated_toml_is_linted_and_only_authored_toml_is_formatted(self):
         paths = subprocess.check_output(
             ["git", "ls-files", "*.toml", "tools/uv.lock"], cwd=PROJECT, text=True,
@@ -91,6 +143,90 @@ locked_swift() { echo "$*"; }
                             parallel = not interactive and module in ("RillCoreTests", "RillRuntimeTests")
                             self.assertEqual("--parallel" in matching[0], parallel)
 
+    def test_package_smoke_only_archives_a_verified_build_and_always_cleans_up(self):
+        scripts = PROJECT / "scripts"
+        entry = self.root / "package_smoke.sh"
+        entry.symlink_to(scripts / entry.name)
+        # Keep the real CLI, report writer and source checks. Stand in for the macOS build tools.
+        (self.root / "stage_report.sh").write_text(
+            """source "$SCRIPTS/stage_report.sh"
+SCRIPT_DIR="$FIXTURE"
+check_toolchain() { :; }
+locked_swift() {
+  case "$1" in
+    release)
+      echo "$5" >>"$REPORT_DIR/builds"
+      if [[ "$FAIL_AT" == build ]]; then echo "build failed" >&2; return 47; fi
+      touch "$5" ;;
+    receipt) test -f "$2"; echo "$FIXTURE/Products/Release" ;;
+  esac
+}
+codesign() {
+  if [[ "$1" == --verify ]]; then
+    if [[ "$FAIL_AT" == verify ]]; then return 48; fi
+    echo verified >"${!#}/signature"
+  elif [[ "${!#}" == *.app ]]; then
+    printf '%s\\n' "$@" >"$REPORT_DIR/host-signing"
+  fi
+}
+hdiutil() {
+  [[ "$1" == verify && "$(cat "$2")" == verified ]] || return 1
+  if [[ "$FAIL_AT" == dmg ]]; then return 49; fi
+}
+ditto() { cp "$5/signature" "$6"; }
+"""
+        )
+        (self.root / "build_driver.py").symlink_to(scripts / "build_driver.py")
+        (self.root / "build_dmg.py").write_text(
+            "from pathlib import Path\nimport shutil, sys\n"
+            'shutil.copyfile(Path(sys.argv[1]) / "signature", sys.argv[2])\n'
+        )
+        for helper in ("assemble_input_method.py", "validate_input_method.py", "sign_sparkle.sh"):
+            (self.root / helper).touch()
+        assembly = self.root / "assemble_app_bundle.sh"
+        assembly.write_text(
+            '#!/bin/bash -e\nmkdir -p "$4/Contents/Helpers"\n'
+            'ln -s /usr/bin/true "$4/Contents/Helpers/RillSpeechWorker"\n'
+        )
+        assembly.chmod(0o755)
+        accessor = self.root / "Intermediates.noindex/resource_bundle_accessor.swift"
+        accessor.parent.mkdir()
+        accessor.write_text('let bundleName = "RillMacOS_RillApp"\nlet bundleName = "RillMacOS_RillUI"\nBundle.main.resourceURL\n')
+
+        for stage, code in (("build", 47), ("verify", 48), ("dmg", 49), ("success", 0)):
+            with self.subTest(stage=stage):
+                root = self.root / stage
+                app, outputs = root / "app", root / "outputs"
+                result = subprocess.run(["bash", str(entry)], capture_output=True, text=True, env={
+                    **os.environ, "SCRIPTS": str(scripts), "FIXTURE": str(self.root), "FAIL_AT": stage,
+                    "RILL_PREFLIGHT_REPORT_DIR": str(root), "RILL_PREFLIGHT_APP_DIR": str(app), "GITHUB_OUTPUT": str(outputs),
+                })
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                report, = root.glob("run.*")
+                receipt, = (report / "builds").read_text().splitlines()
+                self.assertFalse(Path(receipt).parent.exists())
+                summary = (report / "summary.md").read_text()
+                if code:
+                    self.assertIn(f"| {stage} | failed |", summary)
+                    self.assertIn(f"Result: **failed** (exit {code})", summary)
+                    self.assertFalse(app.exists() or outputs.exists())
+                    if stage == "build":
+                        self.assertIn("build failed", (report / "build.log").read_text())
+                    continue
+                self.assertEqual(
+                    re.findall(r"^\| (\S+) \| passed \|", summary, re.M),
+                    ["toolchain", "build", "assemble", "verify", "dmg", "working-diff", "archive"],
+                )
+                revision = json.loads((report / "source.json").read_text())["revision"]
+                signing = (report / "host-signing").read_text().splitlines()
+                self.assertEqual(signing[signing.index("--sign") + 1], "-")
+                self.assertNotIn("runtime", signing)
+                archive = f"Rill-preflight-{revision}.zip"
+                self.assertEqual(outputs.read_text(), f"app_archive={archive}\n")
+                self.assertEqual((app / archive).read_text(), "verified\n")
+                self.assertIn("build_kind=preflight", (app / f"{archive}.source.txt").read_text())
+                subprocess.run(["shasum", "-a", "256", "-c", f"{archive}.sha256"], cwd=app, check=True)
+
     def test_llms_index_lists_only_navigable_pages_and_excludes_notices(self):
         with (PROJECT / "zensical.toml").open("rb") as source:
             project = tomllib.load(source)["project"]
@@ -111,14 +247,16 @@ locked_swift() { echo "$*"; }
         notices = {"LICENSE", "LOCAL_MODEL_NOTICES.md", "THIRD_PARTY_NOTICES.md", "docs/input-method-dependencies.md"}
         self.assertLessEqual(set(selected), nav - notices)
 
-    def test_benchmark_downloads_require_https_for_the_initial_url_and_redirects(self):
+    def test_benchmark_downloads_require_https_and_never_cache_incomplete_archives(self):
         script = self.root / "scripts/build_benchmarks.sh"
         script.parent.mkdir()
         script.write_bytes((PROJECT / "scripts/build_benchmarks.sh").read_bytes())
         commands = self.root / "curl.json"
         curl = self.root / "curl"
         curl.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
-                        "with open(os.environ['CURL_ARGS'], 'w') as f: json.dump(sys.argv[1:], f)\nsys.exit(23)\n")
+                        "with open(os.environ['CURL_ARGS'], 'w') as f: json.dump(sys.argv[1:], f)\n"
+                        "with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f: f.write(b'incomplete')\n"
+                        "sys.exit(int(os.environ['CURL_STATUS']))\n")
         curl.chmod(0o755)
         uname = self.root / "uname"
         uname.write_text('#!/bin/sh\necho "$PLATFORM"\n')
@@ -127,13 +265,19 @@ locked_swift() { echo "$*"; }
             with self.subTest(platform=platform):
                 env = {**os.environ, "PLATFORM": platform, "CURL_ARGS": str(commands),
                        "PATH": str(self.root) + os.pathsep + os.environ["PATH"]}
-                result = subprocess.run(["bash", str(script), "--codspeed", "--preview-only"], env=env, capture_output=True)
-                self.assertEqual(result.returncode, 23, result.stderr)
-                args = json.loads(commands.read_text())
-                self.assertEqual(args[args.index("--proto") + 1], "=https")
-                self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
-                self.assertTrue(all(url.startswith("https://") for url in args if "://" in url))
-                commands.unlink()
+                # A failed transfer and a successful transfer with the wrong digest must both be retriable.
+                for status, expected in ((23, 23), (0, 1)):
+                    result = subprocess.run(
+                        ["bash", str(script), "--codspeed", "--preview-only"],
+                        env={**env, "CURL_STATUS": str(status)}, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    args = json.loads(commands.read_text())
+                    self.assertEqual(args[args.index("--proto") + 1], "=https")
+                    self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+                    self.assertTrue(all(url.startswith("https://") for url in args if "://" in url))
+                    self.assertEqual(list((self.root / ".artifacts/benchmarks/cache").iterdir()), [])
+                    commands.unlink()
 
     def test_coverage_restores_the_lock_and_combines_every_test_binary(self):
         script = self.root / "scripts/check_coverage.sh"

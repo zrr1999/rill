@@ -12,6 +12,124 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderUpdateSettings() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    for channel in UpdateChannel.allCases {
+      let updates = UpdateSettings(
+        channel: channel, automaticallyDownloads: true, changeChannel: { _ in },
+        changeDownloads: { _ in }, checkForUpdates: {})
+      for language in AppLanguage.allCases {
+        model.setInterfaceLanguage(language)
+        try await render(
+          SettingsView(model: model).environment(updates), size: NSSize(width: 620, height: 510),
+          dark: channel == .nightly, language: language,
+          to: output.appendingPathComponent("updates-\(language.rawValue)-\(channel.rawValue).png"))
+      }
+    }
+  }
+
+  func testRenderStartupCloudConfirmation() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let request = CloudTextConfirmation(
+      workflow: .init(fallbackName: "Smart Cleanup", titleKey: .smartCleanup), serviceHost: "api.openai.com",
+      authorization: .init(workflowID: UUID(), workflowName: "Smart Cleanup", scopeFingerprint: "fixture"))
+    for language in AppLanguage.allCases {
+      let prompt = StartupCloudConfirmationView(request: request, language: language, resolve: { _ in })
+      let size = NSHostingView(rootView: prompt).fittingSize
+      for dark in [false, true] {
+        try await render(
+          prompt.ignoresSafeArea(), size: size, dark: dark, language: language,
+          to: output.appendingPathComponent("cloud-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+      }
+    }
+  }
+
+  func testRenderVoiceSetup() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let setup = makeHarness(
+      permissionSnapshot: .init(accessibility: .denied, microphone: .unknown),
+      globalInputCapability: .permissionRequired
+    ).model
+    let ready = makeHarness(permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    await setup.waitForInitialVoiceConfiguration()
+    await ready.waitForInitialVoiceConfiguration()
+    ready.prepareLocalSpeechModel(enablingSelection: true)
+    await ready.voice.waitForLocalSpeechPreparation()
+    XCTAssertTrue(ready.voiceSetupReadiness.isComplete)
+    for language in AppLanguage.allCases {
+      setup.setInterfaceLanguage(language)
+      ready.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let appearance = dark ? "dark" : "light"
+        if let appPath = ProcessInfo.processInfo.environment["RILL_UI_APP_PATH"] {
+          try await render(
+            VoiceSetupPermissionInstructions(pane: .inputMonitoring, language: language, applicationURL: URL(filePath: appPath)),
+            size: NSSize(width: 256, height: 205), dark: dark, language: language,
+            to: output.appendingPathComponent("permission-guide-\(language.rawValue)-\(appearance).png"))
+        }
+        for (name, model) in [("permissions", setup), ("practice", ready), ("result", ready)] {
+          ready.voiceSetupPractice.phase =
+            name == "result"
+            ? .result(language == .simplifiedChinese ? "周五下午一起去散步。" : "Let's go for a walk on Friday afternoon.") : .ready
+          try await render(
+            VoiceSetupView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity),
+            size: NSSize(width: 470, height: name == "permissions" ? 410 : 320),
+            dark: dark, language: language,
+            to: output.appendingPathComponent("\(name)-\(language.rawValue)-\(appearance).png"))
+        }
+      }
+    }
+  }
+
+  func testRenderClipboardVault() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        let suffix = "\(language.rawValue)-\(dark ? "dark" : "light").png"
+        for mode in SystemClipboardSecretHandling.allCases {
+          let content = Form {
+            SystemClipboardSecretSettingsView(
+              language: language, selection: .constant(mode), disabled: false, vaultAvailable: true, openVault: {})
+          }.formStyle(.grouped)
+          try await render(
+            content, size: NSSize(width: 480, height: 156), dark: dark, language: language,
+            to: output.appendingPathComponent("secrets-\(mode.rawValue)-\(suffix)"))
+        }
+        let items = ["TextEdit", "Safari", "Terminal"].enumerated().map { index, title in
+          SystemClipboardVaultEntry(
+            capturedAt: Date(timeIntervalSince1970: 1_797_020_000 - Double(index * 350)), applicationName: title)
+        }
+        for allowed in [true, false] {
+          let session = SystemClipboardVaultSession(
+            store: TestClipboardVault(items), authenticate: { _ in allowed }, copyText: { _ in false })
+          await session.unlock(reason: "Test")
+          try await render(
+            SystemClipboardVaultSheet(session: session, language: language),
+            size: NSSize(width: 480, height: 350), dark: dark, language: language,
+            to: output.appendingPathComponent("vault-\(allowed ? "open" : "locked")-\(suffix)"))
+        }
+      }
+    }
+  }
+
   func testRenderICloudSettings() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
@@ -40,6 +158,54 @@ final class UIRenderEvidenceTests: XCTestCase {
       }
       await model.stop()
     }
+  }
+
+  func testRenderInputMethodUpdate() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
+    // Model an unavailable dictionary replica without using the system input source.
+    let sync = ICloudSyncModel(settings: settings, transport: TestICloudTransport(), replicas: [:])
+    model.iCloudSync = sync
+    sync.start()
+    while sync.isChanging { await Task.yield() }
+    sync.set(.rime, enabled: true)
+    while sync.isChanging || sync.isSyncing { await Task.yield() }
+    XCTAssertEqual(sync.failed, [.rime])
+    for language in AppLanguage.allCases {
+      model.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        let input = InputMethodFeatureModel(
+          settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+          install: { _ in XCTFail("Rendering must not install an input method") },
+          inspectInstallation: { .updateAvailable(installed: 3, bundled: 5) })
+        model.inputMethod = input
+        model.dismissSettings()
+        let size = NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720)
+        try await render(
+          MainShellView(model: model), size: size, dark: dark, language: language, expectsSheet: true,
+          to: output.appendingPathComponent("ime-update-prompt-\(variant).png"))
+        input.remindOnNextLaunch()
+        for section: SettingsSection? in [nil, .inputMethod, .storage] {
+          if let section { model.showSettings(section) } else { model.dismissSettings() }
+          let destination = section?.rawValue ?? "sidebar"
+          try await render(
+            MainShellView(model: model), size: size,
+            dark: dark, language: language,
+            to: output.appendingPathComponent("ime-update-\(destination)-\(variant).png"))
+        }
+        await input.shutdown()
+      }
+    }
+    await sync.stop()
+    await model.recordWorkspace.shutdown()
   }
 
   func testRenderInputMethodAppearance() async throws {
@@ -317,6 +483,15 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for language in AppLanguage.allCases {
       for dark in [false, true] {
+        for reason in [RecordingStartFailure.missingAPIKey, .inaccessibleAPIKey, .microphonePermissionRequired] {
+          let snapshot = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: reason)
+          try await render(
+            LiveSubtitleOverlay(snapshot: snapshot, language: language, includesShadow: false),
+            size: NSSize(
+              width: LiveSubtitleOverlayMetrics.expandedSurfaceWidth, height: LiveSubtitleOverlayMetrics.expandedSurfaceHeight),
+            dark: dark, language: language, floating: true,
+            to: output.appendingPathComponent("recording-\(reason.rawValue)-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+        }
         let snapshots = [8.0, 360_000, 52, 58].map { elapsed in
           LiveSubtitleSnapshot(
             runID: UUID(), phase: .recording,
@@ -513,7 +688,10 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let fixture = JevPanelFixture()
     let workspace = RecordWorkspaceModel(store: fixture.store, cloudRanking: fixture.service)
+    try XCTUnwrap(workspace.jevSettings).selectModel(.clef2)
     let model = makeHarness(recordWorkspace: workspace).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
     for language in AppLanguage.allCases {
       model.setInterfaceLanguage(language)
       for dark in [false, true] {
@@ -591,7 +769,7 @@ final class UIRenderEvidenceTests: XCTestCase {
 
   private func render<Content: View>(
     _ content: Content, size: NSSize, dark: Bool, language: AppLanguage, focusWindow: Bool = false,
-    floating: Bool = false, to url: URL
+    floating: Bool = false, expectsSheet: Bool = false, to url: URL
   ) async throws {
     if let match = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_MATCH"],
       !url.lastPathComponent.contains(match)
@@ -622,6 +800,9 @@ final class UIRenderEvidenceTests: XCTestCase {
       window.backgroundColor = .clear
     }
     window.appearance = appearance
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
+      window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
     window.isReleasedWhenClosed = false
     window.contentView = view
     view.autoresizingMask = [.width, .height]
@@ -640,6 +821,14 @@ final class UIRenderEvidenceTests: XCTestCase {
       window.close()
     }
     for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
+    if expectsSheet {
+      try await Task.sleep(for: .milliseconds(450))
+      XCTAssertNotNil(window.attachedSheet)
+    } else if floating && environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+      // Let the borderless panel register with WindowServer and finish its
+      // glass entrance before asking ScreenCaptureKit for that window.
+      try await Task.sleep(for: .milliseconds(450))
+    }
     window.layoutIfNeeded()
     view.layoutSubtreeIfNeeded()
     if ProcessInfo.processInfo.environment["RILL_UI_LAYOUT_DIAGNOSTICS"] == "1" {
@@ -652,7 +841,7 @@ final class UIRenderEvidenceTests: XCTestCase {
       let rows = ["window=\(window.frame) content=\(window.contentLayoutRect) mask=\(window.styleMask.rawValue)"] + describe(view)
       try rows.joined(separator: "\n").write(to: url.deletingPathExtension().appendingPathExtension("layout.txt"), atomically: true, encoding: .utf8)
     }
-    if ProcessInfo.processInfo.environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
       try await captureNativeWindow(window, to: url)
       return
     }

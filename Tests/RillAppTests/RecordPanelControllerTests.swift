@@ -10,7 +10,7 @@ import XCTest
 
 @MainActor
 final class RecordPanelControllerReduceMotionTests: XCTestCase {
-  private func makeModel() -> AppModel {
+  private func makeModel(launcher: LauncherModel? = nil) -> AppModel {
     let eventBus = EventBus()
     let resolver = CandidateResolver(eventBus: eventBus)
     let actionRegistry = OutputActionRegistry(actions: [])
@@ -36,7 +36,8 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
       requestAccessibilityAction: {},
       requestMicrophoneAction: {},
       openAccessibilitySettingsAction: {},
-      openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {}
+      openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {},
+      launcher: launcher
     )
   }
 
@@ -48,6 +49,132 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
       pasteTargetRestorer: { _ in false },
       reduceMotionProvider: { reduceMotion }
     )
+  }
+
+  private func launcherKey(_ key: String, code: UInt16, panel: NSWindow) throws -> NSEvent {
+    try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: panel.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+  }
+
+  private let app = LauncherApplication(
+    url: URL(filePath: "/Applications/Notes.app"), bundleIdentifier: "test.launcher", name: "Notes", isRunning: false)
+
+  func testLauncherReusesWindowWithoutStartingRecordsOrChangingDraftMode() async throws {
+    let controller = makeController(reduceMotion: true)
+    let model = makeModel()
+    controller.showLauncher(model: model)
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
+    XCTAssertNil(controller.quickPanelModel)
+    XCTAssertFalse(model.recordWorkspace.buffers.editor.isVisible)
+    controller.show(model: model, mode: .drafts, deliverSelection: { _, _ in .delivered }, onDeliveryAbort: {})
+    XCTAssertEqual(panel.identifier?.rawValue, "record-panel.page")
+    XCTAssertTrue(model.recordWorkspace.buffers.editor.isVisible)
+    let previous = try XCTUnwrap(controller.quickPanelModel)
+    controller.showLauncher(model: model)
+    XCTAssertEqual(panel.identifier?.rawValue, "launcher.page")
+    XCTAssertFalse(model.recordWorkspace.buffers.editor.isVisible)
+    controller.handleReuseOutcome(.targetUnavailable, session: previous)
+    XCTAssertNil(controller.quickPanelModel)
+    controller.showLauncher(model: model)
+    XCTAssertFalse(panel.isVisible)
+    controller.show(model: model, deliverSelection: { _, _ in .delivered }, onDeliveryAbort: {})
+    XCTAssertEqual(controller.presentation.mode, .drafts)
+    XCTAssertTrue(panel.isVisible)
+    await controller.shutdown()
+  }
+
+  func testDesktopLauncherFocusActionsCompositionAndDispatchAfterHide() async throws {
+    guard try await requireInteractiveDesktop() else { return }
+    let controller = makeController(reduceMotion: true)
+    var performed: [LauncherCommand] = []
+    let model = makeModel(
+      launcher: LauncherModel(
+        applications: { [app] in [app] },
+        perform: { command in
+          XCTAssertFalse(controller.isVisible)
+          performed.append(command)
+        }, setShortcut: { _ in true }))
+    controller.showLauncher(model: model)
+    await model.launcher.waitForSearch()
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while !(panel.firstResponder is NSTextView), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertTrue(panel.isKeyWindow)
+    let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+    XCTAssertEqual((editor.delegate as? NSSearchField)?.accessibilityIdentifier(), "launcher.search")
+    let digit = try launcherKey("1", code: 18, panel: panel)
+    editor.setMarkedText(
+      "中", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    _ = panel.performKeyEquivalent(with: digit)
+    panel.cancelOperation(nil)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertTrue(performed.isEmpty)
+    editor.unmarkText()
+    model.launcher.setQuery("")
+    await model.launcher.waitForSearch()
+    XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("k", code: 40, panel: panel)))
+    XCTAssertEqual(model.launcher.actionIndex, 0)
+    panel.cancelOperation(nil)
+    XCTAssertNil(model.launcher.actionIndex)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertTrue(panel.performKeyEquivalent(with: digit))
+    await Task.yield()
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertEqual(performed, [.openApplication(app)])
+    await controller.shutdown()
+  }
+
+  func testLauncherActionKeysCloseBeforeExecutionAndRecoverOnFailure() async throws {
+    let controller = makeController(reduceMotion: true)
+    var performed: [LauncherCommand] = []
+    let model = makeModel(
+      launcher: LauncherModel(
+        applications: { [app] in [app] },
+        perform: { command in
+          XCTAssertFalse(controller.isVisible)
+          performed.append(command)
+          if performed.count == 1 { throw CocoaError(.fileNoSuchFile) }
+        }, setShortcut: { _ in true }))
+    controller.showLauncher(model: model)
+    await model.launcher.waitForSearch()
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
+    let actions = try launcherKey("k", code: 40, panel: panel)
+    XCTAssertTrue(panel.performKeyEquivalent(with: actions))
+    panel.cancelOperation(nil)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("1", code: 18, panel: panel)))
+    await waitForMainRunLoopDefaultMode()
+    XCTAssertTrue(model.launcher.openFailed)
+    XCTAssertTrue(panel.isVisible)
+    await model.launcher.waitForSearch()
+    XCTAssertTrue(panel.performKeyEquivalent(with: actions))
+    XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("2", code: 19, panel: panel)))
+    await waitForMainRunLoopDefaultMode()
+    XCTAssertEqual(performed, [.openApplication(app), .reveal(app.url)])
+    XCTAssertFalse(panel.isVisible)
+    await controller.shutdown()
+  }
+
+  func testNewVisitInvalidatesLauncherCommandDuringExitFade() async throws {
+    let controller = makeController(reduceMotion: false)
+    let model = makeModel(
+      launcher: LauncherModel(
+        applications: { [app] in [app] },
+        perform: { _ in XCTFail("Superseded launch") }, setShortcut: { _ in true }))
+    controller.showLauncher(model: model)
+    await model.launcher.waitForSearch()
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
+    XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("1", code: 18, panel: panel)))
+    controller.show(model: model, deliverSelection: { _, _ in .delivered }, onDeliveryAbort: {})
+    try await Task.sleep(for: .milliseconds(180))
+    XCTAssertEqual(panel.identifier?.rawValue, "record-panel.page")
+    XCTAssertTrue(panel.isVisible)
+    await controller.shutdown()
   }
 
   func testSettingsHidesPanelEvenWithoutAReturnCandidate() async {

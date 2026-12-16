@@ -1,8 +1,18 @@
+import RillCore
 import XCTest
 
 @testable import RillUI
 
 final class LocalizationOverlaysTests: XCTestCase {
+  func testRecordingStartFailuresHaveLocalizedGuidance() {
+    for reason in RecordingStartFailure.allCases {
+      let hint = L10n.recordingStartFailure(reason)
+      XCTAssertFalse(containsHan(hint.string(for: .english)))
+      XCTAssertTrue(containsHan(hint.string(for: .simplifiedChinese)))
+      XCTAssertFalse(hint.string(for: .english).hasPrefix("overlay."))
+    }
+  }
+
   func testOverlayTextKeysAreExhaustivelyLocalized() {
     for key in OverlayTextKey.allCases {
       let english = L10n.overlayText(key, language: .english)
