@@ -59,12 +59,13 @@ final class GlobalSearchIndexTests: XCTestCase {
     XCTAssertFalse(SettingsSection.voiceAssistant.searchKeywords.contains("tts"))
   }
 
-  func testJevItemsAreDiscoverableAndRouteToTheirSettingsPaneInEveryLanguage() {
+  func testDecisionModelsAreDiscoverableAndRouteToTheirSettingsPaneInEveryLanguage() {
     for language in AppLanguage.allCases {
       let results = GlobalSearchIndex.makeResults(
         language: language, workflows: [], historyRecords: [], receipts: [], historyPreviewMode: .full)
-      for query in ["jev", "TypeSafe", "  JEV  "] {
+      for query in ["jev", "TypeSafe", "  JEV  ", "Clef 2", "clef-2", "Cloudflare Clef Flash"] {
         let destinations = GlobalSearchIndex.filter(results, query: query).map(\.destination)
+        XCTAssertTrue(destinations.contains(.settings(.decision)), "\(language) \(query)")
         for item in SettingsItem.allCases {
           XCTAssertTrue(destinations.contains(.settingItem(item)), "\(language) \(query) \(item)")
           let request = SettingsNavigationRequest(section: .speech, item: item)

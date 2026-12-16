@@ -688,7 +688,10 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let fixture = JevPanelFixture()
     let workspace = RecordWorkspaceModel(store: fixture.store, cloudRanking: fixture.service)
+    try XCTUnwrap(workspace.jevSettings).selectModel(.clef2)
     let model = makeHarness(recordWorkspace: workspace).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
     for language in AppLanguage.allCases {
       model.setInterfaceLanguage(language)
       for dark in [false, true] {
