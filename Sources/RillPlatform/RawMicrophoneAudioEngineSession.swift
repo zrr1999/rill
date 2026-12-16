@@ -18,7 +18,7 @@ struct LiveRawMicrophoneAudioEngineSessionFactory:
   }
 }
 
-private final class LiveRawMicrophoneAudioEngineSession:
+final class LiveRawMicrophoneAudioEngineSession:
   AppleVoiceProcessingAudioEngineSession,
   @unchecked Sendable
 {
@@ -27,7 +27,7 @@ private final class LiveRawMicrophoneAudioEngineSession:
     category: "raw-microphone-capture"
   )
 
-  private let engine = AVAudioEngine()
+  private let engine: AVAudioEngine
   private let inputDeviceID: AppleVoiceProcessingInputDeviceID?
   private let configurationReuseState = AppleVoiceProcessingConfigurationReuseState()
   private let tearDownLock = NSLock()
@@ -40,7 +40,8 @@ private final class LiveRawMicrophoneAudioEngineSession:
   private var configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
   private var lastDiagnosticsUptime = TimeInterval.zero
 
-  init(inputDeviceID: AppleVoiceProcessingInputDeviceID?) {
+  init(inputDeviceID: AppleVoiceProcessingInputDeviceID?, engine: AVAudioEngine = AVAudioEngine()) {
+    self.engine = engine
     self.inputDeviceID = inputDeviceID
   }
 
@@ -51,8 +52,8 @@ private final class LiveRawMicrophoneAudioEngineSession:
     }
 
     do {
-      try engine.selectCaptureDevice(inputDeviceID)
-      guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: engine.inputNode) else {
+      try MicrophoneInput.selectDevice(inputDeviceID, on: engine.inputNode.audioUnit)
+      guard let inputFormat = MicrophoneInput.format(on: engine.inputNode) else {
         throw AppleVoiceProcessingAudioError.invalidInputFormat
       }
       configuredInputFormat = AppleVoiceProcessingIOFormat(audioFormat: inputFormat)
@@ -77,7 +78,7 @@ private final class LiveRawMicrophoneAudioEngineSession:
     }
 
     let inputNode = engine.inputNode
-    guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: inputNode) else {
+    guard let inputFormat = MicrophoneInput.format(on: inputNode) else {
       throw AppleVoiceProcessingAudioError.invalidInputFormat
     }
     guard configuredInputFormat?.matches(inputFormat) == true else {

@@ -199,10 +199,13 @@ protocol AppleVoiceProcessingEngineConfigurationTarget: AnyObject {
   func establishVoiceProcessingOutputPath(matching format: AppleVoiceProcessingIOFormat) -> Bool
 }
 
-extension AVAudioEngine {
-  func selectCaptureDevice(_ inputDeviceID: AppleVoiceProcessingInputDeviceID?) throws {
+enum MicrophoneInput {
+  // Leave the input node uninitialized when following the system default.
+  static func selectDevice(
+    _ inputDeviceID: AppleVoiceProcessingInputDeviceID?, on unit: @autoclosure () -> AudioUnit?
+  ) throws {
     guard let inputDeviceID else { return }
-    guard let audioUnit = inputNode.audioUnit else {
+    guard let audioUnit = unit() else {
       throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
     }
     var mutableInputDeviceID = inputDeviceID
@@ -218,14 +221,14 @@ extension AVAudioEngine {
       throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
     }
   }
-}
 
-struct AppleVoiceProcessingIOFormat: Equatable, @unchecked Sendable {
-  static func input(on node: AVAudioInputNode) -> AVAudioFormat? {
+  static func format(on node: AVAudioInputNode) -> AVAudioFormat? {
     let format = node.outputFormat(forBus: 0)
     return format.sampleRate > 0 && format.channelCount > 0 ? format : nil
   }
+}
 
+struct AppleVoiceProcessingIOFormat: Equatable, @unchecked Sendable {
   let audioFormat: AVAudioFormat
 
   init(audioFormat: AVAudioFormat) {
@@ -267,7 +270,7 @@ final class AppleVoiceProcessingOutputPath: @unchecked Sendable {
   }
 
   var inputFormat: AppleVoiceProcessingIOFormat? {
-    AppleVoiceProcessingIOFormat.input(on: engine.inputNode)
+    MicrophoneInput.format(on: engine.inputNode)
       .map(AppleVoiceProcessingIOFormat.init(audioFormat:))
   }
 
@@ -846,7 +849,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
   }
 
   func configureVoiceProcessingInputDevice() throws {
-    try engine.selectCaptureDevice(inputDeviceID)
+    try MicrophoneInput.selectDevice(inputDeviceID, on: engine.inputNode.audioUnit)
   }
 
   func establishVoiceProcessingOutputPath(
@@ -879,7 +882,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     }
 
     let inputNode = engine.inputNode
-    guard let inputFormat = AppleVoiceProcessingIOFormat.input(on: inputNode) else {
+    guard let inputFormat = MicrophoneInput.format(on: inputNode) else {
       throw AppleVoiceProcessingAudioError.invalidInputFormat
     }
     let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
