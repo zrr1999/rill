@@ -784,6 +784,72 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     try await supervisor.shutdown()
   }
 
+  func testPreviewRestartDoesNotRaceCancellationOrProcessExit() async throws {
+    for acknowledged in [false, true] {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      // Hold the old process at either side of its cancellation reply. A second
+      // start sent to that process cannot complete the replacement stream.
+      let supervisor = makeSupervisor(
+        script: """
+          IFS= read -r frame || exit 0
+          if [ -e "$1/started" ]; then
+            IFS= read -r frame || exit 0
+            cat "$1/completed"
+            while IFS= read -r frame; do :; done
+            exit 0
+          fi
+          trap ': > "$1/retiring"' TERM
+          : > "$1/started"
+          IFS= read -r frame || exit 0
+          if [ -e "$1/cancelled" ]; then cat "$1/cancelled"; fi
+          while :; do :; done
+          """,
+        response: folder.path)
+      let start = SpeechWorkerStreamStart(
+        modelID: MLXAudioModelID.qwen3ASR06BInt8.rawValue, language: nil, keyterms: [],
+        mode: .vadAndTranscription, profile: .realtime, priority: .interactive)
+      do {
+        let original = try await supervisor.startStreaming(start)
+        let oldPID = try await waitForPID(supervisor)
+        let started = folder.appendingPathComponent("started").path
+        await waitUntil { FileManager.default.fileExists(atPath: started) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        if acknowledged {
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 1, sessionID: original.id, sequence: 0,
+            body: .event(.failure(.cancelled)))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("cancelled"))
+        }
+        try original.cancel()
+        if acknowledged {
+          let retiring = folder.appendingPathComponent("retiring").path
+          await waitUntil { FileManager.default.fileExists(atPath: retiring) }
+          XCTAssertTrue(FileManager.default.fileExists(atPath: retiring))
+        }
+        let next = try await supervisor.startStreaming(start)
+        let newPID = try await waitForPID(supervisor)
+        XCTAssertNotEqual(newPID, oldPID)
+        if newPID != oldPID {
+          XCTAssertEqual(Darwin.kill(oldPID, 0), -1)
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 3, sessionID: next.id, sequence: 0,
+            body: .event(.completed(previewText: "next")))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("completed"))
+          try next.finish()
+          var events = [SpeechWorkerStreamEvent]()
+          for try await event in next.events { events.append(event) }
+          XCTAssertEqual(events, [.completed(previewText: "next")])
+        }
+      } catch {
+        try? await supervisor.shutdown()
+        throw error
+      }
+      try await supervisor.shutdown()
+    }
+  }
+
   func testIdleRetirementRechecksResidencyAfterStreamFinishes() async throws {
     let terminal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: terminal) }
