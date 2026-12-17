@@ -13,6 +13,41 @@ private let speechWorkerTestRequestID = UUID(
 )!
 
 final class SpeechWorkerSupervisorTests: XCTestCase {
+  func testPauseAwarePreviewBindsOnlyAnActiveAdmittedDictation() throws {
+    var workflow = try XCTUnwrap(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.preservesTranscriptContent })
+    workflow.id = UUID()
+    workflow.titleKey = nil
+    workflow.plan.setup.speechRoute?.streamingProfile = "pause-aware"
+    let encoded = try XDGWorkflowFileStore.encode(workflow: workflow, isEnabled: true)
+    let document = try XDGWorkflowFileStore.decode(String(decoding: encoded, as: UTF8.self))
+    let id = UUID()
+    let lifetime = AudioCaptureLifetime(runID: id)
+    let model = MLXAudioModelID.qwen3ASR06BInt8.rawValue
+    var request = AudioCaptureRequest(
+      runID: id, workflow: document.workflow, options: .init(modelID: model, hints: .init(keyterms: [" Swift ", "Swift", "x,y"])),
+      audioLifetime: lifetime)
+    func start(_ request: AudioCaptureRequest) throws -> SpeechWorkerStreamStart {
+      try XCTUnwrap(SpeechWorkerStreamingPreviewService.streamStart(for: request, settings: .init(enabledModelIDs: [model])))
+    }
+    XCTAssertNil(try start(request).recognitionRunID)
+    request.options.allowsPauseSegmentation = true
+    let bound = try start(request)
+    XCTAssertEqual(bound.recognitionRunID, id)
+    XCTAssertEqual(bound.profile, .realtime)
+    XCTAssertEqual(bound.keyterms, ["Swift"])
+    var other = request
+    other.runID = UUID()
+    XCTAssertNil(try start(other).recognitionRunID)
+    for profile in ["realtime", "agent", "subtitle"] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertNil(try start(other).recognitionRunID)
+      XCTAssertTrue(try start(other).keyterms.isEmpty)
+    }
+    _ = lifetime.revoke(.captureCancelled)
+    XCTAssertNil(try start(request).recognitionRunID)
+  }
+
   func testFrozenHotwordRunKeepsModelAndAutomaticLanguageDespiteNewSettings() async throws {
     let frozenModel = MLXAudioModelID.qwen3ASR06BInt8.rawValue
     let changedModel = MLXAudioModelID.qwen3ASR17BInt8.rawValue

@@ -311,6 +311,20 @@ final class SpeechWorkerProtocolTests: XCTestCase {
     }
   }
 
+  func testOnlyRealtimeTranscriptionCanBindAnOfflineRun() throws {
+    var start = SpeechWorkerStreamStart(
+      modelID: MLXAudioModelID.qwen3ASR06BInt8.rawValue,
+      language: nil, keyterms: ["Swift"], mode: .vadAndTranscription, profile: .realtime,
+      priority: .interactive, recognitionRunID: UUID())
+    let frame = streamingCommand(.start(start), sequence: 0)
+    XCTAssertEqual(try SpeechWorkerFrameCodec.decodeCommandLine(SpeechWorkerFrameCodec.encodeCommandLine(frame)), frame)
+    start.profile = .subtitle
+    XCTAssertThrowsError(try SpeechWorkerFrameCodec.encodeCommandLine(streamingCommand(.start(start), sequence: 0)))
+    start.profile = .realtime
+    start.mode = .vadOnly
+    XCTAssertThrowsError(try SpeechWorkerFrameCodec.encodeCommandLine(streamingCommand(.start(start), sequence: 0)))
+  }
+
   func testV5AudioFramesAcceptOneHundredAndTwoHundredMillisecondsOnlyWithinBound() throws {
     for sampleCount in [
       SpeechWorkerStreamingProtocol.preferredSamplesPerFrame,

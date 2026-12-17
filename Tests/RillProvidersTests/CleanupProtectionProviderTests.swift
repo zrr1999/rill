@@ -6,6 +6,26 @@ import RillCore
 
 struct CleanupProtectionProviderTests {
   @Test(arguments: [false, true])
+  func oneCleanupRequestReceivesOrderedSegmentsAsData(contextual: Bool) async throws {
+    let transcript = "等安装包签名。\n确认通过后，再创建 release。"
+    let output = "等安装包签名确认通过后，再创建 release。"
+    let client = CleanupProtectionClient(output: output)
+    let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client })
+    var context = context(try cleanupWorkflow())
+    context.recognitionResult.metadata["provider.segment_count"] = "2"
+    if contextual { context.correctionRequest = .init(transcript: transcript, vocabularyReference: try .init(terms: ["Rill"])) }
+    let result = try await transformer.transformWithTrace(text: transcript, step: cleanupStep, context: context)
+    #expect(result.trace.systemPrompt.contains("分成 2 段独立识别"))
+    #expect(result.text == output)
+    #expect(await client.inputs == [transcript])
+    for value in ["1", "-1", "2\nother instructions"] {
+      context.recognitionResult.metadata["provider.segment_count"] = value
+      #expect(cleanupStep.dictationSegments(in: context) == nil)
+    }
+    await transformer.shutdown()
+  }
+
+  @Test(arguments: [false, true])
   func longCleanupCanRephraseAroundNegationWithoutChangingTheSubject(contextual: Bool) async throws {
     let transcript = """
       嗯那个我想说的就是说我们我们先把预览版发给小林试一下今天不要发布正式版除非小林明确说测试通过否则也不要给客户发下载链接还有就是明天下午的演示可能要换到线上能不能请你先问一下小周再告诉我

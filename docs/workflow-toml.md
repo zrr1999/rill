@@ -60,6 +60,8 @@ Root fields are `schema_version`, `id`, `name`, optional `description`, `enabled
 
 `ui` accepts `symbol` and `accent`. Speech setup accepts `language`, `live_preview`, `live_preview_placement` (`overlay` or `cursor`) and `streaming_profile`. ASR model selection, download, enablement and residency belong to the ASR service.
 
+For long dictation, set `streaming_profile = "pause-aware"` in the workflow's existing `[setup.speech]` table and keep `live_preview = true`. This opt-in profile requires local Qwen ASR and a top-level `llm-rewrite` step with `preserve_content = true`. It uses realtime preview and starts decoding completed passages at quiet pauses. The editor receives the combined transcript once. Short utterances, wake-word capture and recordings without suitable pauses keep full-file recognition. Use `"realtime"` to disable segmentation.
+
 Vocabulary bindings use `id`, `collection`, `uses` (`recognition-hints`, `text-replacement`), `optional` (default false), and optional `when` (`app_bundle_id`, `record_collection`, `locale`). The file's bindings are authoritative.
 
 A missing optional vocabulary collection is skipped; a missing required collection blocks compilation. These flags belong to input dependencies, independently of output switches.

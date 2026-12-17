@@ -532,7 +532,7 @@ private actor FakeMLXAudioSwiftEngine: MLXAudioSwiftInferenceEngine {
 
   func recognize(
     modelID _: String,
-    audioURL _: URL,
+    input _: MLXAudioSwiftInferenceInput,
     language _: String?,
     keyterms _: [String],
     downloadIfNeeded _: Bool

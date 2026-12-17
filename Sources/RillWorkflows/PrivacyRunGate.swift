@@ -549,13 +549,13 @@ public struct PrivacyRunGate: Sendable {
         preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
       try Task.checkCancellation()
       // A conditional rewrite might not run. Defer terms only to an admitted, unconditional cleanup.
-      if let contextPreparation, let prepared = preparedRecognition,
+      if let prepared = preparedRecognition,
         workflow.plan.process.steps.contains(where: {
           $0.kind == .llmRewrite && $0.preservesContent && gate.modelSnapshot?.skippedStepIDs.contains($0.id) != true
         })
       {
-        let hints = contextPreparation.recognitionHints(excludingReferenceTermsFrom: prepared.options.hints)
-        preparedRecognition = prepared.usingRecognitionHints(hints)
+        let hints = contextPreparation?.recognitionHints(excludingReferenceTermsFrom: prepared.options.hints) ?? prepared.options.hints
+        preparedRecognition = prepared.preparingDictation(with: hints)
       }
     } else {
       contextPreparation = nil

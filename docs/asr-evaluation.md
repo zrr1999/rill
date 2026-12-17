@@ -1,6 +1,6 @@
 # ASR 质量评测、回放与实验验收
 
-改进前基线为 `main@0fe5834`。语音最终结果来自完整 WAV 的离线识别，流式输出只作预览。
+语音最终结果以完整 WAV 为准，流式输出只作预览。默认整段离线识别。可选的停顿分段会复用录音期间已独立离线识别并核对过音频的前段。
 
 ## 当前证据
 
@@ -95,6 +95,12 @@ corpus 顶层须指定 `evidence_kind`；每条音频增加 `consent: "authorize
 先补同录音回放与完整端到端时间采集，再比较公开流式 profile、驻留、一次性合成音频预热及缓存回收。预热只能复用已有资源队列，不读取麦克风、不自动下载、不产生历史。先在 M5 Pro / 64 GB 建基线，再覆盖低内存 Apple Silicon 与最低支持系统。目前没有本轮真人 ASR 对照、Release 连续取消压测或上述跨设备性能结论。
 
 250 ms 保护等待在公开接口没有可靠退出保证前保留。
+
+### 长录音停顿分段对照
+
+用同一份 Release 构建和同一批授权音频，分别配置 `"preview_profile": "realtime"` 与 `"preview_profile": "pause-aware"`。其余配置保持一致。两组均在预览结束后提交完整 WAV。使用 `rill-bench-asr --target worker_finish_to_final_ms` 比较尾部等待时间，从 worker 收到结束指令前的发送时刻计到离线结果返回，包含预览收尾，不含快捷键、润色、保存或粘贴。每条结果的 `recognition_segments` 记录实际用于最终结果的段数，值为 1 表示走整段识别。两组同时比较 CER、WER 和切口处的重复、漏字、专名、数字与否定。
+
+分段从每段满 18 秒且已有至少 8 秒人声开始寻找切点。Silero 判为无人声、均方根音量连续低于 −40 dBFS 达 416 毫秒才会选择安静区间的中点。超过 30 秒时允许 288 毫秒的停顿。恢复人声约 0.8 秒、尾段至少 1 秒后才提交。满一分钟仍找不到可用停顿就停止寻找，保留尚未识别的整段。松键时未完成的分段仍在尾段中。润色只收到一次按时间排序的拼接正文与段数提示，模型可跨停顿衔接句子。
 
 回放也接受 `preview_profile: "realtime" | "agent" | "subtitle"`，以真实时间发送 100 ms PCM 帧，保留不足一帧的尾部；完成预览后仍用同一完整 WAV 离线识别。 `worker_first_hypothesis_ms` 和 `worker_first_confirmed_ms` 从 worker started 后开始发送 PCM 计时，它们可能包含控制标记，是原始 worker 候选时间，不是用户可见字幕或 Fn 时间；`stream_prepare_ms`、`preview_retire_ms` 单独报告。流式热词仍标记 unsupported。profile 失败保留为失败结果，不改走无预览冒充成功。
 

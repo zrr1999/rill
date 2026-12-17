@@ -17,10 +17,10 @@ public struct PreparedRecognitionContext: Sendable {
   }
 
   /// The preview and the queued final pass must use the same unbiased input.
-  func usingRecognitionHints(_ hints: RecognitionHints) -> Self {
-    guard hints != options.hints else { return self }
+  func preparingDictation(with hints: RecognitionHints) -> Self {
     var options = options
     var plan = plan
+    options.allowsPauseSegmentation = true
     options.hints = hints
     plan.recognitionHints = hints
     if hints.keyterms.isEmpty { hotwordPreparation?.cancel() }
