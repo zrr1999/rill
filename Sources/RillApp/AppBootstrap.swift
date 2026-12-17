@@ -2049,8 +2049,19 @@ private enum AppModelFactory {
           await platform.contextProvider.capturePrivacyContext()
         }
       ),
-      writeClipboardTextAction: { text in
-        _ = platform.pasteboard.writePlainText(text)
+      readClipboardTextAction: { await platform.pasteboard.readWorkflowText() },
+      writeClipboardTextAction: { [pasteboard = platform.pasteboard] text in
+        let generation = pasteboard.currentChangeCount()
+        Task {
+          guard pasteboard.currentChangeCount() == generation else { return }
+          do {
+            try await pasteboard.writePlainText(text)
+          } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {
+            NSSound.beep()
+          } catch {
+            // Cancellation or a newer copy wins.
+          }
+        }
       },
       deliverNextRecordAction: {
         model?.recordWorkspace.buffers.outputAction(nil)
