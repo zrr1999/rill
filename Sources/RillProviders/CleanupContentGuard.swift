@@ -2,7 +2,7 @@ import Foundation
 
 /// Conservative literal checks, not a proof that the model preserved meaning.
 enum CleanupContentGuard {
-  static func accepts(transcript: String, proposed: String, longForm: Bool = false) -> Bool {
+  static func accepts(transcript: String, proposed: String, longForm: Bool = false, referenceTerms: [String] = []) -> Bool {
     let source = Snapshot(transcript, longForm: longForm)
     let result = Snapshot(proposed, longForm: longForm)
     guard source.quantities == result.quantities, source.urls == result.urls,
@@ -11,8 +11,21 @@ enum CleanupContentGuard {
     // A run-on sentence can span an entire dictation. Editing a filler anywhere
     // in it must not invalidate every paragraph just because one clause is negative.
     if longForm { return source.negativeSentences.isEmpty == result.negativeSentences.isEmpty }
-    return containsInOrder(source.negativeSentences, in: result.normalized)
+    if containsInOrder(source.negativeSentences, in: result.normalized)
       && containsInOrder(result.negativeSentences, in: source.normalized)
+    {
+      return true
+    }
+    // A name in a negative sentence can itself be the recognition error.
+    // An unrelated glossary must not disable short-form protection.
+    guard !referenceTerms.isEmpty, source.negationCues == result.negationCues else { return false }
+    let before = source.negativeSentences.joined(separator: "\n")
+    let after = result.negativeSentences.joined(separator: "\n")
+    return referenceTerms.contains {
+      let term = normalize($0)
+      return !term.isEmpty && before.ranges(of: term).count != after.ranges(of: term).count
+        && source.normalized.ranges(of: term).count != result.normalized.ranges(of: term).count
+    }
   }
 
   private struct Literal {
@@ -26,6 +39,12 @@ enum CleanupContentGuard {
     let urls: [String]
     let code: [Literal]
     let negativeSentences: [String]
+    let negationText: String
+    var negationCues: [String] {
+      negation.matches(in: negationText, range: NSRange(negationText.startIndex..., in: negationText)).map {
+        (negationText as NSString).substring(with: $0.range).lowercased()
+      }
+    }
     let normalized: String
 
     init(_ text: String, longForm: Bool) {
@@ -60,7 +79,7 @@ enum CleanupContentGuard {
         (numberText as NSString).substring(with: $0.range).filter { !$0.isWhitespace }
       }
       normalized = normalize(withoutMarkers)
-      let negationText = masking(withoutMarkers, ranges: links.map(\.range) + code.map(\.range))
+      negationText = masking(withoutMarkers, ranges: links.map(\.range) + code.map(\.range))
       negativeSentences = Self.negativeSentences(in: withoutMarkers, detectingIn: negationText)
     }
 

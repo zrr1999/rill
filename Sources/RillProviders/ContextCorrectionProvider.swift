@@ -19,6 +19,13 @@ public enum ContextProviderIdentity {
 }
 
 enum ContextCorrectionPrompts {
+  static let termSelection = """
+    语音识别可能偏向常用词。先独立读懂原句，再根据每处的动词、宾语和领域惯用搭配判断用词。
+    同一个发音在一段话里可以指不同的词。区分产品名、项目名和普通词或操作名，逐处判断，不做全文替换。
+    即使转写已经写成专名，也可能是误听。上下文明显指向读音相近的通用词或技术术语时，恢复那个词。
+    参考词可以一个也不用。已有说法合理、明确改名、证据不足或存在歧义时，保留原文。不要翻译或补写内容。
+    """
+
   static func correction(longForm: Bool) -> String {
     """
     你是保守的语音识别纠错器。transcript/第一个文本块是唯一的内容主体。

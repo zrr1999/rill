@@ -15,6 +15,17 @@ public struct PreparedRecognitionContext: Sendable {
     self.plan = plan
     self.hotwordPreparation = hotwordPreparation
   }
+
+  /// The preview and the queued final pass must use the same unbiased input.
+  func usingRecognitionHints(_ hints: RecognitionHints) -> Self {
+    guard hints != options.hints else { return self }
+    var options = options
+    var plan = plan
+    options.hints = hints
+    plan.recognitionHints = hints
+    if hints.keyterms.isEmpty { hotwordPreparation?.cancel() }
+    return Self(options: options, plan: plan, hotwordPreparation: hints.keyterms.isEmpty ? nil : hotwordPreparation)
+  }
 }
 
 public struct LiveRecognitionContextResolver: Sendable {
