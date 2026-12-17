@@ -5,6 +5,19 @@ import Testing
 @testable import RillProviders
 
 struct DeepSeekTextProcessingTests {
+  @Test(arguments: [(100, 5.0), (1000, 10.0), (2000, 15.0)])
+  func longerCleanupHasABoundedSingleRequestDeadline(size: (Int, Double)) async throws {
+    let (client, probe) = clientWithCapture()
+    let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in Self.settings() }, clientFactory: { client })
+    var step = rewriteStep
+    step.preservesContent = true
+    let message = "先接接口，文档暂时不改。"
+    let text = String(repeating: "嗯", count: size.0 - message.count) + message
+    _ = try await transformer.transform(text: text, step: step, context: context())
+    #expect(try #require(probe.request).timeoutInterval == size.1)
+    await transformer.shutdown()
+  }
+
   @Test(arguments: ["https://api.deepseek.com", "https://api.deepseek.com/v1/"])
   func rewriteUsesSharedConfigurationAndSerializesNonThinkingRequest(baseURL: String) async throws {
     let (client, probe) = clientWithCapture()
@@ -109,7 +122,7 @@ struct DeepSeekTextProcessingTests {
     )
     let result = try await transformer.transformWithTrace(text: "upstream text", step: rewriteStep, context: context)
     let data = try body(#require(probe.request))
-    #expect(data["instructions"] as? String == ContextCorrectionPrompts.correction)
+    #expect(data["instructions"] as? String == ContextCorrectionPrompts.correction(longForm: false))
     let message = try #require((data["input"] as? [[String: Any]])?.first)
     let contents = try #require(message["content"] as? [[String: Any]])
     #expect(contents[0]["text"] as? String == "先接接口 文档暂时不改")

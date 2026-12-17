@@ -5,6 +5,40 @@ import RillCore
 @testable import RillProviders
 
 struct CleanupProtectionProviderTests {
+  @Test(arguments: [false, true])
+  func longCleanupCanRephraseAroundNegationWithoutChangingTheSubject(contextual: Bool) async throws {
+    let transcript = """
+      嗯那个我想说的就是说我们我们先把预览版发给小林试一下今天不要发布正式版除非小林明确说测试通过否则也不要给客户发下载链接还有就是明天下午的演示可能要换到线上能不能请你先问一下小周再告诉我
+      """
+    let proposed = "先把预览版发给小林试一下。今天不要发布正式版。除非小林明确说测试通过，否则也不要给客户发下载链接。\n\n明天下午的演示可能要换到线上，能不能请你先问一下小周再告诉我？"
+    let client = CleanupProtectionClient(output: proposed)
+    let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client })
+    var context = context(try cleanupWorkflow())
+    if contextual {
+      context.correctionRequest = .init(transcript: transcript, vocabularyReference: try .init(terms: ["private-term"]))
+    }
+    let result = try await transformer.transformWithTrace(text: contextual ? "short" : transcript, step: cleanupStep, context: context)
+    #expect(result.text == proposed)
+    #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.longFormCleanup))
+    #expect(!result.trace.systemPrompt.contains("private-term"))
+    #expect(result.trace.workflowPrompt == (contextual ? "" : LLMTextProcessing.cleanupPrompt))
+    #expect(await client.inputs == [transcript])
+    await transformer.shutdown()
+  }
+
+  @Test func longFormRequiresAnExplicitCleanupStepAndCountsCharacters() {
+    let short = String(repeating: "中 ", count: 79)
+    let long = short + "文"
+    #expect(!cleanupStep.usesLongFormCleanup(for: short))
+    #expect(cleanupStep.usesLongFormCleanup(for: long))
+    var step = cleanupStep
+    step.preservesContent = false
+    #expect(!step.usesLongFormCleanup(for: long))
+    step.preservesContent = true
+    step.kind = .llmAnswer
+    #expect(!step.usesLongFormCleanup(for: long))
+  }
+
   @Test(arguments: [false, true], ["gpt-5.6-luna", LLMTextProcessing.deepSeekModel])
   func ordinaryAndContextualCleanupRejectChangedQuantities(contextual: Bool, model: String) async throws {
     let client = CleanupProtectionClient(output: "预算两千元。")

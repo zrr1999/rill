@@ -7,6 +7,18 @@ import Testing
 
 @Suite(.serialized)
 struct DecisionTextPolishingGateTests {
+  @Test func longCleanupDoesNotAskTheShortUtteranceClassifierToSkipIt() async throws {
+    let fixture = fixture()
+    var cleanup = step
+    cleanup.preservesContent = true
+    let text = String(repeating: "中", count: 80)
+    #expect(try await !fixture.gate.shouldSkip(text: text, step: cleanup, context: context(fixture.settings)))
+    #expect(PolishingURLProtocol.state.withLock { $0.requests.isEmpty })
+    #expect(try await fixture.gate.shouldSkip(text: "明天见。", step: cleanup, context: context(fixture.settings)))
+    #expect(try await fixture.gate.shouldSkip(text: text, step: step, context: context(fixture.settings)))
+    await fixture.gate.shutdown()
+  }
+
   @Test func vocabularyReferencesBypassPredictionButEmptyVocabularyDoesNot() async throws {
     let fixture = fixture()
     var referenced = context(fixture.settings)

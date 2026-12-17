@@ -2,12 +2,16 @@ import Foundation
 
 /// Conservative literal checks, not a proof that the model preserved meaning.
 enum CleanupContentGuard {
-  static func accepts(transcript: String, proposed: String) -> Bool {
-    let source = Snapshot(transcript)
-    let result = Snapshot(proposed)
-    return source.quantities == result.quantities && source.urls == result.urls
-      && preservesCode(source.code, in: proposed)
-      && containsInOrder(source.negativeSentences, in: result.normalized)
+  static func accepts(transcript: String, proposed: String, longForm: Bool = false) -> Bool {
+    let source = Snapshot(transcript, longForm: longForm)
+    let result = Snapshot(proposed, longForm: longForm)
+    guard source.quantities == result.quantities, source.urls == result.urls,
+      preservesCode(source.code, in: proposed)
+    else { return false }
+    // A run-on sentence can span an entire dictation. Editing a filler anywhere
+    // in it must not invalidate every paragraph just because one clause is negative.
+    if longForm { return source.negativeSentences.isEmpty == result.negativeSentences.isEmpty }
+    return containsInOrder(source.negativeSentences, in: result.normalized)
       && containsInOrder(result.negativeSentences, in: source.normalized)
   }
 
@@ -24,7 +28,7 @@ enum CleanupContentGuard {
     let negativeSentences: [String]
     let normalized: String
 
-    init(_ text: String) {
+    init(_ text: String, longForm: Bool) {
       let range = NSRange(text.startIndex..<text.endIndex, in: text)
       let links = linkDetector.matches(in: text, range: range).filter {
         ["http", "https"].contains($0.url?.scheme?.lowercased() ?? "")
@@ -52,7 +56,7 @@ enum CleanupContentGuard {
       let quantityText = masking(text, ranges: links.map(\.range) + code.map(\.range))
       let withoutMarkers = masking(text, ranges: markers)
       let numberText = masking(quantityText, ranges: markers)
-      quantities = numericMatches(in: numberText, range: range).map {
+      quantities = numericMatches(in: numberText, range: range, longForm: longForm).map {
         (numberText as NSString).substring(with: $0.range).filter { !$0.isWhitespace }
       }
       normalized = normalize(withoutMarkers)
@@ -122,7 +126,7 @@ enum CleanupContentGuard {
     return String(result)
   }
 
-  private static func numericMatches(in text: String, range: NSRange) -> [NSTextCheckingResult] {
+  private static func numericMatches(in text: String, range: NSRange, longForm: Bool = false) -> [NSTextCheckingResult] {
     numbers.matches(in: text, range: range).filter { match in
       let chinese = match.range(withName: "chinese")
       guard chinese.location != NSNotFound else { return true }
@@ -141,6 +145,15 @@ enum CleanupContentGuard {
       let hasCue =
         ordinalOrWeekdayCue.firstMatch(in: context, range: contextRange) != nil
         || ((rightIsBoundary || isMultiPlaceNumber) && quantityCue.firstMatch(in: context, range: contextRange) != nil)
+      // An indefinite article in a transition (还有一个问题, 关于这一块)
+      // need not survive an edit. Keep explicit quantities, money and measures.
+      if longForm, value == "一", prefix.isEmpty, !hasCue,
+        ["个", "块", "件", "项", "条", "句"].contains(suffix),
+        quantityCue.firstMatch(in: context, range: contextRange) == nil,
+        !text[swiftRange.upperBound...].hasPrefix("块钱")
+      {
+        return false
+      }
       // These common adverbs need explicit quantity evidence, even though they contain numeral characters.
       if value == "万一" || value == "千万" {
         return !prefix.isEmpty || !suffix.isEmpty || hasCue
