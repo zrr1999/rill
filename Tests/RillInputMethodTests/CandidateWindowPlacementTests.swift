@@ -54,6 +54,13 @@ struct CandidateWindowPlacementTests {
       #expect(panel.frame == fallbackFrame)
       #expect(panel.isVisible)
       candidates.hide()
+      candidates.show(snapshot, at: .zero)
+      #expect(!panel.isVisible)
+      let pointer = NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+      candidates.show(snapshot, at: .zero, pointerLocation: pointer)
+      #expect(panel.isVisible)
+      #expect(screen.visibleFrame.contains(panel.frame))
+      candidates.hide()
     }
   }
 
@@ -128,6 +135,35 @@ struct CandidateWindowPlacementTests {
     #expect(anchor.visibleFrame == external.visibleFrame)
     placement.reset()
     #expect(placement.resolve(missing, screens: [builtIn, external]) == nil)
+  }
+
+  @Test func missingCaretUsesThePointerWhenTheCompositionHasNoAnchor() throws {
+    var placement = CandidateWindowPlacement()
+    let screens = [builtIn, external]
+    let resolved = placement.resolve(
+      .zero, screens: screens, pointerLocation: CGPoint(x: 600, y: 1300))
+    let anchor = try #require(resolved)
+    #expect(anchor.visibleFrame == external.visibleFrame)
+    let cached = placement.resolve(
+      CGRect(x: 9999, y: 9999, width: 1, height: 22), screens: screens,
+      pointerLocation: CGPoint(x: 400, y: 400))
+    #expect(cached?.caret == CGRect(x: 600, y: 1300, width: 0, height: 0))
+    let moved = placement.resolve(
+      CGRect(x: 400, y: 400, width: 0, height: 22), screens: screens,
+      pointerLocation: CGPoint(x: 600, y: 1300))
+    #expect(moved?.visibleFrame == builtIn.visibleFrame)
+    var unplaced = CandidateWindowPlacement()
+    #expect(unplaced.resolve(.zero, screens: screens, pointerLocation: CGPoint(x: 9999, y: 9999)) == nil)
+  }
+
+  @Test func reportedCaretStaysAheadOfThePointer() throws {
+    var placement = CandidateWindowPlacement()
+    let caret = CGRect(x: 600, y: 1300, width: 0, height: 22)
+    _ = placement.resolve(caret, screens: [builtIn, external])
+    let resolved = placement.resolve(
+      .zero, screens: [builtIn, external], pointerLocation: CGPoint(x: 400, y: 400))
+    let anchor = try #require(resolved)
+    #expect(anchor.caret == caret)
   }
 
   @Test func disconnectedDisplayDoesNotRedirectAnUnknownCaret() {

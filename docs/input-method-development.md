@@ -69,8 +69,9 @@ Automation and the headless Rime probe do not establish physical input quality. 
   left of the primary screen. The IMK line-height query uses an offset relative
   to the inline session. When that query has no usable position, query the
   client's document-range rectangle before using the current composition's
-  cached position. Clients that return a caret point without a line height are
-  supported.
+  cached position. When this composition has no cached position either, place
+  the panel at the pointer on the display that contains it. Clients that return
+  a caret point without a line height are supported.
 - Fn voice input, normal copy/paste, Rill exit, lost socket, IME restart and userdb
   recovery after normal exit.
 - Learning disabled, empty allowlist, sensitive apps, revoked authorization, repeat
