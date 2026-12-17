@@ -10,12 +10,19 @@ struct CleanupProtectionProviderTests {
     let transcript = "等安装包签名。\n确认通过后，再创建 release。"
     let output = "等安装包签名确认通过后，再创建 release。"
     let client = CleanupProtectionClient(output: output)
-    let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client })
+    let transformer = OpenAITextRewriteTransformer(
+      settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client },
+      diagnosticReporter: { event in
+        if event.event == DiagnosticEventName.providerOpenaiRewriteStarted.rawValue {
+          await client.recordStart(DiagnosticEventSanitizer.sanitize(event))
+        }
+      })
     var context = context(try cleanupWorkflow())
     context.recognitionResult.metadata["provider.segment_count"] = "2"
     if contextual { context.correctionRequest = .init(transcript: transcript, vocabularyReference: try .init(terms: ["Rill"])) }
     let result = try await transformer.transformWithTrace(text: transcript, step: cleanupStep, context: context)
     #expect(result.trace.systemPrompt.contains("分成 2 段独立识别"))
+    #expect(await client.start?.metadata["provider.segment_count"] == "2")
     #expect(result.text == output)
     #expect(await client.inputs == [transcript])
     for value in ["1", "-1", "2\nother instructions"] {
@@ -127,6 +134,8 @@ struct CleanupProtectionProviderTests {
 
 private actor CleanupProtectionClient: OpenAIResponsesServing {
   let output: String
+  private(set) var start: DiagnosticEvent?
+  func recordStart(_ event: DiagnosticEvent) { start = event }
   private(set) var inputs: [String] = []
   init(output: String) { self.output = output }
   func createResponse(request: OpenAIResponsesRequest, apiKey: String) async throws -> OpenAIResponsesResult {

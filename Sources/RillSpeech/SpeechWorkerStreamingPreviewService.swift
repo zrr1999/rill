@@ -80,18 +80,20 @@ public actor SpeechWorkerStreamingPreviewService {
     guard livePreview || request.endpointControl != nil, let modelID = request.options.modelID,
       MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID), settings.enabledModelIDs.contains(modelID)
     else { return nil }
-    let profile = request.configuration.streamingProfile ?? ""
     let wakeWord = request.triggerEvent?.binding == .wakeWord
+    let profile =
+      request.configuration.streamingProfile.flatMap(SpeechWorkerStreamingProfile.init(rawValue:))
+      ?? (wakeWord ? .agent : .realtime)
     // Pass the final decoder's hints only for a matching, admitted dictation.
     // The streaming decoder itself has no prompt support.
     let segment =
-      profile == "pause-aware" && livePreview && !wakeWord && request.options.allowsPauseSegmentation
+      profile == .realtime && livePreview && !wakeWord && request.options.allowsPauseSegmentation
       && request.audioLifetime?.runID == request.runID && request.audioLifetime?.isActive == true
     return SpeechWorkerStreamStart(
       modelID: modelID, language: request.options.language,
       keyterms: segment ? LocalSpeechRecognitionPolicy.sanitizedQwenHotwords(request.options.hints.keyterms) : [],
       mode: livePreview ? .vadAndTranscription : .vadOnly,
-      profile: SpeechWorkerStreamingProfile(rawValue: profile) ?? (wakeWord ? .agent : .realtime),
+      profile: profile,
       priority: .interactive, downloadIfNeeded: settings.downloadIfNeeded,
       recognitionRunID: segment ? request.runID : nil)
   }

@@ -680,7 +680,8 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     if protectsCleanup && (usedRecognitionHints || !referenceTerms.isEmpty) {
       request.instructions += "\n\n" + ContextCorrectionPrompts.termSelection
     }
-    if let count = step.dictationSegments(in: context) {
+    let segmentCount = step.dictationSegments(in: context)
+    if let count = segmentCount {
       request.instructions += """
 
 
@@ -690,16 +691,11 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
         """
     }
     let startedAt = ContinuousClock.now
-    await diagnosticReporter(
-      diagnosticEvent(
-        runID: context.runID,
-        event: .providerOpenaiRewriteStarted,
-        level: .info,
-        outcome: "pending",
-        duration: .zero,
-        httpStatusCode: nil
-      )
-    )
+    var startedEvent = diagnosticEvent(
+      runID: context.runID, event: .providerOpenaiRewriteStarted,
+      level: .info, outcome: "pending", duration: .zero, httpStatusCode: nil)
+    startedEvent.metadata["provider.segment_count"] = segmentCount.map(String.init)
+    await diagnosticReporter(startedEvent)
 
     var contentRejected = false
     do {

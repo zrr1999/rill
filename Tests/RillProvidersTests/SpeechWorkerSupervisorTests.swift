@@ -17,7 +17,6 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     var workflow = try XCTUnwrap(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.preservesTranscriptContent })
     workflow.id = UUID()
     workflow.titleKey = nil
-    workflow.plan.setup.speechRoute?.streamingProfile = "pause-aware"
     let encoded = try XDGWorkflowFileStore.encode(workflow: workflow, isEnabled: true)
     let document = try XDGWorkflowFileStore.decode(String(decoding: encoded, as: UTF8.self))
     let id = UUID()
@@ -38,12 +37,26 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     var other = request
     other.runID = UUID()
     XCTAssertNil(try start(other).recognitionRunID)
-    for profile in ["realtime", "agent", "subtitle"] {
+    for profile in ["realtime", nil] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertEqual(try start(other).recognitionRunID, id)
+    }
+    for profile in ["agent", "subtitle"] {
       other = request
       other.configuration.streamingProfile = profile
       XCTAssertNil(try start(other).recognitionRunID)
       XCTAssertTrue(try start(other).keyterms.isEmpty)
     }
+    other = request
+    other.triggerEvent = WorkflowTriggerEvent(binding: .wakeWord, workflowID: workflow.id, sourceID: "wake-word.qwen-asr")
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.audioLifetime = nil
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.configuration.livePreviewEnabled = false
+    XCTAssertNil(SpeechWorkerStreamingPreviewService.streamStart(for: other, settings: .init(enabledModelIDs: [model])))
     _ = lifetime.revoke(.captureCancelled)
     XCTAssertNil(try start(request).recognitionRunID)
   }
