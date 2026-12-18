@@ -227,7 +227,7 @@ final class RecordPanelControllerTests: XCTestCase {
       await workspace.shutdown()
     }
 
-    enum Input: CaseIterable { case search, list, keypad, doubleClick }
+    enum Input: CaseIterable { case search, click, list, keypad, doubleClick }
     for input in Input.allCases {
       let probe = RecordPanelDeliveryProbe()
       let delivered = expectation(description: "Paste once from \(input)")
@@ -265,22 +265,26 @@ final class RecordPanelControllerTests: XCTestCase {
         editor.insertText("note", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
         await session.waitForSearch()
         try press("\u{F701}", keyCode: 125, in: panel)
-        try press("\r", keyCode: 36, in: panel)
-      case .list, .keypad:
+      case .click, .list, .keypad:
         try clickResult(row: 1, in: table, panel: panel, count: 1)
-        // Return can arrive immediately after mouse-up, before the double-click interval expires.
-        XCTAssertTrue(panel.firstResponder === table)
+        // AppKit can leave focus in search after a click. Also exercise list focus explicitly.
+        if input != .click { XCTAssertTrue(panel.makeFirstResponder(table)) }
+      case .doubleClick:
+        try clickResult(row: 1, in: table, panel: panel, count: 2)
+      }
+      if input != .doubleClick {
         XCTAssertEqual(session.selectedRecord?.reuseSubject, expected)
-        try press("\r", keyCode: 36, in: panel, modifiers: .shift)
-        try press("\r", keyCode: 36, in: panel, repeatKey: true)
-        XCTAssertTrue(controller.isVisible)
+        if input == .list || input == .search {
+          try press("\r", keyCode: 36, in: panel, modifiers: .shift)
+          XCTAssertTrue(controller.isVisible, "Shift-Return must not paste from \(input)")
+          try press("\r", keyCode: 36, in: panel, repeatKey: true)
+          XCTAssertTrue(controller.isVisible, "Key repeat must not paste from \(input)")
+        }
         if input == .keypad {
           try press("\u{3}", keyCode: 76, in: panel, modifiers: .numericPad)
         } else {
           try press("\r", keyCode: 36, in: panel)
         }
-      case .doubleClick:
-        try clickResult(row: 1, in: table, panel: panel, count: 2)
       }
       await fulfillment(of: [delivered], timeout: 2)
       XCTAssertFalse(controller.isVisible)
@@ -293,9 +297,12 @@ final class RecordPanelControllerTests: XCTestCase {
   private func press(_ characters: String, keyCode: UInt16, in panel: NSWindow, modifiers: NSEvent.ModifierFlags = [], repeatKey: Bool = false) throws {
     let event = try XCTUnwrap(
       NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
+        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeatKey, keyCode: keyCode))
-    NSApp.sendEvent(event)
+    // Dequeue as the application event loop does so the field editor sees the current key.
+    NSApp.postEvent(event, atStart: true)
+    let key = try XCTUnwrap(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
+    NSApp.sendEvent(key)
   }
 
   private func resultsTable(in panel: NSWindow) async throws -> NSTableView {

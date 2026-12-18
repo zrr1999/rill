@@ -172,7 +172,7 @@ public struct RecordQuickPanelView: View {
           }.controlSize(.small).frame(height: 25).padding(.horizontal, 13).padding(.top, 10)
           PanelSearchField(
             text: Binding(get: { model.searchText }, set: { model.setSearchText($0) }),
-            placeholder: text(.search), onMove: model.moveSelection, onSubmit: pasteSelection,
+            placeholder: text(.search), onMove: model.moveSelection, onSubmit: submitSearch,
             onDigit: { if let subject = model.subject(at: $0) { onPaste(subject) } }, onCancel: onClose
           )
           .frame(minHeight: 30).padding(.horizontal, 15)
@@ -349,7 +349,7 @@ public struct RecordQuickPanelView: View {
       }
       .listStyle(.inset)
       .scrollContentBackground(.hidden)
-      // The list owns focus after a click. Keypad Enter is NSEnterCharacter.
+      // A click can move focus to the list. Keypad Enter is NSEnterCharacter.
       .onKeyPress(keys: [.return, "\u{3}"], phases: .down) { press in
         guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
         pasteSelection()
@@ -437,6 +437,17 @@ public struct RecordQuickPanelView: View {
 
   private func panelText(_ key: RecordPanelText) -> String { L10n.recordPanel(key, language: language) }
   private func text(_ key: QuickRecordText) -> String { L10n.quickRecord(key, language: language) }
+
+  private func submitSearch() {
+    // The field editor also sends insertNewline for Shift-Return and key repeats.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      event.isARepeat || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
+    {
+      return
+    }
+    pasteSelection()
+  }
+
   private func pasteSelection() {
     if let subject = model.selectedRecord?.reuseSubject { onPaste(subject) }
   }
