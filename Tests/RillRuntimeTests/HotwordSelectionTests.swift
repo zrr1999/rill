@@ -8,9 +8,10 @@ import Testing
 
 @MainActor
 struct HotwordSelectionTests {
-  @Test(arguments: [false, true], [nil, [], ["Rill"], ["Rill", "Spore"]] as [[String]?])
-  func liveAdmissionFreezesVocabularyThroughProcessingQueue(cached: Bool, glossary: [String]?) async throws {
-    let fixture = HotwordFixture(withCleanup: glossary != nil)
+  @Test(arguments: [false, true], [(false, nil), (true, nil), (true, []), (true, ["Rill"]), (true, ["Rill", "Spore"])] as [(Bool, [String]?)])
+  func liveAdmissionFreezesVocabularyThroughProcessingQueue(cached: Bool, scenario: (Bool, [String]?)) async throws {
+    let (withCleanup, glossary) = scenario
+    let fixture = HotwordFixture(withCleanup: withCleanup)
     if cached { try await fixture.populate() }
     let ranked = cached ? ["Spore", "Rill"] : ["Rill", "Spore"]
     let expectedTerms = ranked.filter { glossary?.contains($0) != true }
@@ -58,6 +59,7 @@ struct HotwordSelectionTests {
       recognitionOptionsProvider: { _, _ in options }, workflow: workflow,
       revocationHandler: { _, _ in })
     #expect(live.audioCaptureOptions.hints.keyterms == expectedTerms)
+    #expect(live.audioCaptureOptions.allowsPauseSegmentation == withCleanup)
     #expect(correctionTerms.withLock { $0 } == ["Rill", "Spore"])
     #expect(await fixture.provider.requests.count == (cached ? 1 : 0))
     vocabulary.markUnavailable(reason: "library changed after admission")
@@ -99,6 +101,7 @@ struct HotwordSelectionTests {
     await queue.shutdown()
     let received = try #require(await recognizer.options.first)
     #expect(received.hints.keyterms == expectedTerms)
+    #expect(received.allowsPauseSegmentation == withCleanup)
     #expect(received.vocabulary == nil)
     #expect(received.modelID == "model-a")
     #expect(received.language == "Chinese")

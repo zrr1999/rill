@@ -338,6 +338,7 @@ public enum DiagnosticEventSanitizer {
     "provider.prompt_tokens": .count,
     "provider.keyterms_used": .count,
     "provider.keyterms_omitted": .count,
+    "provider.segment_count": .count,
     "reason": .closed(reasonCodes),
     "reasons": .closedList(privacyReasonCodes),
     "recognizer.language": .closed(["auto", "en", "en-US", "zh", "zh-CN"]),

@@ -40,7 +40,9 @@ public struct DecisionTextPolishingGate: TextPolishingGate {
       prompt.utf8.count <= 4_000
     else { return false }
     // The transcript-only classifier sees neither the references nor the long-form editing instructions.
-    if context.correctionRequest?.hasCorrectionReferences == true || step.usesLongFormCleanup(for: text) {
+    if context.correctionRequest?.hasCorrectionReferences == true || step.usesLongFormCleanup(for: text)
+      || step.dictationSegments(in: context) != nil
+    {
       return false
     }
     let request = DecisionScoreClient.Request(

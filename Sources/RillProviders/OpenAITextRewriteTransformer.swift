@@ -498,6 +498,13 @@ private struct OpenAIEndpointConfiguration: Sendable, Equatable {
 }
 
 extension PostProcessStep {
+  func dictationSegments(in context: TransformContext) -> Int? {
+    guard kind == .llmRewrite, preservesContent,
+      let count = Int(context.recognitionResult.metadata["provider.segment_count"] ?? ""), count > 1
+    else { return nil }
+    return count
+  }
+
   func usesLongFormCleanup(for transcript: String) -> Bool {
     guard kind == .llmRewrite, preservesContent else { return false }
     let threshold = 80
@@ -673,17 +680,22 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     if protectsCleanup && (usedRecognitionHints || !referenceTerms.isEmpty) {
       request.instructions += "\n\n" + ContextCorrectionPrompts.termSelection
     }
+    let segmentCount = step.dictationSegments(in: context)
+    if let count = segmentCount {
+      request.instructions += """
+
+
+        这是一段连续口述，在自然停顿处分成 \(count) 段独立识别，再按时间顺序拼接。
+        相邻段的标点或换行可能落在句子中间。请结合全文衔接前后半句，统一术语、断句和段落。
+        停顿本身不代表话题变化。保留有意重复、自我更正和后文对前文的限定，不补写缺失的信息。
+        """
+    }
     let startedAt = ContinuousClock.now
-    await diagnosticReporter(
-      diagnosticEvent(
-        runID: context.runID,
-        event: .providerOpenaiRewriteStarted,
-        level: .info,
-        outcome: "pending",
-        duration: .zero,
-        httpStatusCode: nil
-      )
-    )
+    var startedEvent = diagnosticEvent(
+      runID: context.runID, event: .providerOpenaiRewriteStarted,
+      level: .info, outcome: "pending", duration: .zero, httpStatusCode: nil)
+    startedEvent.metadata["provider.segment_count"] = segmentCount.map(String.init)
+    await diagnosticReporter(startedEvent)
 
     var contentRejected = false
     do {
