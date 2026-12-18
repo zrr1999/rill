@@ -76,7 +76,7 @@ A processing dependency is required unless `optional = true`. Rill checks the co
 
 A rewrite may declare `decision = { optional = true }`. Without a configured Decision service, Rill skips classification and continues rewriting. With `optional = false`, the Decision service must be configured before admission. The transcript-only polishing prediction retains its session consent, conservative confidence threshold, bounded deadline and normal rewrite path on uncertainty or prediction failure. Authorized correction references bypass this prediction.
 
-`preserve_content = true` explicitly enables transcript cleanup protection. This behavior belongs to the step and is independent of packaged identity, name, speech mode or prompt equality. Prompts describe the requested transformation; answer and rewrite tasks retain their distinct request contracts.
+`preserve_content = true` explicitly enables transcript cleanup protection. This behavior belongs to the step and is independent of packaged identity, name, speech mode or prompt equality. At 80 non-whitespace characters, cleanup bypasses the short-utterance prediction and asks the model to remove filler, regroup sentences and separate topics while preserving the speaker's intent. The [voice guide](voice.md) describes the length-based timeout. Other rewrite and answer tasks retain their own request contracts.
 
 Optional `record_duration` controls measured process duration, defaulting on for recognition and LLM tasks. Unexecuted branches have no measurement; skipped LLM requests have no LLM trace or token usage. Timing does not change privacy retention.
 

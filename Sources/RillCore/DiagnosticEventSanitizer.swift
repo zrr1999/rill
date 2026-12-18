@@ -151,6 +151,7 @@ public enum DiagnosticEventSanitizer {
     "authentication-failed",
     "blocked",
     "cleanup-pending",
+    "content-rejected",
     "completed",
     "cancelled",
     "configuration-invalid",
