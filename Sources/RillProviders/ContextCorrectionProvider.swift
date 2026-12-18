@@ -19,6 +19,13 @@ public enum ContextProviderIdentity {
 }
 
 enum ContextCorrectionPrompts {
+  static let termSelection = """
+    语音识别会把专名听成普通词，也会因常用词提示把普通词听成专名。逐处判断这个位置需要什么词，不要全文替换。
+    应用设置、配置快捷键、代码仓库、项目改名等语境中，找出专名所在的位置。若词库中有唯一近音候选，请恢复它的写法。注意中文音译、英文误拼、漏音以及词尾的 l 被听成 o。例如词库有应用名 Shell，“打开雪儿的设置”“在 Sheo 里配置快捷键”可还原为 Shell。改名时可纠正旧名的误听，绝不能把新名改回旧名。
+    根据动词和固定搭配恢复普通词，即使被识别成了词库里的专名。例如在 GitHub 打 tag、创建 draft release、上传安装包时，创建和上传到的发布条目是 release。仓库名和“发布某应用的新版本”中的应用名仍是专名。
+    只改有上下文依据的误听。示例里的词不能凭空加入。已有明确含义、证据不足或有歧义时保留原文，可以不用任何参考词。
+    """
+
   static func correction(longForm: Bool) -> String {
     """
     你是保守的语音识别纠错器。transcript/第一个文本块是唯一的内容主体。

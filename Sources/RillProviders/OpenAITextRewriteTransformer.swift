@@ -668,6 +668,11 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     if longForm {
       request.instructions += "\n\n" + Self.longFormCleanup
     }
+    let usedRecognitionHints = (Int(context.recognitionResult.metadata["provider.keyterms_used"] ?? "") ?? 0) > 0
+    let referenceTerms = correction?.vocabularyReference?.terms ?? []
+    if protectsCleanup && (usedRecognitionHints || !referenceTerms.isEmpty) {
+      request.instructions += "\n\n" + ContextCorrectionPrompts.termSelection
+    }
     let startedAt = ContinuousClock.now
     await diagnosticReporter(
       diagnosticEvent(
@@ -689,7 +694,9 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
       _ = try await authorizedSettings(context: context)
       try ContextProviderIdentity.validate(correction?.authorization, settings: settings)
       let output = try Self.acceptedOutput(from: response)
-      if protectsCleanup, !CleanupContentGuard.accepts(transcript: request.input, proposed: output, longForm: longForm) {
+      if protectsCleanup,
+        !CleanupContentGuard.accepts(transcript: request.input, proposed: output, longForm: longForm, referenceTerms: referenceTerms)
+      {
         contentRejected = true
         throw OpenAITextRewriteError.invalidResponse
       }

@@ -75,11 +75,11 @@ class QualityEvaluationTests(unittest.TestCase):
             self.assertEqual(len({case["id"] for case in cases}), len(cases))
             self.assertTrue(all(isinstance(case["expected"], str) for case in cases))
             self.assertTrue(all(len(case["transcript"].encode()) < 1000 for case in cases))
-            if suite != "text-rewrite":
-                self.assertEqual(len(cases), 40)
             if suite == "context-correction":
+                self.assertEqual(len(cases), 40)
                 self.assertTrue(all(len(case["screenText"].encode()) < 1000 for case in cases))
             if suite == "vocabulary-correction":
+                self.assertEqual(len(cases), 49)
                 self.assertEqual(
                     {case["category"] for case in cases},
                     {
