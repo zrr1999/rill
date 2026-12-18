@@ -203,17 +203,127 @@ final class RecordPanelControllerTests: XCTestCase {
       XCTAssertTrue(window.isKeyWindow)
       let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
       XCTAssertTrue(field.currentEditor() === editor)
-      let event = try XCTUnwrap(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-          windowNumber: window.windowNumber, context: nil, characters: "s",
-          charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
-      NSApp.sendEvent(event)
+      try press("s", keyCode: 1, in: window)
       XCTAssertEqual(field.stringValue, "s")
       XCTAssertEqual(controller.quickPanelModel?.searchText, "s")
       controller.dismiss()
     }
     await controller.shutdown()
+  }
+
+  func testDesktopReturnPastesTheHighlightedRecordFromSearchAndList() async throws {
+    guard try await requireInteractiveDesktop() else { return }
+    let target = try makeTarget(processIdentifier: 42, bundleIdentifier: "com.example.Editor")
+    let store = RecordStore()
+    for text in ["Earlier note", "Latest note"] {
+      _ = try await store.ingest(.init(payload: .text(text), provenance: .init(source: .init(kind: .systemClipboard))), into: [])
+    }
+    let workspace = RecordWorkspaceModel(store: store)
+    let model = makeModel(recordWorkspace: workspace)
+    let controller = RecordPanelController(
+      pasteTargetProvider: { target }, pasteTargetRestorer: { $0 == target }, reduceMotionProvider: { true })
+    addTeardownBlock {
+      await controller.shutdown()
+      await workspace.shutdown()
+    }
+
+    enum Input: CaseIterable { case search, list, keypad, doubleClick }
+    for input in Input.allCases {
+      let probe = RecordPanelDeliveryProbe()
+      let delivered = expectation(description: "Paste once from \(input)")
+      controller.show(
+        model: model,
+        deliverSelection: { subject, destination in
+          await probe.record(subject, target: destination)
+          delivered.fulfill()
+          return .delivered
+        }, onDeliveryAbort: { XCTFail("The original target is available") })
+      let session = try XCTUnwrap(controller.quickPanelModel)
+      await session.waitForSearch()
+      let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible })
+      let table = try await resultsTable(in: panel)
+      XCTAssertTrue(panel.isKeyWindow)
+      let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+      XCTAssertEqual((editor.delegate as? NSSearchField)?.accessibilityIdentifier(), "records.quick-search")
+      let expected = try XCTUnwrap(session.subject(at: 1))
+      switch input {
+      case .search:
+        editor.setMarkedText("note", selectedRange: NSRange(location: 4, length: 0), replacementRange: editor.selectedRange())
+        await session.waitForSearch()
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertNotNil(session.selectedRecord)
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible, "Composition takes precedence over pasting")
+        editor.unmarkText()
+        editor.insertText("no such note", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible, "Return must not paste a result from a superseded query")
+        await session.waitForSearch()
+        XCTAssertNil(session.selectedRecord)
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible)
+        editor.insertText("note", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        await session.waitForSearch()
+        try press("\u{F701}", keyCode: 125, in: panel)
+        try press("\r", keyCode: 36, in: panel)
+      case .list, .keypad:
+        try clickResult(row: 1, in: table, panel: panel, count: 1)
+        // Return can arrive immediately after mouse-up, before the double-click interval expires.
+        XCTAssertTrue(panel.firstResponder === table)
+        XCTAssertEqual(session.selectedRecord?.reuseSubject, expected)
+        try press("\r", keyCode: 36, in: panel, modifiers: .shift)
+        try press("\r", keyCode: 36, in: panel, repeatKey: true)
+        XCTAssertTrue(controller.isVisible)
+        if input == .keypad {
+          try press("\u{3}", keyCode: 76, in: panel, modifiers: .numericPad)
+        } else {
+          try press("\r", keyCode: 36, in: panel)
+        }
+      case .doubleClick:
+        try clickResult(row: 1, in: table, panel: panel, count: 2)
+      }
+      await fulfillment(of: [delivered], timeout: 2)
+      XCTAssertFalse(controller.isVisible)
+      let result = await probe.snapshot()
+      XCTAssertEqual(result.subjects, [expected])
+      XCTAssertEqual(result.targets, [target])
+    }
+  }
+
+  private func press(_ characters: String, keyCode: UInt16, in panel: NSWindow, modifiers: NSEvent.ModifierFlags = [], repeatKey: Bool = false) throws {
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeatKey, keyCode: keyCode))
+    NSApp.sendEvent(event)
+  }
+
+  private func resultsTable(in panel: NSWindow) async throws -> NSTableView {
+    func find(in view: NSView) -> NSTableView? {
+      if let table = view as? NSTableView, table.numberOfRows == 2 { return table }
+      return view.subviews.lazy.compactMap { find(in: $0) }.first
+    }
+    let content = try XCTUnwrap(panel.contentView)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while (find(in: content) == nil || !(panel.firstResponder is NSTextView)), ContinuousClock.now < deadline {
+      await waitForMainRunLoopDefaultMode()
+    }
+    return try XCTUnwrap(find(in: content))
+  }
+
+  private func clickResult(row: Int, in table: NSTableView, panel: NSWindow, count: Int) throws {
+    let rect = table.rect(ofRow: row)
+    let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    for click in 1...count {
+      func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: click, clickCount: click, pressure: type == .leftMouseDown ? 1 : 0))
+      }
+      panel.sendEvent(try mouseEvent(.leftMouseDown))
+      panel.sendEvent(try mouseEvent(.leftMouseUp))
+    }
   }
 
   func testMarkedTextPreventsBothPanelDigitDispatchPathsFromPasting() async throws {
