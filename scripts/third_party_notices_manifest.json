@@ -80,6 +80,18 @@
     },
     {
       "kind": "sourceControl",
+      "identity": "sparkle",
+      "licenseExpression": "MIT",
+      "evidence": [
+        {
+          "kind": "license",
+          "path": "LICENSE",
+          "sha256": "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe"
+        }
+      ]
+    },
+    {
+      "kind": "sourceControl",
       "identity": "swift-asn1",
       "licenseExpression": "Apache-2.0",
       "evidence": [
@@ -260,7 +272,7 @@
         {
           "kind": "license",
           "path": "Sources/CTomlPlusPlus/toml.hpp",
-          "sha256": "2a20b4a8b1c5842e84c2ad0fef3c5e84e2d8f29ac79ac302345115c05f89ea72",
+          "sha256": "b8cf74c3f034f7085b9112e6dd1ceec1bb67c1b6b85a734c2b13859be580935e",
           "lineStart": 3,
           "lineEnd": 43
         }

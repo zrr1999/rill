@@ -3,10 +3,15 @@ import Foundation
 public enum ActionResult: Sendable, Equatable {
   case injected
   case copiedToClipboard
-  case storedRecord
+  case storedRecord(RecordID)
   case externalOutput(String)
   case skipped(String)
   case failed(String)
+
+  public var storedRecordID: RecordID? {
+    if case .storedRecord(let id) = self { return id }
+    return nil
+  }
 }
 
 public struct ActionContext: Sendable, Equatable {
@@ -20,6 +25,7 @@ public struct ActionContext: Sendable, Equatable {
   public var bufferEntryID: BufferEntryID?
   public var bufferDraftInput: BufferDraftInputIntent?
   public var sourceRecordSubject: RecordDeliverySubject?
+  public var capturedAudio: CapturedAudio?
   public var startedAt: Date
   public var finishedAt: Date
 
@@ -38,7 +44,8 @@ public struct ActionContext: Sendable, Equatable {
     bufferDraftInput: BufferDraftInputIntent? = nil,
     startedAt: Date,
     finishedAt: Date,
-    modelSnapshot: WorkflowModelSnapshot? = nil
+    modelSnapshot: WorkflowModelSnapshot? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) {
     self.modelSnapshot = modelSnapshot
     self.actionConfiguration = nil
@@ -50,6 +57,7 @@ public struct ActionContext: Sendable, Equatable {
     self.recognitionResult = recognitionResult
     self.finalText = finalText
     self.sourceRecordSubject = sourceRecordSubject
+    self.capturedAudio = capturedAudio
     self.startedAt = startedAt
     self.finishedAt = finishedAt
   }
@@ -98,6 +106,7 @@ public struct RecognitionCorrectionSource: Codable, Sendable, Equatable {
   public var processingSteps: [WorkflowTextStep]?
   public var references: CorrectionReferenceReceipt?
   public var userCorrections: [ConfirmedMemoryCorrection]?
+  public var storedRecordID: RecordID?
 
   public init(
     preMappingText: String,

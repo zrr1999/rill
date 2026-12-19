@@ -21,6 +21,14 @@ extension L10n {
     return L10n.catalogString("Localization.CloudPrivacy.Choose.Allow.and.Remember.to.skip.this.prompt.for.this.workflow.and", language: language)
   }
 
+  static func cloudPrivacyStartup(workflowName: String, host: String, language: AppLanguage) -> String {
+    L10n.resource(
+      "Localization.CloudPrivacy.Startup.Transcript",
+      defaultValue:
+        "When you use Fn with “\(workflowName)”, Rill transcribes audio on this Mac and sends the transcript to \(host) for processing. Nothing is sent now."
+    ).string(for: language)
+  }
+
   public static func cloudPrivacyProcessing(
     workflowName: String, sendsSpeech: Bool, sendsText: Bool, language: AppLanguage
   ) -> String {

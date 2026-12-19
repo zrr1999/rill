@@ -60,20 +60,22 @@ struct InputMethodKeyEventTests {
     #expect(up.modifiers == 1 << 30)
   }
 
-  @Test(arguments: [
-    (NSEvent.ModifierFlags(), "a", Int32(97)),
-    (NSEvent.ModifierFlags(), "A", 65),
-    (.shift, "A", 65),
-    (.shift, "a", 65),
-    (.capsLock, "a", 65),
-    (NSEvent.ModifierFlags([.shift, .capsLock]), "A", 97),
-  ])
-  func englishLettersReflectShiftAndCapsLock(
-    _ input: (flags: NSEvent.ModifierFlags, characters: String, symbol: Int32)
-  ) throws {
-    let key = try translated(
-      .keyDown, keyCode: kVK_ANSI_A, flags: input.flags, characters: input.characters)
-    #expect(key.key == input.symbol)
+  @Test(arguments: [NSEvent.ModifierFlags(), .shift, .capsLock, [.shift, .capsLock]])
+  func englishLettersReflectShiftAndCapsLock(flags: NSEvent.ModifierFlags) throws {
+    for byte in UInt8(ascii: "a")...UInt8(ascii: "z") {
+      let lower = String(UnicodeScalar(byte))
+      let upper = lower.uppercased()
+      for supplied in [lower, upper] {
+        let expected: String
+        switch flags {
+        case []: expected = supplied
+        case [.shift, .capsLock]: expected = lower
+        default: expected = upper
+        }
+        let key = try translated(.keyDown, keyCode: kVK_ANSI_A, flags: flags, characters: supplied)
+        #expect(key.key == Int32(try #require(expected.utf8.first)), "AppKit supplied \(supplied)")
+      }
+    }
   }
 
   @Test func shiftedPunctuationAndNavigationKeepTheirKeySymbols() throws {

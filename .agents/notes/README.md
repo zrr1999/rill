@@ -12,3 +12,4 @@
 | [输入法迁移](qa/input-method-2026-09-21.md) | 私有副本的迁移一致性测量 |
 | [ASR 与 Record 测量](validation/2026-09-25-quality-improvement.md) | 固定候选、原始结果位置与测量限制 |
 | [构建性能](validation/build-performance.md) | 特定机器的冷/热构建与缓存测量 |
+| [已修缺陷与回归属性](validation/bug-regression-properties.md) | 历史缺陷、当前行为、可执行断言与系统验收边界 |

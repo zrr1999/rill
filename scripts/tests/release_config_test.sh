@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # These tests must not inherit release CI signing configuration.
-unset NOTARY_KEYCHAIN
+unset NOTARY_KEYCHAIN RILL_NIGHTLY_TAG
 
 # Git exports repository-local variables to hooks. This suite creates and
 # executes independent fixture repositories, so inherited paths such as
@@ -627,6 +627,60 @@ create_release_source_fixture() {
   git -C "$repository" tag v1.2.3
 }
 
+run_release_index_flags_case() {
+  local fixture="$TEST_ROOT/index-flags"
+  local locale flag result
+  create_release_source_fixture "$fixture"
+  for locale in C en_US.UTF-8; do
+    for flag in normal assume-unchanged skip-worktree; do
+      git -C "$fixture" update-index --no-assume-unchanged scripts/release.sh
+      git -C "$fixture" update-index --no-skip-worktree scripts/release.sh
+      if [[ "$flag" != normal ]]; then
+        git -C "$fixture" update-index "--$flag" scripts/release.sh
+      fi
+      result=0
+      (
+        set --
+        # shellcheck source=/dev/null
+        source "$RELEASE_SCRIPT"
+        export LC_ALL="$locale"
+        PROJECT_DIR="$fixture"
+        require_clean_release_index
+      ) >/dev/null 2>&1 || result=$?
+      if [[ "$flag" == normal && "$result" -ne 0 || "$flag" != normal && "$result" -eq 0 ]]; then
+        echo "FAIL: locale=$locale flag=$flag exit=$result" >&2
+        exit 1
+      fi
+    done
+  done
+  PASSED=$((PASSED + 1))
+  echo "PASS: release index validation follows Git flags in each locale"
+}
+
+run_nightly_identity_case() {
+  local repository="$TEST_ROOT/nightly-identity"
+  create_release_source_fixture "$repository"
+  (
+    set --
+    # shellcheck source=/dev/null
+    source "$RELEASE_SCRIPT"
+    PROJECT_DIR="$repository"
+    DO_NOTARIZE=true
+    RILL_NIGHTLY_TAG="v1.2.3-nightly.20261212.42"
+    git -C "$repository" tag "$RILL_NIGHTLY_TAG"
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_APP_VERSION" == 1.2.3 && "$RESOLVED_VERSION_LABEL" == "${RILL_NIGHTLY_TAG#v}" ]]
+    nightly_build="$(get_build_number)"
+    unset RILL_NIGHTLY_TAG
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_VERSION_LABEL" == 1.2.3 && "$(get_build_number)" -gt "$nightly_build" ]]
+  )
+  PASSED=$((PASSED + 1))
+  echo "PASS: a stable tag supersedes a Nightly on the same commit"
+}
+
 run_release_source_revalidation_case() {
   local repository="$TEST_ROOT/source-revalidation-repository"
   local output=""
@@ -660,6 +714,49 @@ run_release_source_revalidation_case() {
   echo "PASS: source revalidation rejects drift after initial validation"
 }
 
+run_local_icloud_profile_case() {
+  local fixture="$TEST_ROOT/local-icloud"
+  git init -q "$fixture"
+  (
+    set --
+    # shellcheck source=/dev/null
+    source "$RELEASE_SCRIPT"
+    PROJECT_DIR="$fixture"
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Apple Development: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+
+    touch "$fixture/local profile" "$fixture/explicit"
+    git -C "$fixture" config --local rill.icloudProductionProfile "$fixture/local profile"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/local profile" && "$ICLOUD_ENVIRONMENT" == Production ]]
+
+    RILL_ICLOUD_PROVISIONING_PROFILE=explicit
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Development ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE=""
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/explicit"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Production ]]
+
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/missing"
+    if (resolve_icloud_signing) >/dev/null 2>&1; then
+      echo "FAIL: accepted a missing iCloud provisioning profile" >&2
+      exit 1
+    fi
+  )
+  PASSED=$((PASSED + 1))
+  echo "PASS: local Production profile and explicit signing overrides"
+}
+
 run_install_quit_policy_case
 run_orphaned_speech_worker_install_policy_case
 run_install_staging_verification_failure_case
@@ -669,6 +766,9 @@ run_install_interruption_recovery_case
 run_process_enumeration_failure_case
 run_first_install_concurrent_target_case
 run_existing_install_concurrent_identity_case
+run_release_index_flags_case
+run_nightly_identity_case
 run_release_source_revalidation_case
+run_local_icloud_profile_case
 
 echo "All $PASSED release safety tests passed."

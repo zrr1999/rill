@@ -294,12 +294,12 @@ struct RecordBufferTests {
 }
 
 actor BufferCatalogFake: RecordCatalogPersistenceStore {
-  private var payloadReadAction: (@Sendable () async -> Void)?
+  private var payloadReadAction: (@Sendable () async throws -> Void)?
   private var commitAction: (@Sendable () async -> Void)?
 
   func beforeNextCommit(_ action: @escaping @Sendable () async -> Void) { commitAction = action }
 
-  func beforeNextPayloadRead(_ action: @escaping @Sendable () async -> Void) {
+  func beforeNextPayloadRead(_ action: @escaping @Sendable () async throws -> Void) {
     payloadReadAction = action
   }
 
@@ -358,7 +358,7 @@ actor BufferCatalogFake: RecordCatalogPersistenceStore {
   func loadRecordPayload(_ reference: RecordGraphPersistenceBlobReference) async throws -> Data {
     if let action = payloadReadAction {
       payloadReadAction = nil
-      await action()
+      try await action()
     }
     return try #require(blobs[reference.recordID]?.payload)
   }

@@ -10,6 +10,7 @@ enum AppSettingsCodec {
   static let workflowLibrarySettingKey = AppSettingKey.workflowLibrary
   static let settingsLoadKeys: [AppSettingKey] = [
     .interfaceLanguage,
+    .voiceSetupCompleted,
     .customWorkflows,
     .workflowLibrary,
     .systemClipboardCaptureEnabled,
@@ -48,11 +49,13 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
     .recordRetentionPeriod,
     .legacyClipboardHistoryRetentionPeriod,
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
     .corpusRecordingArchiveEnabled,
+    .launcherShortcutEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
   ]
@@ -65,6 +68,7 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
   ]
   static let openAIConfigurationSettingKeys: Set<AppSettingKey> = [
     .openAIBaseURL,
@@ -257,7 +261,9 @@ enum AppSettingsCodec {
   static func settingsSaveCategory(for key: AppSettingKey) -> SettingsSaveCategory? {
     switch key {
     case .inputMethodLearning: .input
-    case .interfaceLanguage:
+    case .iCloudSyncSettings: .privacy
+    case .iCloudClipboardCheckpoint, .iCloudVocabularyCheckpoint, .iCloudRimeCheckpoint: nil
+    case .interfaceLanguage, .voiceSetupCompleted:
       .interface
     case .systemClipboardCaptureEnabled,
       .recordHistoryVisibility,
@@ -276,7 +282,7 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -304,6 +310,7 @@ enum AppSettingsCodec {
       .privacyCloudProcessingAuthorizations,
       .privacyHistoryPreviewMode,
       .privacySecureInputConservativeMode,
+      .privacyClipboardSecretHandling,
       .recordRetentionPeriod,
       .runHistoryRetentionPeriod,
       .localHistoryMaintenanceState,
@@ -466,6 +473,7 @@ enum AppSettingsCodec {
       ),
       .privacyHistoryPreviewMode: policy.historyPreviewMode.rawValue,
       .privacySecureInputConservativeMode: policy.secureInputConservativeMode ? "true" : "false",
+      .privacyClipboardSecretHandling: policy.clipboardSecretHandling.rawValue,
     ]
   }
 
@@ -508,6 +516,12 @@ enum AppSettingsCodec {
     {
       policy.historyPreviewMode = historyPreviewMode
     }
+    if let rawHandling = values[.privacyClipboardSecretHandling] {
+      guard let handling = SystemClipboardSecretHandling(rawValue: rawHandling) else {
+        throw PrivacyPolicySettingsSourceError.unavailable("Clipboard secret handling is invalid.")
+      }
+      policy.clipboardSecretHandling = handling
+    }
     if let rawSecureInputMode = values[.privacySecureInputConservativeMode] {
       policy.secureInputConservativeMode = storedBoolean(
         rawSecureInputMode,
@@ -536,6 +550,9 @@ enum AppSettingsCodec {
 
     if let value = values[.interfaceLanguage], AppLanguage(rawValue: value) == nil {
       invalidKeys.insert(.interfaceLanguage)
+    }
+    if let value = values[.voiceSetupCompleted], storedBooleanIfValid(value) == nil {
+      invalidKeys.insert(.voiceSetupCompleted)
     }
     if let value = values[.recordHistoryVisibility],
       RecordHistoryVisibility(rawValue: value) == nil
@@ -568,6 +585,9 @@ enum AppSettingsCodec {
       (try? loadMeasuredSpeechModelPeaks(from: value)) == nil
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
+    }
+    if let value = values[.launcherShortcutEnabled], storedBooleanIfValid(value) == nil {
+      invalidKeys.insert(.launcherShortcutEnabled)
     }
     if let value = values[.longRecordingModeEnabled], storedBooleanIfValid(value) == nil {
       invalidKeys.insert(.longRecordingModeEnabled)

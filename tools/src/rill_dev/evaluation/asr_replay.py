@@ -28,6 +28,7 @@ class ReplayResult(TypedDict):
     status: str
     texts: dict[str, str]
     metrics: dict[str, float]
+    recognition_segments: int
 
 
 class Worker:
@@ -129,7 +130,7 @@ class Worker:
                 raise WorkerError("unexpected_response")
             return body[expected]["_0"], (time.monotonic() - started) * 1000
 
-    def preview(self, path, model, language, profile):
+    def preview(self, path, model, language, profile, *, run_id=None, keyterms=()):
         with wave.open(str(path), "rb") as audio:
             pcm = audio.readframes(audio.getnframes())
         samples = [value[0] / 32768 for value in struct.iter_unpack("<h", pcm)]
@@ -138,11 +139,16 @@ class Worker:
             "modelID": model,
             "keyterms": [],
             "mode": "vad-and-transcription",
-            "profile": profile,
+            "profile": "realtime" if profile == "pause-aware" else profile,
             "priority": 30,
             "downloadIfNeeded": False,
             "audioFormat": {"sampleRateHz": 16000, "channelCount": 1, "encoding": "float32"},
         }
+        if profile == "pause-aware":
+            if not run_id:
+                raise ValueError("Pause-aware replay requires the final recognition run ID.")
+            payload["recognitionRunID"] = run_id
+            payload["keyterms"] = list(keyterms)
         if language is not None:
             payload["language"] = language
         started = time.monotonic()
@@ -178,8 +184,8 @@ class Worker:
                     sequence += 1
                     offset += len(chunk)
                 if offset == len(samples) and now >= audio_started + offset / 16000:
-                    self.send(identifier, sequence, {"command": {"_0": {"finish": {}}}})
                     finished = time.monotonic()
+                    self.send(identifier, sequence, {"command": {"_0": {"finish": {}}}})
             frame = self.read_frame(0.01)
             if frame is None:
                 continue
@@ -208,7 +214,7 @@ class Worker:
                 if finished is None or offset != len(samples):
                     raise WorkerError("preview_ended_before_all_samples")
                 metrics["preview_retire_ms"] = (observed - finished) * 1000
-                return metrics
+                return metrics, finished
 
 
 def audio_fixture(case, corpus_directory):
@@ -227,7 +233,7 @@ def audio_fixture(case, corpus_directory):
 
 
 def replay_case(
-    worker, case, path, duration, model, model_revision, keyterms, language
+    worker, case, path, duration, model, model_revision, keyterms, language, profile=None
 ) -> ReplayResult:
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != case["audio_sha256"]:
@@ -248,19 +254,32 @@ def replay_case(
         }
         if language is not None:
             payload["language"] = language
+        metrics = {}
+        finished = None
+        if profile is not None:
+            metrics, finished = worker.preview(
+                temporary, model, language, profile, run_id=payload["runID"], keyterms=keyterms
+            )
         result, elapsed = worker.request("recognizeOffline", payload)
+        if finished is not None:
+            metrics["worker_finish_to_final_ms"] = (time.monotonic() - finished) * 1000
         if (
             result.get("metadata", {}).get("provider.model") != model
             or result.get("metadata", {}).get("provider.model_revision") != model_revision
         ):
             raise WorkerError("model_identity_mismatch")
-        metrics = {"worker_request_ms": elapsed}
+        metrics["worker_request_ms"] = elapsed
         peak = result.get("metadata", {}).get("provider.worker_peak_rss_bytes")
         if peak is not None and int(peak) > 0:
             metrics["peak_memory_bytes"] = int(peak)
         if result.get("processingDurationMillis") is not None:
             metrics["worker_inference_ms"] = result["processingDurationMillis"]
-        return {"status": "ok", "texts": {"raw": result["rawText"]}, "metrics": metrics}
+        return {
+            "status": "ok",
+            "texts": {"raw": result["rawText"]},
+            "metrics": metrics,
+            "recognition_segments": int(result["metadata"].get("provider.segment_count", 1)),
+        }
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -295,7 +314,7 @@ def main():
     if not isinstance(model_revision, str) or not model_revision:
         raise ValueError("The pinned model revision is required.")
     profile = configuration.get("preview_profile")
-    if profile is not None and profile not in {"realtime", "agent", "subtitle"}:
+    if profile is not None and profile not in {"realtime", "agent", "subtitle", "pause-aware"}:
         raise ValueError("Unknown preview profile.")
     evidence = json.loads(args.corpus.read_text())["evidence_kind"]
     if evidence not in {"microphone", "synthetic", "public_fixture"}:
@@ -386,10 +405,6 @@ def main():
                                 worker.request("releaseModel", preparation)
                                 warmed = False
                             time.sleep(args.idle_seconds)
-                        if profile is not None:
-                            measured.update(
-                                worker.preview(path, model, configuration.get("language"), profile)
-                            )
                         result = replay_case(
                             worker,
                             case,
@@ -399,6 +414,7 @@ def main():
                             model_revision,
                             terms,
                             configuration.get("language"),
+                            profile,
                         )
                         result["metrics"].update(measured)
                         row.update(result)

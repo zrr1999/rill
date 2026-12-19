@@ -12,27 +12,43 @@
 #
 set -euo pipefail
 
+# Local release checks use cktool's keychain. No build or upload needs a management token.
+unset CLOUDKIT_MANAGEMENT_TOKEN
+
+# Resolve once for the GitHub and local entry points, including sourced tests.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+
+info() { echo "▸ $*"; }
+error() {
+  echo "✗ $*" >&2
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || error "未找到发布所需命令: $1"
+}
+
+is_release_version_tag() {
+  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+}
+
 if [[ "${1-}" == "github" ]]; then
   shift
-  error() {
-    echo "error: $*" >&2
-    exit 1
-  }
   if [[ $# != 2 ]]; then
     error "Usage: bash scripts/release.sh github vMAJOR.MINOR.PATCH NOTES.md"
   fi
   TAG="$1"
-  [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || error "Invalid release tag"
+  is_release_version_tag "$TAG" || error "Invalid release tag"
   [[ -s "$2" ]] || error "Release notes must be a nonempty file"
   NOTES="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-  PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
   cd "$PROJECT_DIR"
   command -v gh >/dev/null || error "Install GitHub CLI and authenticate first"
   REPOSITORY="zrr1999/rill"
   HEAD_COMMIT="$(git rev-parse HEAD)"
   [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$HEAD_COMMIT" ]] || error "Tag must point at HEAD"
-  [[ -z "$(git status --porcelain --untracked-files=all)" ]] || error "Working tree must be clean"
+  worktree_status="$(git status --porcelain --untracked-files=all)" || error "Cannot inspect the working tree"
+  [[ -z "$worktree_status" ]] || error "Working tree must be clean"
   TAG_OBJECT="$(git rev-parse "refs/tags/$TAG")"
   verify_remote_tag() {
     local remote_object
@@ -42,6 +58,7 @@ if [[ "${1-}" == "github" ]]; then
   verify_remote_tag
   EXISTING="$(gh api --paginate "repos/$REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
   [[ -z "$EXISTING" ]] || error "Release already exists; inspect it before retrying"
+  python3 -I "$SCRIPT_DIR/cloudkit_schema.py" check-production
   mkdir -p .artifacts/release
   CANDIDATE_DIR="$(mktemp -d "$PROJECT_DIR/.artifacts/release/github-$TAG.XXXXXX")"
   cp "$NOTES" "$CANDIDATE_DIR/release-notes.md"
@@ -82,8 +99,6 @@ NOTARY_PROFILE="${NOTARY_PROFILE-Rill}"
 NOTARY_KEYCHAIN="${NOTARY_KEYCHAIN-}"
 
 # 路径（统一使用 physical path，避免 Swift/Clang module cache 因符号链接路径漂移失效）
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 RELEASE_OUTPUT_DIR="${RELEASE_OUTPUT_DIR-$PROJECT_DIR/.artifacts/release}"
 APP_BUNDLE=""
 DMG_PATH=""
@@ -142,16 +157,6 @@ for arg in "$@"; do
 done
 
 # ─── 辅助函数 ────────────────────────────────────────────────────
-info() { echo "▸ $*"; }
-error() {
-  echo "✗ $*" >&2
-  exit 1
-}
-
-require_command() {
-  command -v "$1" >/dev/null 2>&1 || error "未找到发布所需命令: $1"
-}
-
 validate_project_worktree_alignment() {
   local repository_root=""
 
@@ -586,10 +591,6 @@ install_verified_app() {
   reset_install_transaction
 }
 
-is_release_version_tag() {
-  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-}
-
 require_clean_release_index() {
   local listing=""
   local line=""
@@ -670,7 +671,11 @@ validate_notarized_release_source() {
   fi
   while IFS= read -r tag; do
     [[ -n "$tag" ]] || continue
-    if is_release_version_tag "$tag"; then
+    if [[ -n "${RILL_NIGHTLY_TAG:-}" ]]; then
+      if [[ "$tag" == "$RILL_NIGHTLY_TAG" && "$tag" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]] && is_release_version_tag "${tag%-nightly.*}"; then
+        release_tags+=("$tag")
+      fi
+    elif is_release_version_tag "$tag"; then
       release_tags+=("$tag")
     fi
   done <<<"$pointed_tags"
@@ -836,6 +841,7 @@ resolve_build_identity() {
     RESOLVED_BUILD_KIND="notarized"
     RESOLVED_SOURCE_REVISION="$VALIDATED_RELEASE_COMMIT"
     RESOLVED_VERSION_LABEL="$RESOLVED_APP_VERSION"
+    RESOLVED_APP_VERSION="${RESOLVED_APP_VERSION%%-*}"
     return 0
   fi
 
@@ -884,7 +890,10 @@ get_build_number() {
   if $DO_NOTARIZE; then
     [[ "$VALIDATED_RELEASE_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] \
       || error "公证发布构建号尚未通过来源验证"
-    echo "$VALIDATED_RELEASE_BUILD_NUMBER"
+    # A stable release on the same commit must be newer than its Nightly.
+    local stable=1
+    if [[ "$VALIDATED_RELEASE_TAG" == *-nightly.* ]]; then stable=0; fi
+    echo "$((2 * VALIDATED_RELEASE_BUILD_NUMBER + stable))"
     return 0
   fi
 
@@ -979,6 +988,27 @@ is_developer_id_application_identity() {
   [[ "$1" == "Developer ID Application: "* ]]
 }
 
+resolve_icloud_signing() {
+  ICLOUD_PROFILE="${RILL_ICLOUD_PROVISIONING_PROFILE-}"
+  ICLOUD_ENVIRONMENT=Development
+  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
+    ICLOUD_ENVIRONMENT=Production
+  elif [[ "$RESOLVED_SIGN_IDENTITY_NAME" == "Apple Development: "* && -z "${RILL_ICLOUD_PROVISIONING_PROFILE+x}" ]]; then
+    ICLOUD_PROFILE="$(git -C "$PROJECT_DIR" config --local --path --default '' --get rill.icloudProductionProfile)"
+    ICLOUD_ENVIRONMENT=Production
+  fi
+
+  if [[ -z "$ICLOUD_PROFILE" ]]; then
+    info "未配置 iCloud 描述文件，此构建仅提供本地功能"
+    return
+  fi
+  if [[ "$ICLOUD_PROFILE" != /* ]]; then
+    ICLOUD_PROFILE="$PROJECT_DIR/$ICLOUD_PROFILE"
+  fi
+  [[ -f "$ICLOUD_PROFILE" && -r "$ICLOUD_PROFILE" ]] || error "无法读取 iCloud 描述文件：$ICLOUD_PROFILE"
+  info "CloudKit 环境: $ICLOUD_ENVIRONMENT"
+}
+
 validate_release_configuration() {
   local requested_identity="$SIGN_IDENTITY"
 
@@ -1036,6 +1066,7 @@ validate_release_configuration() {
   if $DO_NOTARIZE && ! is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
     error "公证发布只能使用 Developer ID Application；当前身份为 '$RESOLVED_SIGN_IDENTITY_NAME'"
   fi
+  resolve_icloud_signing
 
   require_command codesign
   require_command ditto
@@ -1509,6 +1540,17 @@ codesign --force --options runtime --timestamp \
   --sign "$RESOLVED_SIGN_IDENTITY" \
   "$SPEECH_WORKER_EXECUTABLE"
 
+if [[ -n "$ICLOUD_PROFILE" ]]; then
+  cloud_profile="$APP_BUNDLE/Contents/embedded.provisionprofile"
+  /usr/bin/install -m 644 "$ICLOUD_PROFILE" "$cloud_profile"
+  security cms -D -i "$cloud_profile" -o "$RELEASE_TEMP_DIR/icloud-profile.plist"
+  codesign --display --extract-certificates="$RELEASE_TEMP_DIR/icloud-signer-" "$SPEECH_WORKER_EXECUTABLE"
+  uv run --no-build --script "$SCRIPT_DIR/configure_icloud_signing.py" \
+    "$RELEASE_TEMP_DIR/icloud-profile.plist" "$ENTITLEMENTS" "$BUNDLE_ID" \
+    "$RELEASE_TEMP_DIR/icloud-signer-0" "$ICLOUD_ENVIRONMENT"
+fi
+
+bash "$SCRIPT_DIR/sign_sparkle.sh" "$APP_BUNDLE" "$RESOLVED_SIGN_IDENTITY"
 info "签名外层应用..."
 uv run --no-build --script "$SCRIPT_DIR/assemble_input_method.py" \
   --sign-existing "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app" \
@@ -1551,20 +1593,11 @@ if $DO_INSTALL; then
   open "/Applications/$APP_NAME.app"
 else
   info "创建 DMG..."
-  DMG_STAGING="$RELEASE_TEMP_DIR/dmg-staging"
-  mkdir -p "$DMG_STAGING"
-  ditto "$APP_BUNDLE" "$DMG_STAGING/$APP_NAME.app"
-  codesign --verify --deep --strict --verbose=2 "$DMG_STAGING/$APP_NAME.app"
-  ln -s /Applications "$DMG_STAGING/Applications"
-
   # Remove both members before creating a new release pair. A failed create,
   # signature, notarization, or staple step must never leave an old checksum
   # next to a new or incomplete DMG.
   rm -f "$DMG_PATH" "$DMG_SHA256_PATH"
-  hdiutil create -volname "$APP_NAME" \
-    -srcfolder "$DMG_STAGING" \
-    -ov -format UDZO \
-    "$DMG_PATH" >/dev/null
+  uv run --no-build --locked --script "$SCRIPT_DIR/build_dmg.py" "$APP_BUNDLE" "$DMG_PATH"
   finalize_distribution_dmg
   publish_distribution_dmg_sidecar
   publish_staged_app

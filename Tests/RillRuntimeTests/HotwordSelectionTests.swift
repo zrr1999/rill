@@ -1,5 +1,6 @@
 import Foundation
 import RillDomainTestSupport
+import RillKnowledge
 import os
 import Testing
 @testable import RillCore
@@ -7,11 +8,13 @@ import Testing
 
 @MainActor
 struct HotwordSelectionTests {
-  @Test(arguments: [false, true])
-  func liveAdmissionFreezesVocabularyThroughProcessingQueue(cached: Bool) async throws {
-    let fixture = HotwordFixture()
+  @Test(arguments: [false, true], [(false, nil), (true, nil), (true, []), (true, ["Rill"]), (true, ["Rill", "Spore"])] as [(Bool, [String]?)])
+  func liveAdmissionFreezesVocabularyThroughProcessingQueue(cached: Bool, scenario: (Bool, [String]?)) async throws {
+    let (withCleanup, glossary) = scenario
+    let fixture = HotwordFixture(withCleanup: withCleanup)
     if cached { try await fixture.populate() }
-    let expectedTerms = cached ? ["Spore", "Rill"] : ["Rill", "Spore"]
+    let ranked = cached ? ["Spore", "Rill"] : ["Rill", "Spore"]
+    let expectedTerms = ranked.filter { glossary?.contains($0) != true }
     let context = fixture.context
     let workflow = fixture.workflow
     let options = SpeechRecognitionRequestOptions(
@@ -22,10 +25,12 @@ struct HotwordSelectionTests {
     vocabulary.updateCollections(fixture.collections)
     let recognizer = HotwordRecognitionProbe()
     let recognizers = SpeechRecognizerRegistry(recognizers: [recognizer])
+    let cleanup = HotwordCleanupProbe()
+    let transformers = TextTransformerRegistry(transformers: [cleanup])
     let actions = OutputActionRegistry(actions: [HotwordOutputProbe()])
     let compiler = WorkflowPlanCompiler(
       recognizerRegistry: recognizers,
-      transformerRegistry: .init(transformers: []), actionRegistry: actions)
+      transformerRegistry: transformers, actionRegistry: actions)
     let resolver = LiveRecognitionContextResolver(
       compiler: compiler,
       collections: { try vocabulary.currentCollections() }, selection: fixture.selection, sanitize: { $0 })
@@ -38,9 +43,13 @@ struct HotwordSelectionTests {
         options: options, lifetime: lifetime)
     }
     let correctionTerms = OSAllocatedUnfairLock(initialState: [String]())
-    gate.prepareCorrectionContext = { _, _, _, _, candidates, _, _ in
+    gate.prepareCorrectionContext = { _, _, _, _, candidates, lifetime, _ in
       correctionTerms.withLock { $0 = candidates.map(\.term) }
-      return nil
+      guard let glossary else { return nil }
+      return RunContextPreparation.skipped(
+        authorization: .init(providerFingerprint: "fixture"), audioLifetime: lifetime,
+        screenEnabled: false, memoryEnabled: false, status: .disabled,
+        vocabularyReference: try .init(terms: glossary))
     }
     vocabulary.markUnavailable(reason: "library changed after snapshot")
     let runID = UUID()
@@ -50,6 +59,7 @@ struct HotwordSelectionTests {
       recognitionOptionsProvider: { _, _ in options }, workflow: workflow,
       revocationHandler: { _, _ in })
     #expect(live.audioCaptureOptions.hints.keyterms == expectedTerms)
+    #expect(live.audioCaptureOptions.allowsPauseSegmentation == withCleanup)
     #expect(correctionTerms.withLock { $0 } == ["Rill", "Spore"])
     #expect(await fixture.provider.requests.count == (cached ? 1 : 0))
     vocabulary.markUnavailable(reason: "library changed after admission")
@@ -58,7 +68,7 @@ struct HotwordSelectionTests {
       .init(
         runID: runID, workflow: workflow,
         options: live.audioCaptureOptions, audioLifetime: live.audioLifetime), using: capture)
-    if !cached {
+    if !cached && !expectedTerms.isEmpty {
       await fixture.provider.waitForRequest()
       #expect(await capture.startedBeforeCloud)
       await fixture.provider.finish()
@@ -69,7 +79,7 @@ struct HotwordSelectionTests {
     let bus = EventBus()
     let coordinator = makeTestSessionCoordinator(
       privacyContextProvider: { context }, recognizerRegistry: recognizers,
-      transformerRegistry: .init(transformers: []), actionRegistry: actions,
+      transformerRegistry: transformers, actionRegistry: actions,
       candidateResolver: CandidateResolver(eventBus: bus), eventBus: bus,
       vocabularyCollectionProvider: { try vocabulary.currentCollections() })
     let queue = makeTestCapturedAudioProcessingQueue(sessionCoordinator: coordinator, eventBus: bus)
@@ -91,9 +101,12 @@ struct HotwordSelectionTests {
     await queue.shutdown()
     let received = try #require(await recognizer.options.first)
     #expect(received.hints.keyterms == expectedTerms)
+    #expect(received.allowsPauseSegmentation == withCleanup)
     #expect(received.vocabulary == nil)
     #expect(received.modelID == "model-a")
     #expect(received.language == "Chinese")
+    #expect(await cleanup.terms == (glossary ?? []))
+    if expectedTerms.isEmpty { #expect(await fixture.provider.requests.count == (cached ? 1 : 0)) }
     await fixture.selection.shutdown()
   }
 
@@ -274,15 +287,22 @@ struct HotwordSelectionTests {
     #expect(try fixture.select().status == .disabled)
   }
 
-  @Test func deadlineDoesNotRetryOrAcceptLateResults() async throws {
-    let fixture = HotwordFixture(timeout: .milliseconds(40))
-    let selected = try fixture.select()
-    selected.preparation?.recordingStarted()
-    await fixture.provider.waitForRequest()
-    await selected.preparation?.wait()
-    #expect(await fixture.provider.requests.count == 1)
+  @Test(arguments: [false, true])
+  func deadlineDoesNotRetryOrAcceptLateResults(expiresBeforeRequest: Bool) async throws {
+    let clock = HotwordDeadlineClock()
+    let timeout: Duration = expiresBeforeRequest ? .zero : .seconds(2)
+    let fixture = HotwordFixture(timeout: timeout, deadlineClock: clock)
+    let preparation = try #require(try fixture.select().preparation)
+    preparation.recordingStarted()
+    if !expiresBeforeRequest {
+      await fixture.provider.waitForRequest()
+      clock.advance(by: timeout)
+    }
+    await preparation.wait()
+    #expect(fixture.events.withLock { $0.last?.metadata["hotwordRankingOutcome"] } == "timeout")
+    #expect(await fixture.provider.requests.count == (expiresBeforeRequest ? 0 : 1))
+    if !expiresBeforeRequest { await fixture.provider.finish() }
     #expect(try fixture.select().status == .miss)
-    await fixture.provider.finish()
     await fixture.selection.shutdown()
   }
 
@@ -378,7 +398,7 @@ private final class HotwordFixture {
   let selection: HotwordSelection
   let options = SpeechRecognitionRequestOptions(modelID: "model-a", language: "Chinese")
 
-  init(timeout: Duration = .seconds(2)) {
+  init(withCleanup: Bool = false, timeout: Duration = .seconds(2), deadlineClock: any Clock<Duration> = ContinuousClock()) {
     context = hotwordContext()
     focus = HotwordFocus(context.focus)
     collections = [
@@ -390,12 +410,18 @@ private final class HotwordFixture {
     candidates = collections[0].entries.map {
       HotwordCandidate(id: $0.id, term: $0.legacyRule().pattern, priority: $0.priority)
     }
-    workflow = hotwordWorkflow()
+    var workflow = hotwordWorkflow()
+    if withCleanup {
+      var step = WorkflowProcessStep(kind: .llmRewrite, prompt: LLMTextProcessing.cleanupPrompt, reasoning: .some(.none))
+      step.preservesContent = true
+      workflow.plan.process.steps.append(step)
+    }
+    self.workflow = workflow
     selection = HotwordSelection(
       provider: provider, settings: credentials, privacy: privacy,
       currentFocus: { [focus] in focus.value },
       report: { [events] event in events.withLock { $0.append(DiagnosticEventSanitizer.sanitize(event)) } },
-      now: { [clock] in Date(timeIntervalSince1970: clock.withLock { $0 }) }, timeout: timeout)
+      now: { [clock] in Date(timeIntervalSince1970: clock.withLock { $0 }) }, timeout: timeout, deadlineClock: deadlineClock)
     try! credentials.setKey("unit-test-key")
     selection.configure(isEnabled: true)
   }
@@ -419,6 +445,23 @@ private final class HotwordFixture {
     await provider.waitForRequest()
     await provider.finish()
     await selected.preparation?.wait()
+  }
+}
+
+private struct HotwordDeadlineClock: Clock {
+  private let instant = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+  private let expiry = AsyncStream<Void>.makeStream()
+  var now: ContinuousClock.Instant { instant.withLock { $0 } }
+  let minimumResolution: Duration = .nanoseconds(1)
+
+  func sleep(until deadline: Instant, tolerance _: Duration?) async throws {
+    if now < deadline { for await _ in expiry.stream {} }
+    try Task.checkCancellation()
+  }
+
+  func advance(by duration: Duration) {
+    instant.withLock { $0 = $0.advanced(by: duration) }
+    expiry.continuation.finish()
   }
 }
 
@@ -477,6 +520,16 @@ private func hotwordWorkflow() -> WorkflowDefinition {
       process: .init(steps: [.init(kind: .recognizeSpeech)]),
       output: .init(actions: [.init(id: "system-clipboard.copy")])),
     ui: .init(symbolName: "waveform", accentColorName: "blue"))
+}
+
+private actor HotwordCleanupProbe: TextTransformer {
+  nonisolated let id = "cleanup"
+  nonisolated let supportedKinds: [PostProcessStepKind] = [.llmRewrite]
+  var terms: [String] = []
+  func transform(text: String, step: PostProcessStep, context: TransformContext) -> String {
+    terms = context.correctionRequest?.vocabularyReference?.terms ?? []
+    return text
+  }
 }
 
 private actor HotwordRecognitionProbe: SpeechRecognizer {

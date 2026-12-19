@@ -90,6 +90,12 @@ the target app.
 6. AppBootstrap-supplied platform output inserts into an authorized target; on
    failure the saved record remains.
 
+### Application launcher
+
+[LauncherModel](../Sources/RillUI/LauncherModel.swift) owns the query, selection and session-only ordering. Refreshes follow the best match until the user moves the selection or opens its actions. That choice then follows the target across reordering. Dismissal cancels directory refresh and search. Records and the launcher share text folding, pinyin and word matching in [SearchText](../Sources/RillCore/SearchText.swift). Each owns its own results and ranking.
+
+[RecordPanelController](../Sources/RillApp/RecordPanelController.swift) presents one page at a time. A draft command retains the window until it finishes. A launcher visit skips record loading and target capture. An explicit selection dispatches a typed command only after dismissal, with no paste or foreground restoration. [ApplicationLauncher](../Sources/RillPlatform/ApplicationLauncher.swift) discovers bundles and opens the selected URL via macOS. AppBootstrap injects those operations and the optional system shortcut. These actions do not start workflow runs or produce records.
+
 ### Clipboard reuse
 
 Native check: enable capture, copy non-sensitive text, find it under All Records,
@@ -246,6 +252,10 @@ The speech model pool owns model loading. UI selection and explicit preparation 
 The authorization entry freezes the model ID, language, vocabulary revision and resolved hints. Capture preview and final recognition use that same snapshot. Execution still checks live authorization and model enablement; changing the selected model during capture never silently redirects the admitted request. `RecognitionRequest` contains run identity, priority, context needed for selection capture, audio and recognition options. Providers no longer receive a workflow or re-resolve its route. Vocabulary collections remain within RillWorkflows; the provider receives only the resolved hints.
 
 Offline and streaming hint capabilities are distinct. Current Qwen streaming reports requested keyterms as unsupported. Final recognition keeps established candidate limits and applies a complete-prompt token budget using the loaded model tokenizer. Omitted terms are counted, never truncated. Tail PCM accepted before capture stops reaches both WAV storage and an active preview session; diagnostics count delivered preview samples and drained tail samples. Preview observations are host timestamps, not proof of screen presentation.
+
+An admitted, unconditional, content-preserving rewrite automatically binds local realtime preview to its active dictation run. Wake-word, subtitle and agent sessions stay independent. Only the offline decoder uses the frozen hints. The worker buffers up to one minute of undecoded audio and looks for quiet intervals confirmed by Silero. Once speech resumes, it retires the current preview, decodes the preceding samples under the same exclusive Qwen lease policy, then starts the next preview with the buffered tail. Capture, the WAV writer and VAD continue throughout.
+
+Only completed offline segments enter a single-use prefix. The worker discards this prefix on the next transcription stream, offline request, model release or after 30 seconds. The final request must match the run, worker generation, model, language, hints and sample format. The worker checks SHA-256 over the decoded mono Float32 prefix of the sealed WAV before decoding the remaining samples. Mismatch, absent state or an unusable tail takes the full-file path. Neither preview hypotheses nor segment audio are persisted by this optimization.
 
 `WorkflowAudioRunController` belongs to RillWorkflows. Its preparing, starting, recording and stopping states keep the corresponding run resources together; finishing work retains its existing independent cleanup ownership. `AppModel` callers access existing feature owners directly rather than through duplicate state forwarding. Remaining settings commands and lifecycle coordination still live in AppModel.
 

@@ -83,7 +83,7 @@ struct VocabularyCorrectionEvaluationTests {
           var context = TransformContext(
             runID: UUID(), workflow: workflow, contextSnapshot: .empty,
             recognitionResult: .init(rawText: sample.transcript, bestText: sample.transcript))
-          // Hold the correction contract constant across groups; only reference data changes.
+          // Use the production prompt for each mode, including word choice when terms are available.
           context.correctionRequest = .init(transcript: sample.transcript, authorization: grant, vocabularyReference: reference)
           var output = ""
           var fallback = false

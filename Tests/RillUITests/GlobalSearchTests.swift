@@ -7,6 +7,21 @@ import XCTest
 
 @MainActor
 final class GlobalSearchIndexTests: XCTestCase {
+  func testNavigationReflectsChangedWorkflowAndLanguageDuringSearch() {
+    let search = GlobalSearchModel()
+    var workflow = makeWorkflow(name: "Before")
+    let first = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertTrue(first.contains { $0.title == "Before" })
+    search.query = "After"
+    workflow.name = "After"
+    let renamed = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertFalse(renamed.contains { $0.title == "Before" })
+    XCTAssertTrue(renamed.contains { $0.title == "After" })
+    let translated = search.navigationResults(language: .simplifiedChinese, workflows: [workflow])
+    XCTAssertNotEqual(translated.map(\.title), renamed.map(\.title))
+    XCTAssertFalse(search.navigationResults(language: .simplifiedChinese, workflows: []).contains { $0.title == "After" })
+  }
+
   func testSettingsSectionsFollowProgressiveImportanceOrder() {
     XCTAssertEqual(
       SettingsSection.allCases,
@@ -19,6 +34,7 @@ final class GlobalSearchIndexTests: XCTestCase {
         .input,
         .voiceAssistant,
         .recordPanel,
+        .inputMethod,
         .vocabulary,
         .language,
         .privacy,
@@ -41,6 +57,23 @@ final class GlobalSearchIndexTests: XCTestCase {
     XCTAssertFalse(SettingsSection.speech.searchKeywords.contains("tts"))
     XCTAssertTrue(SettingsSection.tts.searchKeywords.contains("tts"))
     XCTAssertFalse(SettingsSection.voiceAssistant.searchKeywords.contains("tts"))
+  }
+
+  func testDecisionModelsAreDiscoverableAndRouteToTheirSettingsPaneInEveryLanguage() {
+    for language in AppLanguage.allCases {
+      let results = GlobalSearchIndex.makeResults(
+        language: language, workflows: [], historyRecords: [], receipts: [], historyPreviewMode: .full)
+      for query in ["jev", "TypeSafe", "  JEV  ", "Clef 2", "clef-2", "Cloudflare Clef Flash"] {
+        let destinations = GlobalSearchIndex.filter(results, query: query).map(\.destination)
+        XCTAssertTrue(destinations.contains(.settings(.decision)), "\(language) \(query)")
+        for item in SettingsItem.allCases {
+          XCTAssertTrue(destinations.contains(.settingItem(item)), "\(language) \(query) \(item)")
+          let request = SettingsNavigationRequest(section: .speech, item: item)
+          XCTAssertEqual(request.section, .decision)
+          XCTAssertEqual(request.item, item)
+        }
+      }
+    }
   }
 
   func testHistoryRetryCopyIsFixedInBothLanguages() {

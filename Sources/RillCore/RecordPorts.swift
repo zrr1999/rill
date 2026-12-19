@@ -3,23 +3,30 @@ import Foundation
 public struct RecordCaptureEnvelope: Sendable, Equatable {
   public var draft: RecordDraft
   public var requestedCollectionIDs: [RecordCollectionID]
+  /// A requested default destination that may have been deleted.
+  public var optionalCollectionID: RecordCollectionID?
   public var bufferEntryID: BufferEntryID?
   public var recognitionText: String?
   public var draftInput: BufferDraftInputIntent?
+  public var voiceCapture: VoiceUtteranceCapture?
 
   public init(
     draft: RecordDraft,
     requestedCollectionIDs: [RecordCollectionID] = [],
+    optionalCollectionID: RecordCollectionID? = nil,
     bufferEntryID: BufferEntryID? = nil,
     recognitionText: String? = nil,
-    draftInput: BufferDraftInputIntent? = nil
+    draftInput: BufferDraftInputIntent? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) {
     precondition(requestedCollectionIDs.count <= RecordGraphLimits.maximumRouteCollections)
     self.bufferEntryID = bufferEntryID
     self.recognitionText = recognitionText
     self.draftInput = draftInput
+    self.voiceCapture = voiceCapture
     self.draft = draft
     self.requestedCollectionIDs = requestedCollectionIDs
+    self.optionalCollectionID = optionalCollectionID
   }
 }
 

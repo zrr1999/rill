@@ -91,26 +91,30 @@ private actor ShutdownDrainCompletionProbe {
 @MainActor
 final class AppModelSettingsSaveStateTests: XCTestCase {
   func testCorrectionRuleWriteFailureIsRetryableWithoutDuplicatingTheRule() async throws {
-    let store = FailThenSucceedSettingsStore(
-      failures: [AppSettingsCodec.vocabularyLibrarySettingKey: 1]
-    )
-    let model = makeHarness(settingsStore: store).model
-    await model.waitForInitialVoiceConfiguration()
-    let rule = VocabularyRule(pattern: "mistake", replacement: "correction")
-    guard case .created = model.vocabulary.saveVocabularyCorrectionRule(rule) else {
-      return XCTFail("Expected a newly added correction rule")
+    let key = AppSettingsCodec.vocabularyLibrarySettingKey
+    for failures in 0...3 {
+      let store = FailThenSucceedSettingsStore(failures: [key: failures])
+      let model = makeHarness(settingsStore: store).model
+      await model.waitForInitialVoiceConfiguration()
+      let rule = VocabularyRule(pattern: "mistake", replacement: "correction")
+      guard case .created = model.vocabulary.saveVocabularyCorrectionRule(rule) else {
+        return XCTFail("Expected a newly added correction rule")
+      }
+      for attempt in 1...(failures + 1) {
+        if attempt > 1 { model.retryUnsavedSettingsSave() }
+        await model.flushPendingPersistenceWrites()
+        let persisted = await store.snapshot(for: key)
+        XCTAssertEqual(persisted.attempts, attempt)
+        XCTAssertEqual(persisted.value != nil, attempt > failures)
+        XCTAssertEqual(model.settings.hasUnsavedWrite(for: key), attempt <= failures)
+        XCTAssertEqual(model.vocabulary.vocabularyRules.map(\.id), [rule.id])
+      }
+      await model.stopSettingsReadTasksForApplicationShutdown()
+      let reopened = makeHarness(settingsStore: store).model
+      await reopened.waitForInitialVoiceConfiguration()
+      XCTAssertEqual(reopened.vocabulary.vocabularyRules.map(\.id), [rule.id])
+      await reopened.stopSettingsReadTasksForApplicationShutdown()
     }
-    await model.flushPendingPersistenceWrites()
-    XCTAssertTrue(model.settings.hasUnsavedWrite(for: AppSettingsCodec.vocabularyLibrarySettingKey))
-    XCTAssertEqual(model.vocabulary.vocabularyRules.count, 1)
-    model.retryUnsavedSettingsSave()
-    await model.flushPendingPersistenceWrites()
-    XCTAssertFalse(model.settings.hasUnsavedWrite(for: AppSettingsCodec.vocabularyLibrarySettingKey))
-    XCTAssertEqual(model.vocabulary.vocabularyRules.count, 1)
-    let snapshot = await store.snapshot(for: AppSettingsCodec.vocabularyLibrarySettingKey)
-    XCTAssertEqual(snapshot.attempts, 2)
-    XCTAssertNotNil(snapshot.value)
-    await model.stopSettingsReadTasksForApplicationShutdown()
   }
 
   func testLegacyLocalModelMigrationFailureIsVisibleAndRetryable() async throws {

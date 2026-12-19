@@ -1,6 +1,6 @@
 # Record architecture
 
-Status: accepted, Record catalog v4 / SQLite schema 14.
+Status: accepted, Record catalog v4 / SQLite schema 17.
 
 ## Decision
 
@@ -11,6 +11,13 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 ## Invariants
 
 - A Record payload never changes. Edit and Replace create a derived Record.
+- A spoken utterance's audio and recognition text are an immutable fact,
+  committed in their own transaction before the catalog transaction. The same
+  run keeps the first audio and text. If the process dies before the catalog
+  commit, the next open restores that fact into the catalog once. If a draft
+  cannot fit its suggestion, the fact stays pending and the catalog remains
+  usable. Recovery retries on the next open after space is freed. A failed
+  insertion does not remove the fact or a payload that already committed.
 - An editable pending draft belongs to a buffer entry, not the Record. Sending
   commits a derived Record and replaces that exact entry without changing its
   sequence, memberships or capture routes. See [draft contracts](continuous-output.md#editable-drafts).
@@ -19,12 +26,16 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   membership keeps its identity and assigns a new ordinal.
 - All Records is a virtual de-duplicated timeline, not a privileged collection.
 - Removing a membership never deletes its Record; global deletion is explicit.
+- Deleting Inbox or Voice Input leaves subsequent captures in All Records when
+  no remaining rule supplies a destination. Packaged dictation treats Voice
+  Input as a preferred collection. Explicit targets in custom workflows must exist.
 - Selection and consumption are independent policies. Stack, Queue, and List
   are only presets.
-- Capture routing creates one Record and the stable union of every matched
-  destination, unless the canonical payload matches an existing Record. A match
-  reuses the earliest Record: its SHA-256 selects candidates and exact payload
-  equality confirms them. Provenance and creation time stay with that Record.
+- Capture routing visits matching rules in their saved order and adds each
+  destination once. Older catalogs retain the order in which their rules load.
+  Capture creates a Record or reuses the earliest one with the same payload.
+  SHA-256 selects candidates and exact payload equality confirms a match.
+  Provenance and creation time stay with that Record.
   Missing destination memberships are added. A consumed membership in a requested
   destination becomes active and receives a new ordinal at the front of that
   collection. Edit and Replace still create a derived Record and are not folded
@@ -33,8 +44,14 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   the Record back to the system clipboard counts as another copy and does not
   increment the use count. Delivery routing uses highest priority, then stable
   rule ID, and retains the rule's ordered collection list.
-- A successful delivery consumes only the leased origin membership. A failed
-  delivery releases the lease and records only a closed failure code.
+- After a payload read, the store rechecks that list in order. The first
+  eligible collection and its current selection policy determine the lease.
+  A request for a specific Record must still match the selected membership.
+  Cancellation during the read leaves the membership available.
+- The lease captures the consumption policy when the store grants it.
+  Successful delivery consumes only the leased membership when that policy
+  calls for consumption. A failed delivery releases the lease and records
+  only a closed failure code.
 - Workflow execution history remains `WorkflowResultRecord` plus
   `WorkflowRunReceipt`; Record delivery does not create a second timeline.
 - Collection membership events are published only after the graph commit and
@@ -45,6 +62,17 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 ## System clipboard boundary
 
 Native copy, cut, and paste remain owned by the foreground application. Rill asynchronously reads clipboard changes and records permitted content. Collection previews, capture controls, privacy changes, and shutdown never write back to the clipboard. The capture port exposes reads only; the global input tap has no native paste interception or replay path.
+
+AppKit can return the same pasteboard object when a second caller opens it by name.
+A promised representation holds exclusive access to that board until the provider
+returns, even when the caller has timed out or cancelled. Other boards remain
+available. A waiting write rechecks the change count before replacing anything.
+A vault copy requires the current foreground authorization and fails immediately
+if the board is busy.
+
+After the existing capture exclusions, a local format check routes suspected secrets before Record ingestion. Regular history uses the unchanged Record path. Never save discards the whole copy. Vault (the default) releases the provisional buffer reservation and queues only text and source metadata. No Record, collection membership, workflow event, search document or sync item is created. A handling-mode change across the payload read discards the capture.
+
+The vault uses a private key namespace in the encrypted SQLite key/value store, outside the settings codec. Its encrypted metadata index, independently sealed text and eviction beyond 50 entries commit in one transaction. Opening the vault requires macOS authentication. The UI fetches a body only on explicit copy and publishes one concealed, host-only pasteboard item. The session ends on close, application deactivation or after one minute. A vault failure never falls back to Record ingestion.
 
 Command-Shift-V uses independent buffers and clipboard-free text or native drag output; see [continuous output](continuous-output.md) for its confirmation, reservation, and migration contracts.
 
@@ -60,7 +88,7 @@ Visible file rows read metadata and request cancellable Quick Look thumbnails. F
 
 ## Persistence and migration
 
-SQLite schema 14 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext.
+SQLite schema 17 stores encrypted catalog nodes and immutable payload blobs separately. The catalog holds headers and previews; payloads are loaded on demand through a bounded cache. Metadata-only changes retain the payload ciphertext. Spoken audio and its recognition text live in `voice_utterance_facts`, sealed separately and committed before the catalog transaction that publishes the Record. A failed catalog commit leaves that fact in place. A repeated utterance references its existing Record in the first transaction, so deleting the Record also deletes pending audio. The catalog transaction marks the run as cataloged. Startup restores pending runs without emitting capture events. Dictate Here restores its suggestion to the original draft, with its selection and raw recognition. A deleted draft leaves only the history. The local fact table admits at most 10,000 runs and 512 MiB of plaintext body and audio in total, with at most 32 MiB of audio per run. When full, dictation reports the voice budget and asks the user to delete saved voice Records.
 
 Startup key checks inspect a stable private copy of the database and its SQLite sidecars. SQLite may recreate missing WAL sidecars in that disposable copy after a clean shutdown; inspection leaves the live files unchanged. Existing key bindings and authenticated schema floors must still validate before persistent storage becomes available.
 
@@ -76,11 +104,11 @@ The migration is forward-only. There is no dual runtime or downgrade contract. O
 
 `RecordQuery` defaults to case- and accent-insensitive literal AND matching across payload text, file names, source identity, and tags. Source, kind, pin, and collection filters apply before reading a payload. Results retain recency order; each store call scans at most 256 records. The quick panel scans further pages until it fills 50 results or reaches the end.
 
-Only when the entire literal search is empty does the quick panel retry with `matching: .approximate`. This mode adds ASCII word prefixes, anchored subsequences, bounded adjacent-transposition/edit matching, and Chinese full pinyin or initials from Foundation transliteration. All query terms must match. It does not score or reorder literal results. Pagination retains the matching mode and rejects pages from a different catalog revision. Other callers keep literal behavior unless they explicitly opt in.
+Only when the entire literal search is empty and the query supports approximation do the quick panel and global search retry with `matching: .approximate`. This mode adds ASCII word prefixes, anchored subsequences, bounded adjacent-transposition/edit matching, and Chinese full pinyin or initials from Foundation transliteration. All query terms must match. It does not score or reorder literal results. Pagination retains the matching mode and rejects pages from a different catalog revision. Direct store queries keep literal behavior unless they explicitly opt in.
 
 Approximation accepts up to eight ASCII terms and 160 UTF-8 bytes. URL queries, absolute paths, and single-token queries containing three consecutive digits remain literal. Numeric terms in an expanded multi-term query must retain a whole token match. Pinyin terms require 3–40 letters, full syllable boundaries, and common CJK characters; polyphonic names, dialects, Chinese synonyms, and semantic paraphrases are not guaranteed. No result is an acceptable outcome.
 
-`RecordStore` owns a transient FIFO cache of folded payload text and derived search data, budgeted together at 16 MiB of logical content (not heap RSS). Payloads are immutable; deleted records lose their cached data, while mutable tags are read from the current catalog. Transliteration runs off the store actor, checks cancellation between bounded chunks, and validates the catalog revision before publishing results. A cold full-history miss can read and prepare every eligible payload; this is not a persistent inverted index.
+`RecordStore` owns a transient FIFO cache of folded payload text and derived search data, budgeted together at 16 MiB of logical content (not heap RSS). Preparing approximate matches updates each document's byte cost in place without moving it to the back of the queue. Deleted records lose their cached data. Source names and current tags share preparation only within a single scan batch. Transliteration runs off the store actor, checks cancellation between bounded chunks, and validates the catalog revision before publishing results. A cold full-history miss can read and prepare every eligible payload; this is not a persistent inverted index.
 
 This path uses no model, downloaded data, server, telemetry, or new persistent index. Clipboard capture and explicit output retain their existing owners. Store/model tests do not establish physical keyboard, IME, focus, or paste acceptance; those require the macOS checklist.
 
@@ -113,6 +141,10 @@ The sheet shows separate 0–2 scores, elapsed request/validation time and token
 See [Architecture](architecture.md) for the dependency graph and state owners.
 
 ### Explicit recognition corrections
+
+Voice history retains the Record ID returned by the first successful store
+action. A correction for a repeated dictation derives from that Record and
+carries the correcting run's identity. Older history uses the original run provenance.
 
 `RecordStore.saveTextCorrection` resolves the original immutable text by exact Record ID or workflow run ID and creates a new user-derived Record. Collections expose the same correction editor as Activity, using the selected Record's current text and known application scope. Its original recognition collection and locale remain explicitly unknown; current membership does not establish recognition scope. This works even after the workflow history has expired or for text without a run ID. It preserves the source and its memberships. The correction has no collection membership, so saving it cannot trigger routing or repeat delivery. An operation ID makes retries idempotent; a deleted original is not resurrected. The workspace owns and drains the accepted write. Remembering vocabulary is a separate, scope-visible command.
 

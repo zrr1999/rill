@@ -18,7 +18,7 @@ Attach evidence from the exact candidate commit before beginning device QA:
 
 Preserve logs, toolchain versions, expected skips, source commit, and artifact hashes together. Local development runs and historical WhisperKit/sherpa-onnx results do not satisfy current MLX speech-worker candidate gates. The current source and locked model catalog determine which tests and models apply.
 
-The Release lane of `CI - Tests` retains a `native-preflight-app-release-<run id>-<attempt>` artifact for 14 days. It contains the arm64 app assembled and signature-verified by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the checksum before extraction and record the app's embedded build identity for interaction QA. The bundle keeps the existing ad-hoc signature and `preflight` version; distribution trust and notarization still need the release candidate. The local package smoke check can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR` to an artifact directory. CI exports after the Release lane passes; the parallel Tests lane may still be running. Use the app for acceptance only when that run's `Release preflight` aggregate succeeds. Run the local test suite separately before accepting a local smoke package. An existing archive is preserved rather than overwritten.
+The `Build Rill.app` job in `CI - Tests` retains a `native-preflight-app-release-<run id>-<attempt>` artifact for 14 days. It contains the arm64 app assembled and signature-verified by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the checksum before extraction and record the app's embedded build identity for interaction QA. The bundle keeps the existing ad-hoc signature and `preflight` version; distribution trust and notarization still need the release candidate. The local package smoke check can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR` to an artifact directory. CI exports after the Release lane passes; the parallel Tests lane may still be running. Use the app for acceptance only when that run's `Release preflight` aggregate succeeds. Run the local test suite separately before accepting a local smoke package. An existing archive is preserved rather than overwritten.
 
 Automated checks do not prove Gatekeeper behavior after a real download, permission prompts, physical Fn or input-method behavior, acoustic quality, or VoiceOver usability. Record those results below with the packaged candidate.
 
@@ -110,8 +110,14 @@ Run these checks on macOS 26.0 and the current supported macOS with the exact in
 
 ## Clean-account first run
 
-- [ ] The App does not request Input Monitoring, microphone, or Accessibility permission before the
-      user initiates the corresponding setup action.
+- [ ] With Fn recording enabled and microphone access undecided, the first
+      foreground setup sheet requests microphone access once. Background
+      launch, a disabled Fn workflow, or reopening deferred setup must not
+      initiate a request. Input Monitoring and Accessibility still require
+      their respective setup actions.
+- [ ] Deny microphone access, then press Fn. Check the recording notice
+      points to Privacy settings without a system alert, start cue, or
+      microphone activity. Grant access and verify a new press can record.
 - [ ] Denying each permission produces an actionable state and does not loop.
 - [ ] Granting each permission recovers without deleting user settings.
 - [ ] The Activity page remains incomplete when Input Monitoring preflight passes but
@@ -121,6 +127,11 @@ Run these checks on macOS 26.0 and the current supported macOS with the exact in
       Command-V must pass through unchanged with capture enabled or disabled.
 - [ ] Keychain creation, restart, logout/login, and App relaunch preserve readable
       encrypted state.
+- [ ] In a disposable account, save a test LLM credential in a login Keychain
+      build, then launch a build signed with an application identifier twice.
+      Smart Cleanup remains available after migration and after replacing the
+      credential and relaunching. Clearing the credential blocks the required
+      rewrite before Fn recording starts.
 - [ ] Revoking a permission while recording or delivering fails closed and cleans
       temporary audio.
 - [ ] With queued records present, native copy/paste and menu-bar Paste use the
@@ -150,6 +161,12 @@ Run each case with the Simplified Chinese and US input sources and with at least
       the explicit panel shortcut.
 - [ ] Push-to-talk press/release, event-tap interruption, and permission loss do
       not leave recording latched.
+- [ ] In a test profile with Smart Cleanup selected and its required API key
+      missing, press Fn over a text editor. Confirm the overlay points to
+      Language Model settings, focus stays in the editor, and capture never
+      starts. Check the five-second dismissal and the failure details in
+      Activity. Restore a valid test configuration and retry before dismissal.
+      The previous timer must not hide the recording.
 - [ ] With Toggle Recording off, release physical Fn about half a second before
       finishing a phrase: the recording surface disappears immediately and stays
       hidden while capture continues for 500 ms; the final words reach recognition. The stop cue plays
@@ -168,6 +185,28 @@ Run each case with the Simplified Chinese and US input sources and with at least
       the short-dictation pass.
 - [ ] Text is never delivered after the target App, PID, or secure-input state
       changes.
+
+### Long dictation at natural pauses
+
+Before merging automatic segmentation, use the candidate with local Qwen,
+realtime preview and Smart Cleanup. Hold physical Fn in an empty local editor.
+Use only consented speech and a provider approved for that material.
+
+- [ ] Start with a short phrase, then dictate for 45–60 seconds. After 20–25
+      seconds, pause for a second mid-sentence, then continue. Include a product
+      name, a draft release, a number, a negation and a conditional correction
+      across a pause. Check preview continuity, the final syllable and a single
+      paste into the original editor. For a successful split, confirm
+      `provider.openai.rewrite.started` reports `provider.segment_count` above
+      one. Compare the delivered meaning with the audio.
+- [ ] Repeat without a clear pause and with plain transcription. Check the
+      full recording is recognized without duplicated or missing text. Verify
+      one more short utterance after cancelling during a long recording.
+      No cancelled text should appear in either result.
+- [ ] Pair the same authorized recordings in both [ASR replay modes](asr-evaluation.md#长录音停顿分段对照).
+      Review errors at each boundary and compare worker latency separately
+      from physical Fn release through save and paste. Record model, hardware,
+      workflow, results and any remaining gaps without attaching private audio.
 
 ## Clipboard capture control
 
@@ -211,6 +250,11 @@ Complete the pass in both App languages.
       leaves record, collection, page, workflow, and settings results usable.
       Record results come first, Show More retains selection, and a deleted record
       reports that it is unavailable rather than selecting a different item.
+- [ ] Confirm an input method update both while composing and after switching
+      sources. Verify cancellation, legacy manual exit, idle cooperative exit,
+      and retry after refusal. Confirm that no unrelated input method quits,
+      the original dictionary reopens, and failed registration leaves a
+      recoverable component.
 - [ ] Global-search arrow selection moves VoiceOver focus to exactly one current
       result; Return opens the announced result, and refreshed results never
       leave focus on an item that disappeared.
@@ -257,9 +301,15 @@ Complete the pass in both App languages.
 
 ## Speech and privacy paths
 
-- [ ] Choose **Allow and Remember** for a cloud-processing Fn workflow, quit,
+- [ ] Launch with Smart Cleanup selected for Fn, a configured text service and
+      no matching grant. After voice setup, the foreground window should show
+      the workflow and service host before recording. **Ask When Recording**
+      keeps the per-run choice. Reactivating the window should not repeat the
+      startup question. Local dictation should skip it entirely.
+- [ ] Choose **Allow and Remember** at startup, press Fn, quit,
       relaunch, and reinstall the candidate while retaining its data. With the
-      same workflow and service configuration, Fn does not ask again. Revoking
+      same workflow and service configuration, startup and Fn both skip the
+      question. A sensitive application still blocks cloud processing. Revoking
       that grant or changing the service configuration requires confirmation;
       **Allow Once** still prompts on the next run.
 - [ ] For `cloud-only`, local setup and preparation remain unavailable across

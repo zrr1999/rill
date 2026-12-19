@@ -9,6 +9,7 @@ import RillKnowledge
 @Observable
 public final class AppModel {
   public var inputMethod: InputMethodFeatureModel?
+  public var iCloudSync: ICloudSyncModel?
   static let vocabularyRulesSettingKey = AppSettingsCodec.vocabularyRulesSettingKey
   static let workflowLibrarySettingKey = AppSettingsCodec.workflowLibrarySettingKey
 
@@ -37,12 +38,26 @@ public final class AppModel {
   public let history: RunHistoryModel
   public internal(set) var settingsNavigationRequest: SettingsNavigationRequest?
   public var selectedSettingsPane: SettingsPane = .general
-  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting
+  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting {
+    didSet {
+      if voiceSetupPresentation != .presented {
+        voiceSetupPractice = VoiceSetupPractice()
+        initialMicrophoneRequestPending = false
+      }
+    }
+  }
+  var didFinishVoiceSetup = false
+  var initialMicrophoneRequestPending = false
+  var voiceSetupPractice = VoiceSetupPractice()
+  @ObservationIgnored public var makeCloudTextConfirmation: (WorkflowDefinition) -> CloudTextConfirmation? = { _ in nil }
+  @ObservationIgnored var didConsiderStartupCloudConfirmation = false
+  var startupCloudConfirmation: CloudTextConfirmation?
   /// Settings replaces the main sidebar until the user returns or navigates elsewhere.
   public internal(set) var isShowingSettings = false
   /// Bumped only by `dismissSettings()`. Content navigation leaves settings without
   /// asking the shell to reclaim the sidebar; typed destinations own that focus.
   public internal(set) var settingsSidebarFocusRestoreGeneration: UInt64 = 0
+  package let launcher: LauncherModel
   let recordInteractions: RecordInteractionServices
   internal var workflowEditorNavigationRequest: WorkflowEditorNavigationRequest?
 
@@ -187,6 +202,7 @@ public final class AppModel {
     @Sendable (
       WorkflowDefinition
     ) async throws -> AuthorizedWorkflowRunContext
+  let readClipboardTextAction: @MainActor () async -> String?
   let writeClipboardTextAction: @MainActor (String) -> Void
   let deliverNextRecordAction: () -> Void
   let refreshPermissionsAction: () -> Void
@@ -294,6 +310,7 @@ public final class AppModel {
       @escaping @Sendable (
         WorkflowResolvedExecutionPlan
       ) async throws -> WorkflowExplanationReceipt,
+    readClipboardTextAction: @escaping @MainActor () async -> String? = { nil },
     writeClipboardTextAction: @escaping @MainActor (String) -> Void,
     deliverNextRecordAction: @escaping () -> Void,
     permissionSnapshot: PermissionSnapshot,
@@ -307,6 +324,7 @@ public final class AppModel {
     retryGlobalInputAction: @escaping () -> Void,
     workflowLibraryChangedAction: @escaping @MainActor () -> Void,
     voiceResourceServices: VoiceResourceServices,
+    launcher: LauncherModel,
     recordInteractionServices: RecordInteractionServices
   ) {
     self.requestGlobalInputAction = requestGlobalInputAction
@@ -371,6 +389,7 @@ public final class AppModel {
     self.sessionCoordinator = sessionCoordinator
     self.outputActionRegistry = outputActionRegistry
     self.recordWorkspace = recordWorkspace
+    self.launcher = launcher
     self.recordInteractions = recordInteractionServices
     self.candidateResolver = candidateResolver
     self.historyRepository = historyRepository
@@ -427,6 +446,7 @@ public final class AppModel {
       reader: corpusArchiveReader, exporter: corpusExporter,
       refresh: refreshCorpusRecordingArchiveAction, clear: clearCorpusRecordingArchiveAction)
     self.authorizeWorkflowRunAction = authorizeWorkflowRunAction
+    self.readClipboardTextAction = readClipboardTextAction
     self.writeClipboardTextAction = writeClipboardTextAction
     self.deliverNextRecordAction = deliverNextRecordAction
     self.refreshPermissionsAction = refreshPermissionsAction
@@ -583,6 +603,8 @@ extension AppModel {
     guard hasBegunApplicationShutdown, !oldValue else { return }
     history.hasBegunApplicationShutdown = true
     corpusArchive.beginShutdown()
+    iCloudSync?.beginShutdown()
+    launcher.shutdown()
     settings.beginShutdown()
     voice.stopResourcePreparationForApplicationShutdown()
     workflowLibrary.cancelWorkflowExplanation()

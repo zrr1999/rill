@@ -15,17 +15,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
-import tempfile
 from typing import Any
 from urllib.parse import urlparse
 
-from file_input import read_regular_file
+from file_io import atomic_write, read_json, read_regular_file
 
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -34,7 +32,6 @@ DEFAULT_MANIFEST = PROJECT_DIR / "scripts" / "third_party_notices_manifest.json"
 DEFAULT_CHECKOUTS = PROJECT_DIR / ".build" / "checkouts"
 DEFAULT_OUTPUT = PROJECT_DIR / "THIRD_PARTY_NOTICES.md"
 MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
-MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 IDENTITY_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 REVISION_PATTERN = re.compile(r"[0-9a-f]{40,64}\Z")
@@ -56,26 +53,11 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise NoticeError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def load_json(path: Path, label: str) -> Any:
     try:
-        raw = read_regular_file(
-            path, max_bytes=MAX_MANIFEST_BYTES, follow_symlinks=False
-        ).decode("utf-8")
+        return read_json(path)
     except (OSError, ValueError) as error:
         raise NoticeError(f"Cannot read {label} at {path}: {error}") from error
-    try:
-        return json.loads(raw, object_pairs_hook=reject_duplicate_keys)
-    except (json.JSONDecodeError, NoticeError) as error:
-        raise NoticeError(f"Invalid {label} at {path}: {error}") from error
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -136,7 +118,11 @@ def load_resolved_pins(path: Path) -> dict[str, dict[str, str]]:
         if isinstance(version_value, str) and version_value:
             version = version_value
         elif isinstance(branch_value, str) and branch_value:
-            version = f"branch:{branch_value}"
+            version = (
+                branch_value.removeprefix("refs/tags/")
+                if branch_value.startswith("refs/tags/")
+                else f"branch:{branch_value}"
+            )
         else:
             version = "revision-only"
         result[identity] = {
@@ -345,21 +331,21 @@ def find_checkout(checkouts_dir: Path, pin: dict[str, str]) -> Path:
     return checkout
 
 
+def checkout_git(checkout: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(checkout), *args],
+        check=check, capture_output=True, timeout=10, env={**os.environ, "LC_ALL": "C"},
+    )
+
+
 def verify_checkout_revision(checkout: Path, pin: dict[str, str]) -> None:
     try:
-        result = subprocess.run(
-            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
+        result = checkout_git(checkout, "rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError) as error:
         raise NoticeError(
             f"Cannot verify checkout revision for {pin['identity']}: {error}"
         ) from error
-    actual = result.stdout.strip().lower()
+    actual = result.stdout.decode("ascii").strip().lower()
     expected = pin["revision"].lower()
     if actual != expected:
         raise NoticeError(
@@ -369,35 +355,14 @@ def verify_checkout_revision(checkout: Path, pin: dict[str, str]) -> None:
 
 def verify_checkout_worktree(checkout: Path, pin: dict[str, str]) -> None:
     try:
-        index = subprocess.run(
-            ["git", "-C", str(checkout), "ls-files", "-v"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
-        status = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(checkout),
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=normal",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
+        index = checkout_git(checkout, "ls-files", "-v")
+        status = checkout_git(checkout, "status", "--porcelain=v1", "--untracked-files=normal")
     except (OSError, subprocess.SubprocessError) as error:
         raise NoticeError(
             f"Cannot verify checkout worktree for {pin['identity']}: {error}"
         ) from error
     if any(
-        line[:1].islower() or line.startswith("S ")
+        line[:1].islower() or line.startswith(b"S ")
         for line in index.stdout.splitlines()
     ):
         raise NoticeError(f"Checkout index flags are not allowed for {pin['identity']}")
@@ -451,66 +416,30 @@ def load_evidence(
                 label="Evidence",
             )
             try:
-                size = resolved.stat().st_size
-                if size <= 0 or size > MAX_EVIDENCE_BYTES:
-                    raise NoticeError(
-                        f"Evidence size is invalid for {resolved}: {size} bytes"
-                    )
-                content = resolved.read_bytes()
-            except OSError as error:
+                content = read_regular_file(resolved, max_bytes=MAX_EVIDENCE_BYTES)
+            except (OSError, ValueError) as error:
                 raise NoticeError(
                     f"Cannot read evidence at {resolved}: {error}"
                 ) from error
-            display_path = item["path"]
         else:
             try:
-                ancestry = subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        str(root),
-                        "merge-base",
-                        "--is-ancestor",
-                        "HEAD",
-                        evidence_revision,
-                    ],
-                    capture_output=True,
-                    timeout=10,
-                    env={**os.environ, "LC_ALL": "C"},
-                )
+                ancestry = checkout_git(root, "merge-base", "--is-ancestor", "HEAD", evidence_revision, check=False)
                 if ancestry.returncode != 0:
                     raise NoticeError(
                         f"Evidence revision is not a descendant of the locked "
                         f"{package['identity']} revision: {evidence_revision}"
                     )
-                blob = subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        str(root),
-                        "show",
-                        f"{evidence_revision}:{item['path']}",
-                    ],
-                    check=True,
-                    capture_output=True,
-                    timeout=10,
-                    env={**os.environ, "LC_ALL": "C"},
-                )
-            except NoticeError:
-                raise
+                content = checkout_git(root, "show", f"{evidence_revision}:{item['path']}").stdout
             except (OSError, subprocess.SubprocessError) as error:
                 raise NoticeError(
                     f"Cannot read evidence revision for {package['identity']}: "
                     f"{evidence_revision}/{item['path']}"
                 ) from error
-            content = blob.stdout
-            if len(content) <= 0 or len(content) > MAX_EVIDENCE_BYTES:
-                raise NoticeError(
-                    f"Evidence size is invalid for "
-                    f"{package['identity']}@{evidence_revision}/{item['path']}: "
-                    f"{len(content)} bytes"
-                )
             display_path = f"{item['path']}@{evidence_revision}"
+        if not 0 < len(content) <= MAX_EVIDENCE_BYTES:
+            raise NoticeError(
+                f"Evidence size is invalid for {package['identity']}/{display_path}: {len(content)} bytes"
+            )
         if "lineStart" in item:
             lines = content.splitlines(keepends=True)
             line_start = item["lineStart"]
@@ -645,22 +574,9 @@ def render(
 
 
 def write_output(output: Path, content: bytes) -> None:
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
-            temporary_path = Path(temporary.name)
-            temporary.write(content)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-        os.chmod(temporary_path, 0o644)
-        os.replace(temporary_path, output)
+        atomic_write(output, content, mode=0o644)
     except OSError as error:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
         raise NoticeError(
             f"Cannot write generated notice at {output}: {error}"
         ) from error

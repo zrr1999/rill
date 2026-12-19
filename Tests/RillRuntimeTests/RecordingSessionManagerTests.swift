@@ -817,6 +817,7 @@ private func makeStreamHotkeyFinishingFixture(
 
 private func makeStreamHotkeyPreparationFixture(
   longRecordingModeEnabled: Bool,
+  selection: Result<[WorkflowDefinition], RecordingStartFailure>? = nil,
   cancellationGate: RecordingCancellationGate? = nil,
   pushToTalkGestureStateProvider:
     @escaping @Sendable (
@@ -862,7 +863,10 @@ private func makeStreamHotkeyPreparationFixture(
     eventBus: eventBus,
     diagnostics: diagnostics,
     privacyRunGate: makeRecordingTestPrivacyGate(),
-    workflowProvider: { await workflowProvider.load() },
+    workflowProvider: { () async throws(RecordingStartFailure) in
+      let workflows = await workflowProvider.load()
+      return try (selection ?? .success(workflows)).get()
+    },
     longRecordingModeProvider: { longRecordingModeEnabled },
     pushToTalkGestureStateProvider: pushToTalkGestureStateProvider
   )
@@ -878,6 +882,51 @@ private func makeStreamHotkeyPreparationFixture(
 }
 
 final class RecordingSessionManagerTests: XCTestCase {
+  func testRejectedHotkeyShowsOnlyTheCurrentAttemptsReasonWithoutStartingCapture() async throws {
+    for (toggle, cancelled) in [(false, false), (true, false), (true, true)] {
+      let fixture = try makeStreamHotkeyPreparationFixture(
+        longRecordingModeEnabled: toggle,
+        selection: toggle ? .failure(.missingAPIKey) : .success([])
+      )
+      let stream = await fixture.eventBus.stream()
+      await fixture.manager.processStreamHotkeyEvent(.pushToTalkPressed(.fnHold))
+      await fixture.workflowProvider.waitUntilEntered()
+      if cancelled {
+        await fixture.manager.processStreamHotkeyEvent(.pushToTalkReleased(.fnHold))
+        await fixture.manager.processStreamHotkeyEvent(.pushToTalkPressed(.fnHold))
+      }
+      await fixture.workflowProvider.release()
+      await fixture.manager.waitForHotkeyLifecycleTasksToDrainForTesting()
+      let state = await fixture.manager.currentState()
+      let starts = await fixture.audioCaptureService.startCalls()
+      let cues = await fixture.manager.completedStartCueCountForTesting
+      XCTAssertEqual(state, .idle)
+      XCTAssertEqual(starts, 0)
+      XCTAssertEqual(cues, 0)
+      await fixture.manager.stopForApplicationShutdown()
+      await fixture.queue.shutdown()
+      await publishRecordingEventMarker(named: "end", on: fixture.eventBus)
+      let events = await collectRecordingEvents(from: stream, untilDiagnosticNamed: "end")
+      let panels = events.compactMap { event -> LiveSubtitleSnapshot? in
+        guard case .liveSubtitleUpdated(let snapshot) = event else { return nil }
+        return snapshot
+      }
+      XCTAssertTrue(recordingRunFailures(in: events).isEmpty)
+      if cancelled {
+        XCTAssertTrue(panels.isEmpty)
+      } else {
+        XCTAssertEqual(panels.count, 1)
+        let snapshot = try XCTUnwrap(panels.first)
+        XCTAssertEqual(snapshot.phase, .failed)
+        XCTAssertEqual(snapshot.startFailure, toggle ? .missingAPIKey : .noWorkflow)
+        XCTAssertNil(snapshot.workflow)
+        XCTAssertTrue(snapshot.displayText.isEmpty)
+        let diagnostics = await fixture.diagnostics.snapshot()
+        XCTAssertTrue(diagnostics.contains { $0.name == .recordingFailure && $0.runID == snapshot.runID })
+      }
+    }
+  }
+
   func testWarmFnStartupDoesNotPublishSeparatePreparingSurface() async throws {
     let eventBus = EventBus()
     let workflow = WorkflowDefinition(

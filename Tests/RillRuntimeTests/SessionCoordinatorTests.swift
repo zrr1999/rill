@@ -752,6 +752,13 @@ final class SessionCoordinatorTests: XCTestCase {
   }
 
   func testWhitespaceOnlyVoiceInputIsDiscardedWithoutHistoryTransformOrDelivery() async throws {
+    for separator in [" ", "\t", "\n", "\u{00a0}", "\u{3000}"] {
+      try await assertDiscardedTranscript(separator + "\n" + separator)
+    }
+    try await assertDiscardedTranscript("")
+  }
+
+  private func assertDiscardedTranscript(_ transcript: String) async throws {
     let eventBus = EventBus()
     let repository = InMemoryWorkflowRunReceiptRepository()
     let recorder = WorkflowRunReceiptRecorder(repository: repository, eventBus: eventBus)
@@ -773,7 +780,7 @@ final class SessionCoordinatorTests: XCTestCase {
       recognizerRegistry: SpeechRecognizerRegistry(
         recognizers: [
           MockRecognizer(
-            result: RecognitionResult(rawText: "  \n\t", bestText: "  \n\t")
+            result: RecognitionResult(rawText: transcript, bestText: transcript)
           )
         ]
       ),
