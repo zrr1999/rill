@@ -216,6 +216,8 @@ The launcher occupies the same nonactivating window as the floating workspace, w
 
 [UnifiedRecordPanelView](Sources/RillUI/UnifiedRecordPanelView.swift) hosts Collections and Drafts behind one segmented control and one [RecordPanelController](Sources/RillApp/RecordPanelController.swift) lifecycle. Hidden content remains mounted but cannot receive interaction or accessibility focus. Collections keeps Copy, Add to Drafts, and explicit output distinct.
 
+In Collections, a single click selects immediately and a double-click pastes. The Paste button shows ↩. Return or keypad Enter pastes the highlighted record from search or the results list. Only results for the current query can be pasted.
+
 Drafts retains a native checkbox for clipboard collection. Voice collection belongs to the active workflow's output choices, shared by its detail, Fn settings and native menu. Automatic outputs appear on and disabled; optional outputs can all be off. Each choice is stored in the workflow's adjacent state file and reports conflicts without discarding external edits. Explicit new-item and draft dictation use dedicated workflow declarations with a single Record destination.
 
 The single Model services sidebar page groups four service modules. Model identifiers, resources and residency stay inside their owning module. Workflows show their tasks and reasoning levels without connection or credential controls. The item list uses `.listStyle(.inset)` with native selection colors. See [RecordBufferDraftView](Sources/RillUI/RecordBufferDraftView.swift).

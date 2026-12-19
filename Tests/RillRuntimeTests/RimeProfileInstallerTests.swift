@@ -11,8 +11,8 @@ struct RimeProfileInstallerTests {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let installer = RimeProfileInstaller(helperBundle: fixture.helper)
-    let lockPath = fixture.destination.deletingLastPathComponent()
-      .appendingPathComponent("input-method-import.lock").path
+    let lockURL = fixture.destination.deletingLastPathComponent()
+      .appendingPathComponent("input-method-import.lock")
     var inheritedLock: Int32 = -1
     defer { if inheritedLock >= 0 { close(inheritedLock) } }
     do {
@@ -20,19 +20,8 @@ struct RimeProfileInstallerTests {
         importing: nil, to: fixture.destination, application: fixture.application,
         inputMethodIsStopped: {
           if inheritedLock >= 0 { return !firstAttemptFails }
-          var lockInfo = stat()
-          guard lstat(lockPath, &lockInfo) == 0 else { return false }
-          for descriptor in 0..<getdtablesize() {
-            var info = stat()
-            if fstat(descriptor, &info) == 0,
-              info.st_dev == lockInfo.st_dev, info.st_ino == lockInfo.st_ino
-            {
-              // Model a descriptor inherited by another process between fork and exec.
-              inheritedLock = dup(descriptor)
-              return inheritedLock >= 0 && !firstAttemptFails
-            }
-          }
-          return false
+          inheritedLock = (try? duplicateRimeLock(at: lockURL)) ?? -1
+          return inheritedLock >= 0 && !firstAttemptFails
         })
       #expect(!firstAttemptFails)
     } catch RimeProfileImportError.inputMethodRunning {
@@ -366,10 +355,21 @@ struct RimeProfileInstallerTests {
     await #expect(throws: RimeProfileImportError.installationBusy) {
       try await installer.exchangeUpdate(request, canSwap: { true }, validate: { _, _ in }, registration: { _ in Issue.record("Writer still active") })
     }
-    close(engine)
+    RimeEngineLock.release(engine)
+    var inherited: [Int32] = []
+    defer { for fd in inherited { close(fd) } }
     await #expect(throws: RimeProfileImportError.inputMethodRunning) {
-      try await installer.exchangeUpdate(request, canSwap: { false }, validate: { _, _ in }, registration: { _ in Issue.record("Unexpected swap") })
+      try await installer.exchangeUpdate(
+        request,
+        canSwap: {
+          inherited = [RimeEngineLock.startup, .engine].compactMap {
+            try? duplicateRimeLock(at: fixture.destination.appendingPathComponent($0.rawValue))
+          }
+          return false
+        },
+        validate: { _, _ in }, registration: { _ in Issue.record("Unexpected swap") })
     }
+    try #require(inherited.count == 2)
     var versions: [UInt] = []
     await #expect(throws: RimeProfileImportError.deploymentFailed) {
       try await installer.exchangeUpdate(request, canSwap: { true }, validate: { _, _ in }) { url in

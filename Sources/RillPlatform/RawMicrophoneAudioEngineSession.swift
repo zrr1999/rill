@@ -1,5 +1,4 @@
 @preconcurrency import AVFoundation
-import AudioToolbox
 import Foundation
 import OSLog
 
@@ -19,7 +18,7 @@ struct LiveRawMicrophoneAudioEngineSessionFactory:
   }
 }
 
-private final class LiveRawMicrophoneAudioEngineSession:
+final class LiveRawMicrophoneAudioEngineSession:
   AppleVoiceProcessingAudioEngineSession,
   @unchecked Sendable
 {
@@ -28,20 +27,18 @@ private final class LiveRawMicrophoneAudioEngineSession:
     category: "raw-microphone-capture"
   )
 
-  private let engine = AVAudioEngine()
+  private let engine: AVAudioEngine
   private let inputDeviceID: AppleVoiceProcessingInputDeviceID?
   private let configurationReuseState = AppleVoiceProcessingConfigurationReuseState()
   private let tearDownLock = NSLock()
-  private let configurationChangeLock = NSLock()
   private let diagnosticsLock = NSLock()
 
   private var configuredInputFormat: AppleVoiceProcessingIOFormat?
   private var isTapInstalled = false
-  private var configurationChangeObserver: NSObjectProtocol?
-  private var configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
   private var lastDiagnosticsUptime = TimeInterval.zero
 
-  init(inputDeviceID: AppleVoiceProcessingInputDeviceID?) {
+  init(inputDeviceID: AppleVoiceProcessingInputDeviceID?, engine: AVAudioEngine = AVAudioEngine()) {
+    self.engine = engine
     self.inputDeviceID = inputDeviceID
   }
 
@@ -52,9 +49,8 @@ private final class LiveRawMicrophoneAudioEngineSession:
     }
 
     do {
-      try configureInputDeviceIfNeeded()
-      let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+      try MicrophoneInput.selectDevice(inputDeviceID, on: engine.inputNode.audioUnit)
+      guard let inputFormat = MicrophoneInput.format(on: engine.inputNode) else {
         throw AppleVoiceProcessingAudioError.invalidInputFormat
       }
       configuredInputFormat = AppleVoiceProcessingIOFormat(audioFormat: inputFormat)
@@ -71,77 +67,27 @@ private final class LiveRawMicrophoneAudioEngineSession:
     bufferHandler: @escaping @Sendable ([Float]) -> Void,
     failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void
   ) throws {
-    guard configurationReuseState.isConfigured else {
-      throw AppleVoiceProcessingAudioError.engineWasNotConfigured
-    }
-    guard !engine.isRunning else {
-      throw AppleVoiceProcessingAudioError.engineMustBeStopped
-    }
-
-    let inputNode = engine.inputNode
-    let inputFormat = inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-      throw AppleVoiceProcessingAudioError.invalidInputFormat
-    }
+    let (inputNode, inputFormat) = try MicrophoneInput.readyForStart(
+      in: engine, configured: configurationReuseState.isConfigured
+    )
     guard configuredInputFormat?.matches(inputFormat) == true else {
       configurationReuseState.invalidate()
       throw AppleVoiceProcessingAudioError.inputConfigurationChanged
     }
-    guard
-      let outputFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: format.sampleRate,
-        channels: format.channelCount,
-        interleaved: false
-      )
-    else {
-      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
-    }
-    let captureConverter = AppleVoiceProcessingCaptureConverter(outputFormat: outputFormat)
-
-    inputNode.installTap(
-      onBus: 0,
-      bufferSize: format.bufferFrameCount,
-      format: nil
-    ) { [weak self] buffer, _ in
-      do {
-        let conversion = try captureConverter.convert(buffer)
-        if self?.shouldReportDiagnostics(conversion) == true {
-          let diagnostics = conversion.diagnostics
-          let channelRMS = diagnostics.channelRMS
-            .map { String(format: "%.6f", $0) }
-            .joined(separator: ",")
-          Self.logger.debug(
-            "Raw input format=\(diagnostics.inputFormatDescription, privacy: .public) selectedChannel=\(diagnostics.selectedChannel, privacy: .public) channelRMS=[\(channelRMS, privacy: .public)] outputRMS=\(diagnostics.outputRMS, privacy: .public)"
-          )
-        }
-        bufferHandler(conversion.samples)
-      } catch let error as AppleVoiceProcessingAudioError {
-        failureHandler(error)
-      } catch {
-        failureHandler(.audioConversionFailed(error.localizedDescription))
+    let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
+      format: format,
+      bufferHandler: bufferHandler,
+      failureHandler: failureHandler
+    ) { [weak self] conversion in
+      if self?.shouldReportDiagnostics(conversion) == true {
+        conversion.diagnostics.log(to: Self.logger, source: "Raw")
       }
     }
+    inputNode.installTap(onBus: 0, bufferSize: format.bufferFrameCount, format: nil, block: tap)
     isTapInstalled = true
 
     do {
-      configurationChangeLock.withLock {
-        configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-      }
-      configurationChangeObserver = NotificationCenter.default.addObserver(
-        forName: .AVAudioEngineConfigurationChange,
-        object: engine,
-        queue: nil
-      ) { [weak self] _ in
-        guard let self else { return }
-        let shouldFailCapture = self.configurationChangeLock.withLock {
-          self.configurationChangePolicy.observeConfigurationChange()
-        }
-        if shouldFailCapture {
-          self.configurationReuseState.invalidate()
-          failureHandler(.inputConfigurationChanged)
-        }
-      }
+      configurationReuseState.observeChanges(on: engine, failureHandler: failureHandler)
 
       engine.prepare()
       guard inputNode.outputFormat(forBus: 0).isEqual(inputFormat) else {
@@ -154,17 +100,11 @@ private final class LiveRawMicrophoneAudioEngineSession:
 
       var didCommitStableStartedState = false
       for _ in 0..<4 {
-        let observedRevision = configurationChangeLock.withLock {
-          configurationChangePolicy.revision
-        }
+        let observedRevision = configurationReuseState.revision
         guard inputNode.outputFormat(forBus: 0).isEqual(inputFormat) else {
           throw AppleVoiceProcessingAudioError.inputConfigurationChanged
         }
-        didCommitStableStartedState = configurationChangeLock.withLock {
-          configurationChangePolicy.completeStartValidation(
-            ifRevisionMatches: observedRevision
-          )
-        }
+        didCommitStableStartedState = configurationReuseState.completeStartValidation(ifRevisionMatches: observedRevision)
         if didCommitStableStartedState { break }
       }
       guard didCommitStableStartedState else {
@@ -179,25 +119,6 @@ private final class LiveRawMicrophoneAudioEngineSession:
 
   func stop() {
     tearDownEngine(preserveConfiguration: configurationReuseState.isConfigured)
-  }
-
-  private func configureInputDeviceIfNeeded() throws {
-    guard let inputDeviceID else { return }
-    guard let audioUnit = engine.inputNode.audioUnit else {
-      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
-    }
-    var mutableInputDeviceID = inputDeviceID
-    let status = AudioUnitSetProperty(
-      audioUnit,
-      kAudioOutputUnitProperty_CurrentDevice,
-      kAudioUnitScope_Global,
-      0,
-      &mutableInputDeviceID,
-      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
-    )
-    guard status == noErr else {
-      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
-    }
   }
 
   private func shouldReportDiagnostics(
@@ -221,13 +142,7 @@ private final class LiveRawMicrophoneAudioEngineSession:
     tearDownLock.lock()
     defer { tearDownLock.unlock() }
 
-    if let configurationChangeObserver {
-      NotificationCenter.default.removeObserver(configurationChangeObserver)
-      self.configurationChangeObserver = nil
-    }
-    configurationChangeLock.withLock {
-      configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-    }
+    configurationReuseState.stopObserving()
     engine.stop()
     if isTapInstalled {
       engine.inputNode.removeTap(onBus: 0)

@@ -293,7 +293,7 @@ public actor SpeechWorkerSupervisor {
   public func startStreaming(
     _ payload: SpeechWorkerStreamStart
   ) async throws -> SpeechWorkerStreamingSession {
-    try await waitForIdleRetirement()
+    try await waitForReplacement()
     try Task.checkCancellation()
     if payload.mode == .vadAndTranscription {
       try requestActiveRequestPreemptionIfNeeded(incomingPriority: payload.priority)
@@ -350,7 +350,8 @@ public actor SpeechWorkerSupervisor {
         Task { try? await retireIfIdle() }
       }
     }
-    try await waitForIdleRetirement()
+    try await waitForReplacement()
+    try Task.checkCancellation()
     _ = try ensureSession()
     var currentRequest = SpeechWorkerRequest(
       requestID: requestIDGenerator(), generation: generation, payload: payload)
@@ -522,8 +523,12 @@ public actor SpeechWorkerSupervisor {
     try await invalidate(session)
   }
 
-  private func waitForIdleRetirement() async throws {
-    if isRetiringIdleWorker, let retiringSession {
+  private func waitForReplacement() async throws {
+    // A new capture can beat the previous stream's terminal event, or arrive
+    // while its process is already exiting. Both paths join the same teardown.
+    if let session, session.hasCancelledStream {
+      try await invalidate(session)
+    } else if let retiringSession, isRetiringIdleWorker || retiringSession.hasCancelledStream {
       try await finishRetirement(retiringSession)
     }
   }
@@ -667,6 +672,7 @@ private final class SpeechWorkerProcessSession: @unchecked Sendable {
   private var retainedStderr = Data()
   private var terminationTask: Task<Bool, Never>?
   private var handlesAreClosed = false
+  private var streamCancellationRequested = false
   private var unarySinks: [UUID: UnarySink] = [:]
   private var streamingSinks: [UUID: StreamingSink] = [:]
   private var outputPumpTask: Task<Void, Never>?
@@ -674,6 +680,7 @@ private final class SpeechWorkerProcessSession: @unchecked Sendable {
   var processIdentifier: pid_t { process.processIdentifier }
   var isRunning: Bool { process.isRunning }
   var hasActiveStreams: Bool { lock.withLock { !streamingSinks.isEmpty } }
+  var hasCancelledStream: Bool { lock.withLock { streamCancellationRequested } }
 
   var retainedStderrByteCount: Int {
     lock.withLock { retainedStderr.count }
@@ -902,6 +909,13 @@ private final class SpeechWorkerProcessSession: @unchecked Sendable {
       events: events,
       writeFrame: { [weak self] frame in
         guard let self else { throw SpeechWorkerClientError.workerDisconnected }
+        // Cancellation retires this generation. Publish intent synchronously
+        // before another recording can try to attach to the same process.
+        if case .command(.cancel) = frame.body {
+          self.lock.withLock {
+            if self.streamingSinks[frame.sessionID] != nil { self.streamCancellationRequested = true }
+          }
+        }
         let encoded: Data
         do {
           encoded = try SpeechWorkerFrameCodec.encodeCommandLine(frame)

@@ -13,6 +13,54 @@ private let speechWorkerTestRequestID = UUID(
 )!
 
 final class SpeechWorkerSupervisorTests: XCTestCase {
+  func testPauseAwarePreviewBindsOnlyAnActiveAdmittedDictation() throws {
+    var workflow = try XCTUnwrap(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.preservesTranscriptContent })
+    workflow.id = UUID()
+    workflow.titleKey = nil
+    let encoded = try XDGWorkflowFileStore.encode(workflow: workflow, isEnabled: true)
+    let document = try XDGWorkflowFileStore.decode(String(decoding: encoded, as: UTF8.self))
+    let id = UUID()
+    let lifetime = AudioCaptureLifetime(runID: id)
+    let model = MLXAudioModelID.qwen3ASR06BInt8.rawValue
+    var request = AudioCaptureRequest(
+      runID: id, workflow: document.workflow, options: .init(modelID: model, hints: .init(keyterms: [" Swift ", "Swift", "x,y"])),
+      audioLifetime: lifetime)
+    func start(_ request: AudioCaptureRequest) throws -> SpeechWorkerStreamStart {
+      try XCTUnwrap(SpeechWorkerStreamingPreviewService.streamStart(for: request, settings: .init(enabledModelIDs: [model])))
+    }
+    XCTAssertNil(try start(request).recognitionRunID)
+    request.options.allowsPauseSegmentation = true
+    let bound = try start(request)
+    XCTAssertEqual(bound.recognitionRunID, id)
+    XCTAssertEqual(bound.profile, .realtime)
+    XCTAssertEqual(bound.keyterms, ["Swift"])
+    var other = request
+    other.runID = UUID()
+    XCTAssertNil(try start(other).recognitionRunID)
+    for profile in ["realtime", nil] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertEqual(try start(other).recognitionRunID, id)
+    }
+    for profile in ["agent", "subtitle"] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertNil(try start(other).recognitionRunID)
+      XCTAssertTrue(try start(other).keyterms.isEmpty)
+    }
+    other = request
+    other.triggerEvent = WorkflowTriggerEvent(binding: .wakeWord, workflowID: workflow.id, sourceID: "wake-word.qwen-asr")
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.audioLifetime = nil
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.configuration.livePreviewEnabled = false
+    XCTAssertNil(SpeechWorkerStreamingPreviewService.streamStart(for: other, settings: .init(enabledModelIDs: [model])))
+    _ = lifetime.revoke(.captureCancelled)
+    XCTAssertNil(try start(request).recognitionRunID)
+  }
+
   func testFrozenHotwordRunKeepsModelAndAutomaticLanguageDespiteNewSettings() async throws {
     let frozenModel = MLXAudioModelID.qwen3ASR06BInt8.rawValue
     let changedModel = MLXAudioModelID.qwen3ASR17BInt8.rawValue
@@ -782,6 +830,72 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     XCTAssertEqual(result.bestText, "worker result")
     try await retirement
     try await supervisor.shutdown()
+  }
+
+  func testPreviewRestartDoesNotRaceCancellationOrProcessExit() async throws {
+    for acknowledged in [false, true] {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      // Hold the old process at either side of its cancellation reply. A second
+      // start sent to that process cannot complete the replacement stream.
+      let supervisor = makeSupervisor(
+        script: """
+          IFS= read -r frame || exit 0
+          if [ -e "$1/started" ]; then
+            IFS= read -r frame || exit 0
+            cat "$1/completed"
+            while IFS= read -r frame; do :; done
+            exit 0
+          fi
+          trap ': > "$1/retiring"' TERM
+          : > "$1/started"
+          IFS= read -r frame || exit 0
+          if [ -e "$1/cancelled" ]; then cat "$1/cancelled"; fi
+          while :; do :; done
+          """,
+        response: folder.path)
+      let start = SpeechWorkerStreamStart(
+        modelID: MLXAudioModelID.qwen3ASR06BInt8.rawValue, language: nil, keyterms: [],
+        mode: .vadAndTranscription, profile: .realtime, priority: .interactive)
+      do {
+        let original = try await supervisor.startStreaming(start)
+        let oldPID = try await waitForPID(supervisor)
+        let started = folder.appendingPathComponent("started").path
+        await waitUntil { FileManager.default.fileExists(atPath: started) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        if acknowledged {
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 1, sessionID: original.id, sequence: 0,
+            body: .event(.failure(.cancelled)))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("cancelled"))
+        }
+        try original.cancel()
+        if acknowledged {
+          let retiring = folder.appendingPathComponent("retiring").path
+          await waitUntil { FileManager.default.fileExists(atPath: retiring) }
+          XCTAssertTrue(FileManager.default.fileExists(atPath: retiring))
+        }
+        let next = try await supervisor.startStreaming(start)
+        let newPID = try await waitForPID(supervisor)
+        XCTAssertNotEqual(newPID, oldPID)
+        if newPID != oldPID {
+          XCTAssertEqual(Darwin.kill(oldPID, 0), -1)
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 3, sessionID: next.id, sequence: 0,
+            body: .event(.completed(previewText: "next")))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("completed"))
+          try next.finish()
+          var events = [SpeechWorkerStreamEvent]()
+          for try await event in next.events { events.append(event) }
+          XCTAssertEqual(events, [.completed(previewText: "next")])
+        }
+      } catch {
+        try? await supervisor.shutdown()
+        throw error
+      }
+      try await supervisor.shutdown()
+    }
   }
 
   func testIdleRetirementRechecksResidencyAfterStreamFinishes() async throws {

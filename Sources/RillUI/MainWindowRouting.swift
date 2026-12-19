@@ -1,5 +1,8 @@
 import Foundation
+import RillCore
 import SwiftUI
+
+private let decisionModelKeywords = DecisionModel.allCases.map { "\($0.displayName) \($0.rawValue)" }.joined(separator: " ")
 
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
   case permissions
@@ -99,7 +102,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case .speech:
       "speech asr stt mlx qwen model local 语音 识别 模型 本地"
     case .decision:
-      "decision classification scoring jev typesafe cloudflare clef api key token 分类 评分 密钥 排序 润色"
+      "decision classification scoring \(decisionModelKeywords) api key token 分类 评分 密钥 排序 润色"
     case .llm:
       "providers openai deepseek llm api key 语言 大模型 提供商 密钥"
     case .tts:
@@ -159,8 +162,8 @@ public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
   var title: JevText { self == .jevCredential ? .credentialTitle : .polishingTitle }
   var searchKeywords: String {
     switch self {
-    case .jevCredential: "jev typesafe api key credential 密钥 凭据 排序"
-    case .jevPolishing: "jev typesafe polishing prediction 润色 判断 智能整理"
+    case .jevCredential: "\(decisionModelKeywords) api key credential 密钥 凭据 排序"
+    case .jevPolishing: "\(decisionModelKeywords) polishing prediction 润色 判断 智能整理"
     }
   }
 }

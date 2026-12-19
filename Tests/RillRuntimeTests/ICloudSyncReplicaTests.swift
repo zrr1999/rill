@@ -122,16 +122,7 @@ struct ICloudSyncReplicaTests {
     defer { if inherited >= 0 { close(inherited) } }
 
     func holdDescriptor() throws {
-      var lock = stat()
-      let status = lstat(exchange.directory.appendingPathComponent(".rill-exchange-lock").path, &lock)
-      guard status == 0 else { throw CocoaError(.fileReadUnknown) }
-      let existing = (0..<getdtablesize()).first { descriptor in
-        var file = stat()
-        return fstat(descriptor, &file) == 0 && file.st_dev == lock.st_dev && file.st_ino == lock.st_ino
-      }
-      guard let descriptor = existing else { throw CocoaError(.fileNoSuchFile) }
-      inherited = dup(descriptor)
-      guard inherited >= 0 else { throw CocoaError(.fileReadUnknown) }
+      inherited = try duplicateRimeLock(at: exchange.directory.appendingPathComponent(".rill-exchange-lock"))
       #expect(throws: CocoaError(.fileLocking)) { try exchange.withLock {} }
       if actionThrows { throw ActionFailure.stopped }
     }

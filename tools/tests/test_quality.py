@@ -15,6 +15,58 @@ from rill_dev.evaluation import run_data as runs
 
 
 class QualityEvaluationTests(unittest.TestCase):
+    def test_long_form_measures_structure_and_preservation_separately(self):
+        path = evaluation.corpus_path("text-rewrite", {"RILL_REWRITE_LONG_FORM": "1"})
+        cases = json.loads(path.read_text())
+        evaluation.validate_cases(cases, long_form=True)
+        self.assertGreaterEqual(max(len(c["transcript"]) for c in cases), 1000)
+        for case in cases:
+            self.assertGreaterEqual(len("".join(case["transcript"].split())), 80)
+            checks = evaluation.long_form_checks(case, case["transcript"])
+            self.assertTrue(checks["literals"] and checks["meaning_units"])
+            self.assertFalse(checks["paragraphs"] or checks["disfluencies_removed"])
+        case = cases[0]
+        raw = self.raw("text-rewrite", [case])
+        rows = raw["observations"]["observations"]
+        for row in rows:
+            row.pop("matchesExpectedContent")
+            row["output"] = (
+                "先把预览版发给小林。今天不要发布正式版。除非小林明确说测试通过，否则也不要发下载链接。\n\n明天下午可能改到线上。请问小周，如果他没空我自己问。"
+            )
+        rows[0]["output"] = rows[0]["output"].replace("不要发布", "要发布")
+        rows[1]["output"] = rows[1]["output"].replace("小周", "小王")
+        rows[2]["fallback"] = True
+        quality, performance = evaluation.reports(
+            "text-rewrite", raw, [case], {}, True, long_form=True
+        )
+        self.assertEqual(quality["decision"], "not_assessed")
+        self.assertEqual(quality["quality"]["ordinary"]["rubric_matches"], 3)
+        contextual = quality["quality"]["contextual"]
+        self.assertEqual(contextual["rubric_matches"], 0)
+        self.assertEqual(contextual["literals"], 1)
+        self.assertEqual(contextual["meaning_units"], 1)
+        self.assertEqual(contextual["paragraphs"], 2)
+        self.assertEqual(performance["measurements"]["ordinary"]["n"], 3)
+        self.assertEqual(
+            performance["measurements_by_category"]["ordinary"]["handoff"],
+            {"n": 3, "p50_ms": 100, "p95_ms": 100},
+        )
+        self.assertNotIn("小林", json.dumps([quality, performance], ensure_ascii=False))
+
+    def test_long_form_rejects_invalid_rubrics_before_live_calls(self):
+        path = evaluation.corpus_path("text-rewrite", {"RILL_REWRITE_LONG_FORM": "1"})
+        case = json.loads(path.read_text())[0]
+        for change in (
+            {"meaning_units": [[]]},
+            {"meaning_units": [["unknown"]]},
+            {"min_paragraphs": 1},
+            {"disfluencies": ["missing"]},
+        ):
+            with self.assertRaises(ValueError):
+                evaluation.validate_cases([dict(case, **change)], long_form=True)
+        with self.assertRaises(ValueError):
+            evaluation.run_llm("vocabulary-correction", Path("unused"), long_form=True)
+
     def test_fixed_corpora_keep_their_existing_contracts(self):
         for suite in evaluation.SUITES:
             cases = json.loads(evaluation.corpus_path(suite, {}).read_text())
@@ -23,11 +75,11 @@ class QualityEvaluationTests(unittest.TestCase):
             self.assertEqual(len({case["id"] for case in cases}), len(cases))
             self.assertTrue(all(isinstance(case["expected"], str) for case in cases))
             self.assertTrue(all(len(case["transcript"].encode()) < 1000 for case in cases))
-            if suite != "text-rewrite":
-                self.assertEqual(len(cases), 40)
             if suite == "context-correction":
+                self.assertEqual(len(cases), 40)
                 self.assertTrue(all(len(case["screenText"].encode()) < 1000 for case in cases))
             if suite == "vocabulary-correction":
+                self.assertEqual(len(cases), 49)
                 self.assertEqual(
                     {case["category"] for case in cases},
                     {

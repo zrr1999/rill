@@ -6,7 +6,7 @@ import XCTest
 final class TextInjectionEngineTests: XCTestCase {
   func testPasteDiagnosticsPreserveRunIdentityAndSeparateDispatchFromRestore() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writeSnapshot(SystemClipboardSnapshot(plainText: "original", changeCount: 0))
+    try await pasteboard.writeSnapshot(SystemClipboardSnapshot(plainText: "original", changeCount: 0))
     let probe = TextInjectionDiagnosticProbe()
     let runID = UUID()
     let engine = TextInjectionEngine(
@@ -95,7 +95,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testProtectedClipboardKeyboardFallbackRestoresAndVerifiesTarget() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writeSnapshot(
+    try await pasteboard.writeSnapshot(
       SystemClipboardSnapshot(
         plainText: "protected clipboard",
         changeCount: 0,
@@ -221,7 +221,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testClipboardPasteReverifiesTargetAndRestoresClipboardOnFocusDrift() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let targetIdentity = TextInjectionEngine.FocusIdentity(
       bundleIdentifier: "com.example.target",
       processIdentifier: 42
@@ -317,16 +317,17 @@ final class TextInjectionEngineTests: XCTestCase {
     XCTAssertTrue(sentChunks.isEmpty)
   }
 
-  func testClipboardChangeInPrewriteWindowFailsClosedWithoutOverwriteOrRestore() async {
+  func testClipboardChangeInPrewriteWindowFailsClosedWithoutOverwriteOrRestore() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("authorized baseline")
+    try await pasteboard.writePlainText("authorized baseline")
     let paste = TextInjectionPasteProbe()
     let engine = TextInjectionEngine(
       pasteboard: pasteboard,
       accessibilityChecker: { true },
       diagnosticReporter: { event in
         guard event.event == "clipboard.inject.text.prepare" else { return }
-        _ = await pasteboard.writePlainText("external winner")
+        let change = try? await pasteboard.writePlainText("external winner")
+        XCTAssertNotNil(change)
       },
       pasteCommandSender: {
         await paste.send()
@@ -350,7 +351,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testProtectedClipboardChangeInPrewriteWindowFallsBackWithoutOverwrite() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("authorized baseline")
+    try await pasteboard.writePlainText("authorized baseline")
     let paste = TextInjectionPasteProbe()
     let keyboard = TextInjectionKeyboardProbe()
     let engine = TextInjectionEngine(
@@ -358,13 +359,9 @@ final class TextInjectionEngineTests: XCTestCase {
       accessibilityChecker: { true },
       diagnosticReporter: { event in
         guard event.event == "clipboard.inject.text.prepare" else { return }
-        _ = await pasteboard.writeSnapshot(
-          SystemClipboardSnapshot(
-            plainText: "protected winner",
-            changeCount: 0,
-            protections: [.concealed]
-          )
-        )
+        let winner = SystemClipboardSnapshot(plainText: "protected winner", changeCount: 0, protections: [.concealed])
+        let change = try? await pasteboard.writeSnapshot(winner)
+        XCTAssertNotNil(change)
       },
       pasteCommandSender: {
         await paste.send()
@@ -386,16 +383,17 @@ final class TextInjectionEngineTests: XCTestCase {
     XCTAssertEqual(keyboardChunks.count, 1)
   }
 
-  func testRichClipboardChangeInPrewriteWindowFailsClosedWithoutOverwrite() async {
+  func testRichClipboardChangeInPrewriteWindowFailsClosedWithoutOverwrite() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("authorized baseline")
+    try await pasteboard.writePlainText("authorized baseline")
     let paste = TextInjectionPasteProbe()
     let engine = TextInjectionEngine(
       pasteboard: pasteboard,
       accessibilityChecker: { true },
       diagnosticReporter: { event in
         guard event.event == "clipboard.inject.snapshot.prepare" else { return }
-        _ = await pasteboard.writePlainText("external rich winner")
+        let change = try? await pasteboard.writePlainText("external rich winner")
+        XCTAssertNotNil(change)
       },
       pasteCommandSender: {
         await paste.send()
@@ -425,7 +423,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testFailedPlainTextPasteRestoresOriginalClipboard() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let engine = TextInjectionEngine(
       pasteboard: pasteboard,
       accessibilityChecker: { true },
@@ -478,7 +476,7 @@ final class TextInjectionEngineTests: XCTestCase {
   func testSuccessfulDeliveryWithRestoreWriteFailureReturnsNonRetryableFixedError() async throws {
     let runID = UUID()
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let diagnostics = TextInjectionDiagnosticProbe()
     let paste = TextInjectionPasteProbe()
     let payloadCanary = "delivered-payload-canary"
@@ -560,7 +558,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testRestoreWriteFailureRetriesWithoutRepeatingDeliveredPaste() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let paste = TextInjectionPasteProbe()
     let restore = TextInjectionRestoreProbe()
     let engine = TextInjectionEngine(
@@ -570,9 +568,7 @@ final class TextInjectionEngineTests: XCTestCase {
       temporaryClipboardRestorer: { transaction, expectedChangeCount in
         let attempt = await restore.begin(expectedChangeCount: expectedChangeCount)
         if attempt == 1 {
-          let retryChangeCount = await pasteboard.writePlainText("partial restore")
-          await restore.recordRetryChangeCount(retryChangeCount)
-          return .writeFailed(retryChangeCount: retryChangeCount)
+          return await Self.partialRestore(on: pasteboard, probe: restore)
         }
         return await pasteboard.restore(
           transaction,
@@ -597,7 +593,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testRestoreRetryNeverOverwritesExternalClipboardWinner() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let paste = TextInjectionPasteProbe()
     let restore = TextInjectionRestoreProbe()
     let engine = TextInjectionEngine(
@@ -607,11 +603,10 @@ final class TextInjectionEngineTests: XCTestCase {
       temporaryClipboardRestorer: { transaction, expectedChangeCount in
         let attempt = await restore.begin(expectedChangeCount: expectedChangeCount)
         if attempt == 1 {
-          let retryChangeCount = await pasteboard.writePlainText("partial restore")
-          await restore.recordRetryChangeCount(retryChangeCount)
-          return .writeFailed(retryChangeCount: retryChangeCount)
+          return await Self.partialRestore(on: pasteboard, probe: restore)
         }
-        _ = await pasteboard.writePlainText("external winner")
+        let change = try? await pasteboard.writePlainText("external winner")
+        XCTAssertNotNil(change)
         return await pasteboard.restore(
           transaction,
           ifChangeCountIs: expectedChangeCount
@@ -631,7 +626,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testApplicationShutdownDrainsPendingArchiveWithoutRepeatingDelivery() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let paste = TextInjectionPasteProbe()
     let restoreFailures = TextInjectionRestoreFailureBudget(count: 3)
     let engine = TextInjectionEngine(
@@ -640,8 +635,7 @@ final class TextInjectionEngineTests: XCTestCase {
       pasteCommandSender: { await paste.send() },
       temporaryClipboardRestorer: { transaction, expectedChangeCount in
         if await restoreFailures.consumeFailure() {
-          let retryChangeCount = await pasteboard.writePlainText("partial restore")
-          return .writeFailed(retryChangeCount: retryChangeCount)
+          return await Self.partialRestore(on: pasteboard)
         }
         return await pasteboard.restore(
           transaction,
@@ -676,7 +670,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testSuccessfulDeliveryPreservesExternalClipboardWinner() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let diagnostics = TextInjectionDiagnosticProbe()
     let paste = TextInjectionPasteProbe()
     let engine = TextInjectionEngine(
@@ -687,7 +681,8 @@ final class TextInjectionEngineTests: XCTestCase {
       },
       pasteCommandSender: {
         _ = await paste.send()
-        _ = await pasteboard.writePlainText("external winner")
+        let change = try? await pasteboard.writePlainText("external winner")
+        XCTAssertNotNil(change)
         return true
       }
     )
@@ -741,7 +736,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testExternalClipboardChangeDuringFailureIsNeverOverwritten() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let diagnostics = TextInjectionDiagnosticProbe()
     let engine = TextInjectionEngine(
       pasteboard: pasteboard,
@@ -750,7 +745,8 @@ final class TextInjectionEngineTests: XCTestCase {
         await diagnostics.record(event)
       },
       pasteCommandSender: {
-        _ = await pasteboard.writePlainText("user copied while paste was pending")
+        let change = try? await pasteboard.writePlainText("user copied while paste was pending")
+        XCTAssertNotNil(change)
         return false
       }
     )
@@ -809,7 +805,7 @@ final class TextInjectionEngineTests: XCTestCase {
 
   func testConcurrentTemporaryInjectionIsRejectedWithoutTouchingClipboard() async throws {
     let pasteboard = await makePasteboard()
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let engine = TextInjectionEngine(
       pasteboard: pasteboard,
       accessibilityChecker: { true },
@@ -838,19 +834,39 @@ final class TextInjectionEngineTests: XCTestCase {
     XCTAssertEqual(restored.plainText, "original clipboard")
   }
 
+  private static func partialRestore(
+    on pasteboard: SystemClipboardPort, probe: TextInjectionRestoreProbe? = nil
+  ) async -> SystemClipboardPort.TemporaryRestoreOutcome {
+    do {
+      let count = try await pasteboard.writePlainText("partial restore")
+      await probe?.recordRetryChangeCount(count)
+      return .writeFailed(retryChangeCount: count)
+    } catch {
+      XCTFail("Could not write the partial restore: \(error)")
+      return .skippedChangeCount
+    }
+  }
+
+  private func privateBoardName() -> String {
+    let name = "dev.rill.tests.\(UUID().uuidString)"
+    addTeardownBlock {
+      await MainActor.run { NSPasteboard(name: .init(name)).releaseGlobally() }
+    }
+    return name
+  }
+
   private func makePasteboard() async -> SystemClipboardPort {
-    await MainActor.run {
-      let systemPasteboard = NSPasteboard(
-        name: NSPasteboard.Name("dev.rill.tests.\(UUID().uuidString)")
-      )
+    let name = privateBoardName()
+    return await MainActor.run {
+      let systemPasteboard = NSPasteboard(name: .init(name))
       systemPasteboard.clearContents()
       return SystemClipboardPort(pasteboard: systemPasteboard)
     }
   }
 
   private func makeLosslessPasteboard() async -> LosslessPasteboardFixture {
-    await MainActor.run {
-      let name = "dev.rill.tests.\(UUID().uuidString)"
+    let name = privateBoardName()
+    return await MainActor.run {
       let systemPasteboard = NSPasteboard(name: .init(name))
       let firstItem = NSPasteboardItem()
       firstItem.setData(Data("{\\rtf1 original}".utf8), forType: .rtf)

@@ -44,8 +44,14 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
   the Record back to the system clipboard counts as another copy and does not
   increment the use count. Delivery routing uses highest priority, then stable
   rule ID, and retains the rule's ordered collection list.
-- A successful delivery consumes only the leased origin membership. A failed
-  delivery releases the lease and records only a closed failure code.
+- After a payload read, the store rechecks that list in order. The first
+  eligible collection and its current selection policy determine the lease.
+  A request for a specific Record must still match the selected membership.
+  Cancellation during the read leaves the membership available.
+- The lease captures the consumption policy when the store grants it.
+  Successful delivery consumes only the leased membership when that policy
+  calls for consumption. A failed delivery releases the lease and records
+  only a closed failure code.
 - Workflow execution history remains `WorkflowResultRecord` plus
   `WorkflowRunReceipt`; Record delivery does not create a second timeline.
 - Collection membership events are published only after the graph commit and
@@ -56,6 +62,13 @@ Rill is a local-first Record flow and Record routing system. The system clipboar
 ## System clipboard boundary
 
 Native copy, cut, and paste remain owned by the foreground application. Rill asynchronously reads clipboard changes and records permitted content. Collection previews, capture controls, privacy changes, and shutdown never write back to the clipboard. The capture port exposes reads only; the global input tap has no native paste interception or replay path.
+
+AppKit can return the same pasteboard object when a second caller opens it by name.
+A promised representation holds exclusive access to that board until the provider
+returns, even when the caller has timed out or cancelled. Other boards remain
+available. A waiting write rechecks the change count before replacing anything.
+A vault copy requires the current foreground authorization and fails immediately
+if the board is busy.
 
 After the existing capture exclusions, a local format check routes suspected secrets before Record ingestion. Regular history uses the unchanged Record path. Never save discards the whole copy. Vault (the default) releases the provisional buffer reservation and queues only text and source metadata. No Record, collection membership, workflow event, search document or sync item is created. A handling-mode change across the payload read discards the capture.
 

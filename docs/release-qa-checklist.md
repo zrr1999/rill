@@ -186,6 +186,28 @@ Run each case with the Simplified Chinese and US input sources and with at least
 - [ ] Text is never delivered after the target App, PID, or secure-input state
       changes.
 
+### Long dictation at natural pauses
+
+Before merging automatic segmentation, use the candidate with local Qwen,
+realtime preview and Smart Cleanup. Hold physical Fn in an empty local editor.
+Use only consented speech and a provider approved for that material.
+
+- [ ] Start with a short phrase, then dictate for 45–60 seconds. After 20–25
+      seconds, pause for a second mid-sentence, then continue. Include a product
+      name, a draft release, a number, a negation and a conditional correction
+      across a pause. Check preview continuity, the final syllable and a single
+      paste into the original editor. For a successful split, confirm
+      `provider.openai.rewrite.started` reports `provider.segment_count` above
+      one. Compare the delivered meaning with the audio.
+- [ ] Repeat without a clear pause and with plain transcription. Check the
+      full recording is recognized without duplicated or missing text. Verify
+      one more short utterance after cancelling during a long recording.
+      No cancelled text should appear in either result.
+- [ ] Pair the same authorized recordings in both [ASR replay modes](asr-evaluation.md#长录音停顿分段对照).
+      Review errors at each boundary and compare worker latency separately
+      from physical Fn release through save and paste. Record model, hardware,
+      workflow, results and any remaining gaps without attaching private audio.
+
 ## Clipboard capture control
 
 Run this pass with pre-existing Clipboard history so disabling automatic capture cannot be confused with deleting stored content.

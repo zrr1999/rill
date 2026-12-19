@@ -519,16 +519,15 @@ public struct PrivacyRunGate: Sendable {
       contextProvider: contextProvider,
       workflow: workflow
     )
-    var recognitionOptions = try await recognitionOptionsProvider(
+    let recognitionOptions = try await recognitionOptionsProvider(
       workflow,
       capture.authorizedContext
     )
-    let preparedRecognition: PreparedRecognitionContext?
+    var preparedRecognition: PreparedRecognitionContext?
     if let audioLifetime {
       preparedRecognition = try await prepareLiveRecognition(
         runID, workflow, capture.authorizedContext, recognitionOptions, audioLifetime
       )
-      if let preparedRecognition { recognitionOptions = preparedRecognition.options }
     } else {
       preparedRecognition = nil
     }
@@ -546,8 +545,18 @@ public struct PrivacyRunGate: Sendable {
     let contextPreparation: RunContextPreparation?
     if let audioLifetime {
       contextPreparation = try await prepareCorrectionContext(
-        runID, workflow, capture.authorizedContext, recognitionOptions, preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
+        runID, workflow, capture.authorizedContext, preparedRecognition?.options ?? recognitionOptions,
+        preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
       try Task.checkCancellation()
+      // A conditional rewrite might not run. Defer terms only to an admitted, unconditional cleanup.
+      if let prepared = preparedRecognition,
+        workflow.plan.process.steps.contains(where: {
+          $0.kind == .llmRewrite && $0.preservesContent && gate.modelSnapshot?.skippedStepIDs.contains($0.id) != true
+        })
+      {
+        let hints = contextPreparation?.recognitionHints(excludingReferenceTermsFrom: prepared.options.hints) ?? prepared.options.hints
+        preparedRecognition = prepared.preparingDictation(with: hints)
+      }
     } else {
       contextPreparation = nil
     }
@@ -558,7 +567,7 @@ public struct PrivacyRunGate: Sendable {
         workflow: workflow,
         sourcePrivacyContext: capture.sourcePrivacyContext,
         authorizedContext: capture.authorizedContext,
-        recognitionOptions: recognitionOptions,
+        recognitionOptions: preparedRecognition?.options ?? recognitionOptions,
         policySettings: finalPolicy.settings,
         decision: finalPolicy.decision,
         processingDestinations: finalPolicy.processingDestinations,
