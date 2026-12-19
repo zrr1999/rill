@@ -70,7 +70,7 @@ final class ContextMemoryController {
     self.settings = settings
     let revision = mutationRevision
     // The context settings read can finish before the provider and its credential are published.
-    await model?.waitForInitialVoiceConfiguration()
+    await model?.waitForInitialSettings()
     try Task.checkCancellation()
     guard !isShuttingDown, revision == mutationRevision else { return false }
     guard settings.screenContextEnabled || settings.memoryEnabled || settings.vocabularyCorrectionEnabled,

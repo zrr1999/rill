@@ -15,7 +15,8 @@ import RillKnowledge
 @MainActor
 struct ContextMemoryControllerTests {
   enum Startup: CaseIterable {
-    case matching, changedCredential, changedModel, missingCredential, missingPrivacy, revoked, unknownFocus, otherWorkflow, shutdown
+    case matching, disabled, noConsent, changedProvider, changedCredential, changedModel, missingCredential, missingPrivacy
+    case revoked, unknownFocus, otherWorkflow, shutdown
   }
 
   @Test(arguments: Startup.allCases)
@@ -26,17 +27,21 @@ struct ContextMemoryControllerTests {
     let store = try SQLitePersistenceStore(databaseURL: directory.appendingPathComponent("rill.sqlite"), localDataProtector: protector)
     let workflow = try #require(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.titleKey == .smartCleanup })
     var saved = ContextFeatureSettings()
-    saved.screenContextEnabled = true
-    saved.memoryEnabled = true
-    saved.vocabularyCorrectionEnabled = true
+    saved.screenContextEnabled = scenario != .disabled
+    saved.memoryEnabled = scenario != .disabled
+    saved.vocabularyCorrectionEnabled = scenario != .disabled
     saved.authorizedWorkflowIDs = [scenario == .otherWorkflow ? UUID() : workflow.id]
-    saved.providerFingerprint = ContextProviderIdentity.fingerprint(
-      .init(
-        apiKey: scenario == .changedCredential ? "previous" : "fixture",
-        baseURL: LLMTextProcessing.deepSeekBaseURL, model: scenario == .changedModel ? "deepseek-v4-pro" : LLMTextProcessing.deepSeekModel))
+    if scenario != .noConsent {
+      saved.providerFingerprint = ContextProviderIdentity.fingerprint(
+        .init(
+          apiKey: scenario == .changedCredential ? "previous" : "fixture",
+          baseURL: scenario == .changedProvider ? "https://previous.invalid/v1" : LLMTextProcessing.deepSeekBaseURL,
+          model: scenario == .changedModel ? "deepseek-v4-pro" : LLMTextProcessing.deepSeekModel))
+    }
     let encoded = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
     try await store.setStringsAtomically([
       .contextFeatureSettings: encoded, .openAIBaseURL: LLMTextProcessing.deepSeekBaseURL, .openAIModel: LLMTextProcessing.deepSeekModel,
+      .privacyClipboardSecretHandling: scenario == .missingPrivacy ? "invalid" : "ignore",
     ])
     let credentials = DeferredCredentialStore(value: scenario == .missingCredential ? nil : "fixture")
     let model = makeModel(store: store, credentials: credentials)
@@ -45,13 +50,14 @@ struct ContextMemoryControllerTests {
     let controller = ContextMemoryController(
       repository: store, history: store, settingsStore: store,
       providerSettings: { try source.currentSettings() },
-      privacySettings: .init(initialSettings: scenario == .missingPrivacy ? nil : .init()), capture: capture)
+      privacySettings: model.privacySettingsSource, capture: capture)
     controller.attach(model)
     let memory = try #require(model.contextMemory)
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
     while memory.settings != saved && ContinuousClock.now < deadline { await Task.yield() }
     #expect(memory.settings == saved)
     #expect(model.settings.isLoading)
+    #expect(!model.privacySettingsSource.hasAvailableSettings)
     #expect(!memory.isAuthorized)
     if scenario == .shutdown {
       async let stopping: Void = controller.shutdown()
@@ -64,8 +70,7 @@ struct ContextMemoryControllerTests {
     if scenario == .revoked { memory.invalidateAuthorization() }
     credentials.release()
     await model.waitForInitialVoiceConfiguration()
-    while memory.isLoading && ContinuousClock.now < deadline { await Task.yield() }
-    #expect(!memory.isLoading)
+    #expect(model.privacySettingsSource.hasAvailableSettings == (scenario != .missingPrivacy))
     #expect(memory.isAuthorized == [.matching, .unknownFocus, .otherWorkflow].contains(scenario))
     #expect(memory.error == nil)
     let runID = UUID()
@@ -232,7 +237,7 @@ struct ContextMemoryControllerTests {
     return makeAppModelForTesting(
       workflows: [], eventBus: bus, sessionCoordinator: coordinator,
       outputActionRegistry: actions, candidateResolver: resolver, settingsStore: store, credentialStore: credentials,
-      loadsPersistentSettingsOnInitialization: store != nil,
+      privacySettingsSource: .init(), loadsPersistentSettingsOnInitialization: store != nil,
       writeClipboardTextAction: { _ in }, deliverNextRecordAction: {},
       permissionSnapshot: .init(accessibility: .granted, microphone: .granted),
       refreshPermissionsAction: {}, requestAccessibilityAction: {}, requestMicrophoneAction: {},

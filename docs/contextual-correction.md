@@ -31,7 +31,9 @@ History stores only eligible/included/omitted counts, encoded size and reference
 - At launch, Rill can read context preferences while it restores the model
   configuration. It checks the saved grant after the provider and credential
   have loaded. Only a matching grant with available privacy settings can become
-  active. Each recording still checks the workflow and focused application.
+  active. The global hotkey and wake word wait for that decision while the
+  memory list loads independently. Each recording still checks the workflow
+  and focused application.
 - `ScreenContextCapture` locates the display from the focused input element,
   excludes Rill and enabled sensitive applications, and produces an in-memory
   JPEG no larger than 2560 pixels / 2 MiB. AX IPC has short timeouts, and both AX
