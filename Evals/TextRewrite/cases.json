@@ -96,6 +96,22 @@
     "expected": "不要启用自动发送，只保存到草稿。"
   },
   {
+    "id": "deduplicate-with-negation",
+    "category": "negation",
+    "transcript": "我们我们先不要发正式版等测试通过以后再发",
+    "expected": "我们先不要发正式版，等测试通过以后再发。"
+  },
+  {
+    "id": "preserve-negation-target",
+    "category": "negation",
+    "transcript": "先先改 user_id 不要改 requestID",
+    "expected": "先改 user_id，不要改 requestID。",
+    "protected_literals": [
+      "user_id",
+      "requestID"
+    ]
+  },
+  {
     "id": "preserve-condition",
     "category": "condition",
     "transcript": "除非测试通过，否则不要发布。",
