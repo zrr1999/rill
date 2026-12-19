@@ -77,9 +77,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install locked development tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.4"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -118,9 +118,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install locked development tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.4"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -141,7 +141,7 @@ jobs:
         id: cache-key
         env:
           CACHE_PREFIX: swift-v2-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{
-            hashFiles('Package.swift', 'Package.resolved', 'scripts/build_driver.py', 'scripts/file_input.py') }}-
+            hashFiles('Package.swift', 'Package.resolved', 'scripts/build_driver.py', 'scripts/file_io.py') }}-
           CHECKOUT_SHA: ${{ github.sha }}
         run: |
           echo "prefix=$CACHE_PREFIX" >> "$GITHUB_OUTPUT"
@@ -183,12 +183,12 @@ jobs:
 
       - name: Show toolchain versions
         run: |
-          uv --version
+          source scripts/stage_report.sh
+          verify_uv_toolchain
           swift --version
           sw_vers
           xcodebuild -version
           grep -F '.macOS(.v26)' Package.swift
-          uv run --quiet --no-project --python '>=3.11' python --version
 
       - name: Check Swift module boundaries and script behavior
         if: ${{ matrix.lane == 'tests' }}
@@ -296,9 +296,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.4"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -356,9 +356,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install locked development tools
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.4"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

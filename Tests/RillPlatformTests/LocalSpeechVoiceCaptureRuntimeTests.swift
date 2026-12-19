@@ -7,22 +7,20 @@ import XCTest
 
 final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testPermissionDenialFailsBeforeStartingAudioSource() async {
-    let source = TestLocalSpeechAudioCaptureSource()
-    let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { false },
-      sourceFactory: { source }
-    )
-
-    do {
-      try await runtime.startCapture(request: makeLocalSpeechRequest())
-      XCTFail("Expected microphone permission denial.")
-    } catch {
-      XCTAssertEqual(
-        error as? RealtimeAudioCaptureService.CaptureError,
-        .microphonePermissionDenied
+    for status in [AVAuthorizationStatus.notDetermined, .restricted, .denied] {
+      let source = TestLocalSpeechAudioCaptureSource()
+      let runtime = LocalSpeechVoiceCaptureRuntime(
+        permissionCheck: { PermissionGate.microphonePermission(for: status) == .granted },
+        sourceFactory: { source }
       )
+      do {
+        try await runtime.startCapture(request: makeLocalSpeechRequest())
+        XCTFail("Expected microphone permission denial.")
+      } catch {
+        XCTAssertEqual(error as? RealtimeAudioCaptureService.CaptureError, .microphonePermissionDenied)
+      }
+      XCTAssertEqual(source.startCount, 0)
     }
-    XCTAssertEqual(source.startCount, 0)
   }
 
   func testCancellationDuringPermissionAwaitCannotStartOrReplaceNewCapture() async throws {
@@ -30,7 +28,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let snapshots = LocalSpeechSnapshotProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { await permissionGate.requestPermission() },
+      permissionCheck: { await permissionGate.requestPermission() },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) }
     )
@@ -96,7 +94,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let runID = UUID()
     let outputURL = makeLocalSpeechOutputURL(runID: runID)
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { fileURL, _ in
         try Data("partial".utf8).write(to: fileURL)
@@ -125,7 +123,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let snapshots = LocalSpeechSnapshotProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) }
     )
@@ -189,7 +187,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .none
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -240,7 +238,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       finishResult: .success("你好 world final")
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in preview },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -295,7 +293,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       fileURL: makeLocalSpeechOutputURL(runID: runID),
       failure: .none, onFinalize: { sealed.fulfill() })
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true }, sourceFactory: { source },
+      permissionCheck: { true }, sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       streamingPreviewSessionFactory: { _ in preview }
     )
@@ -336,7 +334,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       results: [.success("实时预览")]
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in
         await previewFactoryGate.waitForSession()
@@ -455,7 +453,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let snapshots = LocalSpeechSnapshotProbe()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.failure])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in preview },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -483,7 +481,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testLegacyStreamingAliasStillRecordsWhenPreviewIsUnavailable() async throws {
     let source = TestLocalSpeechAudioCaptureSource()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in nil }
     )
@@ -513,7 +511,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       .failure,
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       streamingPreviewSessionFactory: { _ in preview },
@@ -567,7 +565,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let factoryProbe = LocalSpeechWriterFactoryProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { fileURL, frameLimit in
         factoryProbe.record(frameLimit: frameLimit)
@@ -602,7 +600,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       ),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { threshold in
         thresholdProbe.record(threshold)
@@ -660,7 +658,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       ),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -719,7 +717,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let speechStarted = LocalSpeechCallbackCounter()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
@@ -761,7 +759,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testStreamFailureBeforeFirstBufferFailsTypedAndStopsSource() async throws {
     let source = TestLocalSpeechAudioCaptureSource()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source }
     )
     let request = makeLocalSpeechRequest()
@@ -795,7 +793,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .append
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       cleanupOwner: cleanupOwner
@@ -831,7 +829,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let raceGate = LocalSpeechStartupRaceGate()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) },
       unexpectedTerminationHandler: {
@@ -894,7 +892,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       liveUpdateHandler: { await snapshots.append($0) },
@@ -952,7 +950,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       unexpectedTerminationHandler: {
@@ -1005,7 +1003,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let sleeper = ManualLocalSpeechPCMInactivitySleeper()
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       pcmInactivityTimeout: .seconds(2),
       pcmInactivitySleep: { _ in await sleeper.sleep() },
@@ -1049,7 +1047,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .finalize
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       cleanupOwner: cleanupOwner
@@ -1082,7 +1080,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       unexpectedTerminationHandler: {
         await unexpectedTermination.record()
@@ -1139,7 +1137,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       .observations(Self.silenceObservations(count: 117)),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector }
     )
@@ -1181,7 +1179,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let runID = UUID()
     let outputURL = makeLocalSpeechOutputURL(runID: runID)
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       readinessSleep: { _ in await timeoutGate.wait() }
     )
@@ -1215,7 +1213,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       policy: .shortDictation
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in
         throw TestLocalSpeechFailure.voiceActivity
@@ -1252,7 +1250,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       unexpectedTerminationHandler: {

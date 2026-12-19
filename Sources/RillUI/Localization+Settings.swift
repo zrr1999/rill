@@ -59,7 +59,7 @@ extension L10n {
       case .decision: .settingsSummaryDecision
       case .llm: .settingsSummaryLLM
       case .tts: .settingsSummaryTTS
-      case .input: .settingsSummaryInput
+      case .input, .inputMethod: .settingsSummaryInput
       case .voiceAssistant: .settingsSummaryVoiceAssistant
       case .recordPanel: .settingsSummaryRecordPanel
       case .vocabulary: .settingsSummaryVocabulary
@@ -243,6 +243,13 @@ extension L10n {
 }
 
 enum SettingsTextKey: String, CaseIterable, Sendable {
+  case settingsUpdateChannel
+  case settingsUpdateCheck
+  case settingsUpdateDescription
+  case settingsUpdateDownload
+  case settingsUpdateNightly
+  case settingsUpdateStable
+  case settingsUpdates
   case settingsAssistantSetupIncomplete
   case settingsAssistantSetupReady
   case settingsConfigureVerifyLLM

@@ -1,7 +1,30 @@
+import Foundation
 import Testing
 @testable import RillProviders
 
 struct CleanupContentGuardTests {
+  @Test func longFormDistinguishesSpokenTransitionsFromCountsAndUnits() {
+    let source = "关于导入这一块的话，先导入一个文件，保留一份副本。还有一个问题就是，延迟不能超过一秒。"
+    let edited = "先导入一个文件，保留一份副本。延迟不能超过一秒。"
+    #expect(CleanupContentGuard.accepts(transcript: source, proposed: edited, longForm: true))
+    #expect(!CleanupContentGuard.accepts(transcript: source, proposed: edited))
+    for unit in ["个", "份", "秒"] {
+      let changed = edited.replacingOccurrences(of: "一" + unit, with: "两" + unit)
+      #expect(!CleanupContentGuard.accepts(transcript: source, proposed: changed, longForm: true))
+    }
+    for amount in ["预算一块", "一块钱", "总计一个", "第一个"] {
+      #expect(!CleanupContentGuard.accepts(transcript: "先核对" + amount, proposed: "先核对。", longForm: true))
+    }
+  }
+
+  @Test func longFormRejectsLostNegationAndLiteralChanges() {
+    let source = "先不要发布。预算500元，调用getUser，参考 https://example.org/a"
+    for (literal, change) in [("不要", ""), ("500", "5000"), ("getUser", "getUsers"), ("/a", "/b")] {
+      let changed = source.replacingOccurrences(of: literal, with: change)
+      #expect(!CleanupContentGuard.accepts(transcript: source, proposed: changed, longForm: true))
+    }
+  }
+
   @Test(arguments: ["ms", "MiB", "%", "元"])
   func formattingPreservesEachQuantityAndChangingEitherValueIsRejected(unit: String) {
     for value in 0..<32 {

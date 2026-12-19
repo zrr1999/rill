@@ -9,7 +9,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
-import json
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
@@ -21,25 +20,22 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
+from file_io import read_json, sha256
+
 ROOT = Path(__file__).resolve().parent.parent
-RIME_MANIFEST = json.loads((ROOT / "scripts/rime_runtime_manifest.json").read_text())
+RIME_MANIFEST = read_json(ROOT / "scripts/rime_runtime_manifest.json")
 DATA_MANIFEST_PATH = ROOT / "scripts/input_method_data_manifest.json"
-DATA_MANIFEST = json.loads(DATA_MANIFEST_PATH.read_text())
+DATA_MANIFEST = read_json(DATA_MANIFEST_PATH)
 DATA_CACHE = ROOT / ".artifacts/input-method/default-assets"
 DEFAULT_PROFILE = ROOT / "Resources/InputMethodDefaultProfile"
 CODESIGN = "/usr/bin/codesign"
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_runtime(directory: Path) -> bool:
     return all(
         (directory / name).is_file()
         and not (directory / name).is_symlink()
-        and checksum(directory / name) == digest
+        and sha256(directory / name) == digest
         for entry in RIME_MANIFEST["files"]
         for name, digest in [(entry["path"], entry["sha256"])]
     )
@@ -83,10 +79,10 @@ def asset(name: str) -> Path:
             download = Path(temporary) / "download"
             with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
                 shutil.copyfileobj(response, output)
-            if checksum(download) != entry["sha256"]:
+            if sha256(download) != entry["sha256"]:
                 raise ValueError(f"{name} download checksum mismatch")
             download.replace(target)
-    if target.is_symlink() or checksum(target) != entry["sha256"]:
+    if target.is_symlink() or sha256(target) != entry["sha256"]:
         raise ValueError(f"{name} cached asset checksum mismatch")
     return target
 
@@ -118,6 +114,9 @@ def prepare_data(resources: Path) -> None:
         if not required.is_file():
             raise ValueError(f"Missing bundled input method data: {required.name}")
     shutil.copy2(DATA_MANIFEST_PATH, resources / "InputMethodDataManifest.json")
+    # Runtime-only translator. Keep it out of SharedData, which is copied into the user's profile.
+    (resources / "lua").mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "Resources/rill_correction.lua", resources / "lua")
 
 
 def assemble(executable: Path, output: Path) -> None:
@@ -129,7 +128,7 @@ def assemble(executable: Path, output: Path) -> None:
         (contents / name).mkdir(parents=True, exist_ok=True)
     prepare_data(contents / "Resources")
     icon = ROOT / "Resources/AppIcon/RillInputMethodTemplate.tiff"
-    icon_name = f"RillInputMethod-{hashlib.sha256(icon.read_bytes()).hexdigest()[:16]}Template.tiff"
+    icon_name = f"RillInputMethod-{sha256(icon)[:16]}Template.tiff"
     shutil.copy2(icon, contents / "Resources" / icon_name)
     shutil.copy2(executable, contents / "MacOS/RillInputMethod")
     subprocess.run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks",
@@ -146,7 +145,8 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleIdentifier": identifier, "CFBundleName": "Rill", "CFBundleDisplayName": "Rill",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
-        "CFBundleVersion": "3", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        # Increment for input method updates independently of the host application's build.
+        "CFBundleVersion": "7", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",
@@ -179,9 +179,14 @@ def assemble(executable: Path, output: Path) -> None:
                     contents / "Resources/Licenses", dirs_exist_ok=True)
 
 
-def sign_bundle(output: Path, identity: str) -> None:
+def signing_identity(identity: str) -> str:
     if identity != "-" and re.fullmatch(r"[0-9A-Fa-f]{40}", identity) is None:
         raise ValueError("Signing identity must be '-' or a SHA-1 certificate hash")
+    return identity
+
+
+def sign_bundle(output: Path, identity: str) -> None:
+    signing_identity(identity)
     output = output.resolve(strict=True)
     if output.suffix != ".app" or not output.is_dir():
         raise ValueError("Signing target must be an existing app bundle")
@@ -212,18 +217,25 @@ def sign_bundle(output: Path, identity: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--executable", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--executable", type=Path)
+    source.add_argument("--sign-existing", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--sign-existing", type=Path)
-    parser.add_argument("--unsigned", action="store_true")
-    parser.add_argument("--signing-identity", default="-")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--unsigned", action="store_true")
+    signing.add_argument("--signing-identity", type=signing_identity, default="-")
     args = parser.parse_args()
     if args.sign_existing:
-        sign_bundle(args.sign_existing, args.signing_identity)
-    elif args.executable is not None and args.output is not None:
+        if args.output or args.unsigned:
+            parser.error("--sign-existing cannot be combined with --output or --unsigned")
+        try:
+            sign_bundle(args.sign_existing, args.signing_identity)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        if not args.executable.is_file() or not args.output or args.output.resolve().suffix != ".app":
+            parser.error("assembly requires an existing --executable and an --output ending in .app")
         assemble(args.executable, args.output)
         if not args.unsigned:
             sign_bundle(args.output, args.signing_identity)
-    else:
-        parser.error("--executable and --output are required when assembling")

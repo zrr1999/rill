@@ -172,8 +172,8 @@ final class UIRefinementTests: NativeAccessibilityTestCase {
     }
   }
 
-  func testRecordSearchFieldTracksTheDisplayedPlaceholderAndSystemFont() async throws {
-    func field(_ placeholder: String) -> RecordSearchField {
+  func testPanelSearchFieldTracksTheDisplayedPlaceholderAndSystemFont() async throws {
+    func field(_ placeholder: String) -> PanelSearchField {
       .init(text: .constant("query"), placeholder: placeholder, onMove: { _ in }, onSubmit: {}, onDigit: { _ in }, onCancel: {})
     }
     let host = NSHostingView(rootView: field(""))

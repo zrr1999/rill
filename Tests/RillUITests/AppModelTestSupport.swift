@@ -478,16 +478,20 @@ private enum UITestWorkflowFileStoreError: Error {
 
 actor UITestWorkflowFileStore: WorkflowFileStore {
   nonisolated let configurationDirectoryURL: URL
+  private nonisolated let onDecode: @Sendable () -> Void
 
   private var issues: [WorkflowFileIssue]
   private var recordsByID: [UUID: WorkflowFileRecord]
+  private var afterNextDelete: (@Sendable () async -> Void)?
   private let rejectsSaves: Bool
 
   init(
     records: [WorkflowFileRecord] = [], rejectsSaves: Bool = false,
     issues: [WorkflowFileIssue] = [],
+    onDecode: @escaping @Sendable () -> Void = {},
     configurationDirectoryURL: URL = URL(fileURLWithPath: "/tmp/rill-ui-test-workflows", isDirectory: true)
   ) {
+    self.onDecode = onDecode
     self.configurationDirectoryURL = configurationDirectoryURL
     self.issues = issues
     recordsByID = Dictionary(
@@ -537,7 +541,10 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
   }
 
   nonisolated func encodeDocument(_ document: WorkflowDocument) throws -> String { try WorkflowDocumentCodec().encode(document) }
-  nonisolated func decodeDocument(_ source: String) throws -> WorkflowDocument { try WorkflowDocumentCodec().decode(source) }
+  nonisolated func decodeDocument(_ source: String) throws -> WorkflowDocument {
+    onDecode()
+    return try WorkflowDocumentCodec().decode(source)
+  }
   func readSource(at url: URL) async throws -> String {
     guard let source = recordsByID.values.first(where: { $0.fileURL == url })?.source else { throw WorkflowFileConflict.changed }
     return source
@@ -575,11 +582,18 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
     return record
   }
 
+  func onNextDelete(_ action: @escaping @Sendable () async -> Void) {
+    afterNextDelete = action
+  }
+
   func delete(fileURL: URL, expected: WorkflowFileExpectation) async throws {
     guard let record = recordsByID.values.first(where: { $0.fileURL == fileURL }) else { throw WorkflowFileConflict.changed }
     if case .source(let source) = expected, record.source != source { throw WorkflowFileConflict.changed }
     if case .missing = expected { throw WorkflowFileConflict.changed }
     recordsByID.removeValue(forKey: record.workflow.id)
+    let action = afterNextDelete
+    afterNextDelete = nil
+    await action?()
   }
 
   func delete(fileURL: URL) async throws {
@@ -627,6 +641,7 @@ func makeHarness(
   permissionSnapshot: PermissionSnapshot = PermissionSnapshot(
     accessibility: .granted, microphone: .unknown),
   globalInputCapability: GlobalInputCapability = .available,
+  requestMicrophoneAction: @escaping () -> Void = {},
   prepareLocalSpeechAction:
     @escaping @Sendable (
       LocalSpeechSettings,
@@ -682,6 +697,7 @@ func makeHarness(
   writeClipboardTextAction: @escaping @MainActor (String) -> Void = { _ in },
   showRecordPanelAction: @escaping @Sendable () async -> Void = {},
   voiceResourceServices: VoiceResourceServices = makeVoiceResourceServicesForTesting(),
+  launcher: LauncherModel? = nil,
   recordInteractionServices: RecordInteractionServices = makeRecordInteractionServicesForTesting()
 ) -> AppModelTestHarness {
   let eventBus = EventBus()
@@ -783,10 +799,11 @@ func makeHarness(
     permissionSnapshot: permissionSnapshot,
     refreshPermissionsAction: {},
     requestAccessibilityAction: {},
-    requestMicrophoneAction: {},
+    requestMicrophoneAction: requestMicrophoneAction,
     openAccessibilitySettingsAction: {},
     openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {},
     voiceResourceServices: voiceResourceServices,
+    launcher: launcher,
     recordInteractionServices: recordInteractionServices
   )
   model.installRecordPanelAction {

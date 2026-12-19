@@ -51,6 +51,19 @@ public struct VoiceUtteranceFact: Sendable, Equatable {
   public var createdAt: Date
   public var provenance: RecordProvenance
   public var collectionIDs: [RecordCollectionID]
+  /// A reused Record owns the staged audio even before the catalog transaction.
+  public var existingRecordID: RecordID?
+  public var draftDestination: DraftDestination?
+
+  public struct DraftDestination: Codable, Equatable, Sendable {
+    public let intent: BufferDraftInputIntent
+    public let recognitionText: String
+
+    public init(intent: BufferDraftInputIntent, recognitionText: String) {
+      self.intent = intent
+      self.recognitionText = recognitionText
+    }
+  }
 
   public init(
     runID: UUID,
@@ -74,9 +87,7 @@ public struct VoiceUtteranceFact: Sendable, Equatable {
     self.collectionIDs = collectionIDs
   }
 
-  @concurrent
-  public static func audioBytes(from audio: CapturedAudio) async throws -> Data {
-    try Task.checkCancellation()
+  public static func audioBytes(from audio: CapturedAudio) throws -> Data {
     if let inline = audio.inlineData, !inline.isEmpty {
       guard inline.count <= maximumAudioByteCount else { throw VoiceUtteranceFactError.tooLarge }
       return inline

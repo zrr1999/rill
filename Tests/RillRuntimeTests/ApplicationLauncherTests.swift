@@ -1,0 +1,112 @@
+import AppKit
+import Carbon
+import XCTest
+
+@testable import RillCore
+@testable import RillPlatform
+
+@MainActor
+final class ApplicationLauncherTests: XCTestCase {
+  func testCatalogKeepsDistinctInstallationsAndSkipsHelpers() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? manager.removeItem(at: root) }
+    func makeApp(_ path: String, background: Bool = false) throws -> URL {
+      let url = root.appending(path: path, directoryHint: .isDirectory)
+      let contents = url.appending(path: "Contents")
+      try manager.createDirectory(at: contents, withIntermediateDirectories: true)
+      let info: [String: Any] = [
+        "CFBundlePackageType": "APPL", "CFBundleIdentifier": "test.rill.launcher",
+        "CFBundleName": "Test", "CFBundleDisplayName": "Application", "LSBackgroundOnly": background,
+      ]
+      try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: contents.appending(path: "Info.plist"))
+      return url
+    }
+    let first = try makeApp("Apps/Test.app")
+    let second = try makeApp("Apps/Utilities/Test.app")
+    let extra = try makeApp("Other/Running.app")
+    _ = try makeApp("Apps/Test.app/Contents/Helper.app")
+    _ = try makeApp("Apps/Vendor/Resources/Data/Helper.app")
+    _ = try makeApp("Apps/Worker.app", background: true)
+    _ = try makeApp("Apps/.Hidden.app")
+    let apps = try await ApplicationLauncher.catalog(roots: [root.appending(path: "Apps")], running: [extra, first])
+    XCTAssertEqual(apps.map(\.id), [first, second, extra])
+    XCTAssertEqual(apps.map(\.isRunning), [true, false, true])
+    XCTAssertTrue(apps.allSatisfy { $0.name == "Application" })
+  }
+
+  func testMissingTargetCannotOpenOrRevealAnotherInstallation() async {
+    let url = URL(filePath: "/nonexistent/RillTest.app")
+    let app = LauncherApplication(url: url, bundleIdentifier: "test.rill.launcher", name: "Test", isRunning: false)
+    for command in [LauncherCommand.openApplication(app), .reveal(url)] {
+      do {
+        try await ApplicationLauncher.perform(command)
+        XCTFail("A missing URL must not fall back to a different target")
+      } catch {
+        XCTAssertEqual((error as? CocoaError)?.code, .fileNoSuchFile)
+      }
+    }
+  }
+
+  func testShortcutDispatchIgnoresRepeatsAndReleasesEveryReservation() throws {
+    // Exercise the real Carbon handler on this process only. Never claim a system shortcut.
+    var key = EventHotKeyID()
+    var destination: EventTargetRef?
+    var reservationResults = [true, false, true].makeIterator()
+    var releases = 0
+    let shortcut = LauncherShortcut { identifier, target in
+      guard reservationResults.next() == true else { return nil }
+      key = identifier
+      destination = target
+      return { releases += 1 }
+    }
+    var presses = 0
+    XCTAssertTrue(shortcut.update { presses += 1 })
+    let target = try XCTUnwrap(destination)
+    func send(_ kind: Int, key: EventHotKeyID) throws -> OSStatus {
+      var event: EventRef?
+      let status = CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, 0, &event)
+      XCTAssertEqual(status, noErr)
+      let message = try XCTUnwrap(event)
+      defer { ReleaseEvent(message) }
+      var key = key
+      XCTAssertEqual(
+        SetEventParameter(
+          message, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &key), noErr)
+      return SendEventToEventTarget(message, target)
+    }
+    let other = EventHotKeyID(signature: key.signature, id: key.id + 1)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: other), OSStatus(eventNotHandledErr))
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 1)
+    XCTAssertEqual(try send(kEventHotKeyReleased, key: key), noErr)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 2)
+
+    XCTAssertFalse(shortcut.update { XCTFail("A failed reservation must leave no handler") })
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), OSStatus(eventNotHandledErr))
+    XCTAssertTrue(shortcut.update { presses += 1 })
+    XCTAssertEqual(try send(kEventHotKeyPressed, key: key), noErr)
+    XCTAssertEqual(presses, 3)
+    XCTAssertTrue(shortcut.update(nil))
+    XCTAssertTrue(shortcut.update(nil))
+    XCTAssertEqual(releases, 2)
+    XCTAssertEqual(try send(kEventHotKeyReleased, key: key), OSStatus(eventNotHandledErr))
+  }
+
+  func testOnlyEnabledCommandSpaceConflicts() {
+    func binding(_ modifiers: Int, enabled: Bool = true) -> [String: NSNumber] {
+      [
+        "kHISymbolicHotKeyEnabled": NSNumber(value: enabled),
+        "kHISymbolicHotKeyCode": NSNumber(value: kVK_Space),
+        "kHISymbolicHotKeyModifiers": NSNumber(value: modifiers),
+      ]
+    }
+    XCTAssertTrue(LauncherShortcut.hasConflict([binding(cmdKey)]))
+    XCTAssertFalse(LauncherShortcut.hasConflict([binding(cmdKey, enabled: false), binding(cmdKey | optionKey)]))
+  }
+}

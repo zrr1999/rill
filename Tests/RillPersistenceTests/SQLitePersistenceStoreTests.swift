@@ -7,17 +7,20 @@ import XCTest
 
 private final class RecordingLocalDataProtector: LocalDataProtector, @unchecked Sendable {
   private let wrapped: AESGCMDataProtector
+  private let rejectedRecordID: String?
   private let lock = NSLock()
   private var contexts: [LocalDataProtectionContext] = []
 
-  init(byte: UInt8) throws {
+  init(byte: UInt8, rejectedRecordID: String? = nil) throws {
+    self.rejectedRecordID = rejectedRecordID
     wrapped = try AESGCMDataProtector(
       key: Data(repeating: byte, count: AESGCMDataProtector.keyByteCount)
     )
   }
 
   func seal(_ plaintext: Data, context: LocalDataProtectionContext) throws -> String {
-    try wrapped.seal(plaintext, context: context)
+    if context.recordID == rejectedRecordID { throw LocalDataProtectionError.encryptionFailed }
+    return try wrapped.seal(plaintext, context: context)
   }
 
   func open(_ envelope: String, context: LocalDataProtectionContext) throws -> Data {
@@ -67,6 +70,76 @@ private struct DowngradedV4LogicalSnapshot: Equatable {
 }
 
 final class SQLitePersistenceStoreTests: XCTestCase {
+  func testClipboardVaultIndexFailureRollsBackBodyWritesAndDeletions() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("vault.sqlite")
+    let store = try SQLitePersistenceStore(databaseURL: url, localDataProtector: testProtector(byte: 0x75))
+    let kept = SystemClipboardVaultEntry(applicationName: nil)
+    let rejected = SystemClipboardVaultEntry(applicationName: nil)
+    try await store.saveClipboardSecret("kept", entry: kept)
+    let protector = try RecordingLocalDataProtector(byte: 0x75, rejectedRecordID: "clipboard.vault.index")
+    let failing = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    do {
+      try await failing.saveClipboardSecret("rejected", entry: rejected)
+      XCTFail("Expected index sealing failure")
+    } catch SQLitePersistenceError.protectingLocalData {}
+    do {
+      try await failing.deleteClipboardSecret(id: kept.id)
+      XCTFail("Expected index sealing failure")
+    } catch SQLitePersistenceError.protectingLocalData {}
+    let entries = try await store.clipboardVaultEntries()
+    XCTAssertEqual(entries, [kept])
+    let stored = try await store.clipboardSecret(id: kept.id)
+    XCTAssertEqual(stored, "kept")
+    do {
+      _ = try await store.clipboardSecret(id: rejected.id)
+      XCTFail("A rejected write left a readable body")
+    } catch SQLitePersistenceError.decodingRow {}
+  }
+
+  func testClipboardVaultEncryptsBothIndexAndBodiesAndOnlyOpensRequestedData() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("vault.sqlite")
+    let protector = try RecordingLocalDataProtector(byte: 0x75)
+    let store = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let source = "Vault source " + UUID().uuidString
+    let text = "Vault content " + UUID().uuidString
+    let first = SystemClipboardVaultEntry(applicationName: source)
+    try await store.saveClipboardSecret(text, entry: first)
+    for path in [url.path, url.path + "-wal"] where FileManager.default.fileExists(atPath: path) {
+      let data = try Data(contentsOf: URL(fileURLWithPath: path))
+      XCTAssertNil(data.range(of: Data(text.utf8)))
+      XCTAssertNil(data.range(of: Data(source.utf8)))
+    }
+    protector.resetOpenedContexts()
+    let entries = try await store.clipboardVaultEntries()
+    XCTAssertEqual(entries, [first])
+    XCTAssertEqual(protector.openedContexts().count, 1)
+    let saved = try await store.clipboardSecret(id: first.id)
+    XCTAssertEqual(saved, text)
+    XCTAssertEqual(Set(protector.openedContexts()).count, 2)
+
+    for _ in 0..<50 {
+      try await store.saveClipboardSecret(text, entry: SystemClipboardVaultEntry(applicationName: source))
+    }
+    let recent = try await store.clipboardVaultEntries()
+    XCTAssertEqual(recent.count, 50)
+    XCTAssertFalse(recent.contains(first))
+    let deleted = try XCTUnwrap(recent.first)
+    try await store.deleteClipboardSecret(id: deleted.id)
+    let reopened = try SQLitePersistenceStore(databaseURL: url, localDataProtector: protector)
+    let remaining = try await reopened.clipboardVaultEntries()
+    XCTAssertEqual(remaining, Array(recent.dropFirst()))
+    for removed in [first, deleted] {
+      do {
+        _ = try await reopened.clipboardSecret(id: removed.id)
+        XCTFail("Removed vault text must not be readable")
+      } catch SQLitePersistenceError.decodingRow {}
+    }
+  }
+
   func testTerminalBodyAndReceiptCommitTogetherAndRetryIdempotently() async throws {
     let store = try makeStore()
     let runID = UUID()
@@ -900,7 +973,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     let receipts = try await migrated.receipts(matching: .all)
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertTrue(try runReceiptTableExists(at: databaseURL))
     XCTAssertTrue(try runHistoryGenerationTableExists(at: databaseURL))
     XCTAssertTrue(receipts.isEmpty)
@@ -924,7 +997,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertTrue(try runHistoryGenerationTableExists(at: databaseURL))
     XCTAssertEqual(try runHistoryGeneration(at: databaseURL), 0)
   }
@@ -963,7 +1036,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     let records = try await migrated.records(matching: .all)
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertTrue(try historyColumnNames(at: databaseURL).contains("trigger_kind"))
     XCTAssertEqual(records, [legacyRecord])
     XCTAssertNil(records.first?.trigger)
@@ -1007,7 +1080,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(try runHistoryGeneration(at: databaseURL), 0)
     for tableName in ["history_records", "workflow_run_receipts", "diagnostic_events"] {
       XCTAssertTrue(try columnNames(in: tableName, at: databaseURL).contains("write_generation"))
@@ -1158,7 +1231,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(records.first?.id, legacyID)
     XCTAssertEqual(records.first?.finalText, "legacy v2 history")
     XCTAssertNil(records.first?.correctionSource)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertTrue(try historyColumnNames(at: databaseURL).contains("correction_source_json"))
   }
 
@@ -1181,7 +1254,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(migratedRecords.count, 1)
     XCTAssertEqual(migratedRecords.first?.id, legacyID)
     XCTAssertNil(migratedRecords.first?.correctionSource)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
 
     let correctedRecord = WorkflowResultRecord(
       workflow: WorkflowPresentation(fallbackName: "Recovered migration"),
@@ -1253,7 +1326,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
         )
       }
     }
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertTrue(
       try SQLitePersistenceStore.requiresExistingDataProtectionKey(
         databaseURL: databaseURL
@@ -1322,7 +1395,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     XCTAssertEqual(migratedDiagnostics.first?.message, DiagnosticEventSanitizer.sanitizedMessage)
     XCTAssertEqual(migratedDiagnostics.first?.metadata, [:])
     XCTAssertEqual(migratedExports, [legacyExport])
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     for sentinel in [
       finalText,
       provenanceText,
@@ -1417,7 +1490,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: testProtector(byte: 0x3E)
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 0)
     for file in try persistedDatabaseBytes(at: databaseURL) {
       XCTAssertNil(
@@ -1548,7 +1621,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     )
     XCTAssertEqual(recovered, records.sorted { $0.timestamp > $1.timestamp })
     XCTAssertEqual(recoveredClipboardState, "legacy-clipboard-state")
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
   }
 
   func testPendingV4ResidueCleanupSurvivesBusyCheckpointAndRetriesOnNextOpen() async throws {
@@ -1598,7 +1671,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       XCTAssertTrue(message.contains("busy"))
     }
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 1)
     XCTAssertEqual(sqlite3_exec(reader, "ROLLBACK;", nil, nil, nil), SQLITE_OK)
     sqlite3_close(reader)
@@ -1782,7 +1855,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: originalProtector
     )
     let recoveredRecords = try await recovered.records(matching: .all)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(recoveredRecords, [record])
     XCTAssertEqual(try rawKeyVerificationEnvelope(at: databaseURL), markerBefore)
     XCTAssertEqual(
@@ -1996,7 +2069,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
     let recoveredDiagnostics = try await recovered.events(matching: .init())
     let recoveredSetting = try await recovered.string(forKey: .interfaceLanguage)
     let recoveredExports = try await recovered.exports(limit: nil)
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(recoveredHistory, [history])
     XCTAssertEqual(
       recoveredDiagnostics,
@@ -2030,7 +2103,7 @@ final class SQLitePersistenceStoreTests: XCTestCase {
       localDataProtector: protector
     )
 
-    XCTAssertEqual(try schemaVersion(at: databaseURL), 16)
+    XCTAssertEqual(try schemaVersion(at: databaseURL), 17)
     XCTAssertEqual(try cleanupPendingValue(at: databaseURL), 0)
     XCTAssertEqual(try rawKeyVerificationEnvelope(at: databaseURL), fixture.markerEnvelope)
     XCTAssertEqual(

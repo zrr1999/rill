@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-10-11
+Last updated: 2026-12-15
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -8,13 +8,19 @@ This notice describes the data behavior of the current Rill build. It is a techn
 
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
 
+Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The launcher keeps up to 32 successfully opened application URLs in memory until quit. The optional Command-Space shortcut is off by default.
+
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
+
+In Settings → Privacy, choose how passive capture handles common API key, access token and private key formats. **Vault** (default) saves only the full text of a matching copy in a separate local vault, excluding alternate images and file references. **Regular history** allows ordinary capture, including search, pending output and eligible workflows. **Never save** skips the entire matching copy. All three respect the exclusions above and leave the system clipboard unchanged.
+
+Detection runs locally and logs no matched text. It can miss secrets or flag ordinary text. It does not inspect image pixels, file contents, existing records or text explicitly submitted to a workflow.
 
 Global-search and quick-panel keyword, pinyin, and approximate text matching run locally on stored records. Folded text and pinyin stay in a capacity-bounded memory cache; this fast path adds no persistent index, downloads no model, and sends no queries or records to an external service.
 
 Optional **Search by meaning** downloads a fixed, verified Qwen3 embedding model only after the user chooses the download action. Hugging Face and its download infrastructure receive normal model-download network metadata, but no search query or record content. Queries, eligible text/file names, source identity, and tags are processed in a separate local helper. Derived vectors remain in a 128 MiB logical-content memory cache, are invalidated for changed tags/deleted records, and are cleared at shutdown; they are not persisted or uploaded. The helper releases its model after 30 idle seconds. Long records have bounded partial coverage; image contents and referenced-file contents are not read for semantic search.
 
-**Global model selection:** Fast and Intelligent each have their own model, endpoint and Keychain credential; workflows select only a role. Classification features use one session selection: TypeSafe Jev (`api.typesafe.ai/v1/systemone`), or Cloudflare Clef/Clef Flash (`api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/{model}`). The classification paragraphs below apply to the selected service. Cloudflare receives the same bounded text payloads and score questions described for Jev. The account ID, selection, token and automatic-use switches are session-only. Changing the selected service/account clears its token and revokes previous authorizations. Each service's own retention and data practices apply; Rill cannot inspect or delete its server records.
+**Global model selection:** Fast and Intelligent each have their own model, endpoint and Keychain credential; workflows select only a role. Classification features use one session selection: TypeSafe Jev (`api.typesafe.ai/v1/systemone`), or Cloudflare Clef, Clef 2 or Clef Flash (`api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/{model}`). The classification paragraphs below apply to the selected service. Cloudflare receives the same bounded text payloads and score questions described for Jev. The account ID, selection, token and automatic-use switches are session-only. Changing the selected service/account clears its token and revokes previous authorizations. Each service's own retention and data practices apply; Rill cannot inspect or delete its server records.
 
 Optional **Compare with classification** is a separate, per-request cloud action. After preview and explicit confirmation, Rill sends the displayed query and up to 10 text excerpts or file names (each at most 1,800 UTF-8 bytes) to the globally selected classification service. Requests contain a fixed relevance rubric; record IDs, source apps, tags, images and referenced-file contents are not included as metadata or attachments. Text itself may contain sensitive information, so review every excerpt before sending. The API key is held in memory for this App session only, can be cleared in Settings → Voice & Models → API Providers, and is never written to settings, Keychain or diagnostics. Opening the sheet, saving a key and ordinary search do not contact the service. No automatic retry occurs. Scores and token usage remain transient. Source privacy rules, capture exclusions, Secure Input and catalog revision are checked before submission and before displaying a response; unknown sources fail closed. Closing or changing the query cancels the operation, but already-sent data cannot be recalled and may incur usage. The selected service's own terms and retention controls govern server-side data; Rill cannot inspect or delete those records. Candidate comparison uses its own explicit send action every time and does not reuse remembered workflow cloud authorizations.
 
@@ -28,6 +34,7 @@ Rill does not operate an analytics or advertising endpoint in this build. Saniti
 
 ## Network destinations
 
+- Release builds check GitHub for software updates about every eight hours and download signed updates by default. GitHub receives ordinary request metadata including the IP address and app version. These requests contain no audio, text records, or system profile. You can turn off automatic downloads in General settings. Local builds have no update feed.
 - **Optional intelligent hotword selection:** disabled by default, with a separate consent switch and the shared classification API key held only for the current App session. Enabling it allows background requests to the globally selected classification service: at most 50 existing, enabled, scope-matching hotwords bound to the workflow, the application and workflow names, and already-authorized selected text. Selection exceeding 1,800 UTF-8 bytes is omitted entirely. This feature collects no additional selection and sends no audio, clipboard, screen or history. Recording starts without waiting for the network. A cache miss keeps the current rule-based hotwords and prepares rankings after microphone capture starts for subsequent matching recordings; only final recognition uses them. The memory-only cache holds at most 32 entries for five minutes. Requests have a two-second budget and no automatic retries. Source application, privacy policy and session authorization are checked before sending and after receiving; disabling selection cancels requests and clears cached rankings. Imported audio and failed-audio retries do not trigger this upload. Diagnostics contain only closed status codes, counts and timing. Already-sent data cannot be recalled; the selected service governs service-side processing and retention.
 - **Local MLX speech and synthesis:** Rill downloads catalog-pinned Qwen ASR, Qwen TTS, and Silero VAD model files from Hugging Face and its download storage when preparing an enabled model. The ASR catalog offers Qwen3-ASR 0.6B 8bit and 1.7B 8bit. Repository revisions, retained file sizes, and SHA-256 digests are checked before publishing a private local model directory. Model downloads send no microphone audio or recognized text. Recognition, wake-phrase matching, and local speech synthesis run on this Mac after preparation; system speech may be used as the documented synthesis fallback.
 - **Smart Cleanup with DeepSeek:** uses the global Fast model endpoint, model and Keychain credential. When configured for DeepSeek V4.1 Flash (`deepseek-flash`), rewrite requests disable thinking, have a 5-second budget and reject incomplete output. Audio remains in the local recognition path. Cloud authorization is scoped to the configured model, endpoint and credential.
@@ -40,6 +47,8 @@ Rill does not operate an analytics or advertising endpoint in this build. Saniti
 Third-party services and user-created automations apply their own retention, account, and privacy terms after data reaches them. Rill's local history controls cannot delete data held by those destinations.
 
 ## Local storage and retention
+
+The clipboard vault retains the most recent 50 matching texts, source app names and timestamps separately from regular history, search, workflows and iCloud. It uses Rill’s local encryption key. Unavailable vault storage causes a skipped save. Opening it requires macOS authentication. The vault locks on close, app switch or after one minute. You can delete individual entries or copy the full text to the local clipboard, where other apps can read it. Changing modes or clearing regular history leaves vault entries intact.
 
 Editable pending drafts store their initial text, available raw recognition text, current edits and unapplied speech suggestions in the existing encrypted Record catalog. Closing the panel retains drafts; removing a pending item deletes its draft, while immutable Records and workflow history follow their own deletion and retention rules. Drafts do not expire automatically. Difference comparison runs locally, adds no cloud request and does not automatically learn vocabulary. Dictation uses the enabled voice workflow and its existing cloud authorization; the editor does not add the surrounding draft text to those requests.
 
@@ -93,7 +102,7 @@ This notice covers Rill's current behavior only. macOS, DeepSeek, OpenAI, Apple 
 
 # Rill 技术隐私与数据流说明
 
-更新日期：2026-09-25
+更新日期：2026-12-12
 
 本文说明当前 Rill 构建的数据行为，是面向产品的技术披露；它不替代未来分发渠道可能要求的正式法律隐私政策。
 
@@ -103,11 +112,15 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 
 剪贴板监听可捕获策略允许的文本、图片和复制文件引用。遇到 Secure Input、未知焦点边界、已配置的敏感 App、受保护的粘贴板类型或明确的捕获排除标签时，Rill 会采用 fail-closed 策略跳过捕获。
 
+在“设置 → 隐私”中，可以为常见的 API 密钥、访问令牌和私钥格式选择处理方式。默认的“保险柜”只在本机单独保存本次复制中包含密钥的完整文本，不保存附带的图片和文件引用。“普通记录”允许照常采集，内容可能出现在搜索、待发区和工作流中。“完全不记录”跳过整条复制。三种方式都遵守上述排除规则，采集过程不改写系统剪贴板。
+
+检测在本机进行，不把匹配到的正文写入日志。格式检测可能漏判或误判，检查范围不包括图片内容、文件正文、已有记录和主动提交给工作流的文本。
+
 快捷面板在本机对已保存记录执行关键词、拼音和近似文字匹配。规范化正文与拼音数据只在有容量上限的内存缓存中保留；这条快速检索路径不新增持久化搜索索引、不下载搜索模型，也不向外部服务发送查询或记录。
 
 “按含义补充”是可选功能，只有点击下载按钮后才获取固定版本、经校验的本地搜索模型（约 1.2 GB）。下载服务会收到普通网络连接元数据，但查询、记录正文、文件名、来源和标签均在本机的独立辅助进程中处理，不上传。向量只保存在限额为 128 MiB 逻辑内容的内存缓存中；标签变化、记录删除会使缓存失效，退出时清空，不新增持久化索引。模型在空闲 30 秒后释放。长记录仅搜索部分内容，不读取图片或文件引用指向的正文。权重存放于 `~/Library/Application Support/Rill/Models/record-search`，卸载 App 不会自动移除；下次主动下载会清理中断下载的临时文件。
 
-**全局模型选择：**快速与智能类别各自保存模型、地址和 Keychain 凭据；工作流仅选择类别。分类功能在会话内统一选择 TypeSafe Jev（`api.typesafe.ai/v1/systemone`）或 Cloudflare Clef/Clef Flash（`api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/{model}`）。下文 Jev 分类功能的数据范围同样适用于所选 Cloudflare 服务：只发送相同的有限文本与评分问题。分类模型选择、账户 ID、Token 和自动开关均仅在本次会话内保留。更换服务或账户会清除 Token 并撤销旧授权。数据保留由所选服务商决定，Rill 无法检查或删除服务端记录。
+**全局模型选择：**快速与智能类别各自保存模型、地址和 Keychain 凭据；工作流仅选择类别。分类功能在会话内统一选择 TypeSafe Jev（`api.typesafe.ai/v1/systemone`）或 Cloudflare Clef、Clef 2 或 Clef Flash（`api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/{model}`）。下文 Jev 分类功能的数据范围同样适用于所选 Cloudflare 服务：只发送相同的有限文本与评分问题。分类模型选择、账户 ID、Token 和自动开关均仅在本次会话内保留。更换服务或账户会清除 Token 并撤销旧授权。数据保留由所选服务商决定，Rill 无法检查或删除服务端记录。
 
 **用分类模型比较候选：**这是独立的逐次确认云端操作。预览并点击发送后，Rill 将显示的查询及最多 10 条文字片段或文件名（每项最多 1,800 UTF-8 字节），连同固定相关性评分规则，发送到全局选择的分类服务。不附带记录 ID、来源应用、标签、图片或引用文件正文；文字本身仍可能包含敏感信息，请检查预览。Key 只在本次 App 会话内存中暂存，可在“设置 → 语音与模型 → API 服务”清除，不写入设置、Keychain 或诊断。打开面板、暂存 Key 和普通搜索均不调用该服务；不自动重试，评分和用量只临时展示。发送前和展示响应前检查来源隐私规则、捕获排除、Secure Input 和目录版本，未知来源会阻止请求。关闭或改变查询会取消操作，但已发送的数据无法撤回，仍可能计费；服务端保留策略由所选服务决定，Rill 无法检查或删除。每次候选比较都需要主动发送，不复用工作流的持久云端授权。
 
@@ -121,6 +134,7 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 
 ## 网络目的地
 
+- 发行版默认约每八小时向 GitHub 检查一次软件更新并自动下载签名版本。GitHub 会收到 IP 地址、应用版本等常规请求信息。检查更新不会发送录音、记录正文或系统配置报告。可在“常规”设置中关闭自动下载。本地开发构建没有更新源。
 - **可选智能挑选热词：**默认关闭，使用独立授权开关，共用仅在本次 App 会话内存中保留的 分类模型 Key。启用后允许向全局选择的分类服务发送后台请求，内容限于工作流绑定、已启用且作用域匹配的最多 50 个已有热词、应用名称、工作流名称及已授权选区。选区超过 1,800 UTF-8 字节时整段省略。不额外采集选区，不发送音频、剪贴板、屏幕或历史记录。录音不等待网络；缓存未命中时本次保留规则挑词，麦克风开始采集后才准备排序，供后续相同上下文的最终识别使用。缓存仅在内存中保留，最多 32 项、有效期 5 分钟。请求限时 2 秒，不自动重试；发送前和接收后复核来源应用、隐私策略及会话授权。关闭开关会取消请求并清空缓存。导入音频和失败重试不触发这类上传。诊断只包含限定状态、计数和耗时。已发送的数据无法撤回，服务端处理与保留由所选服务决定。
 - **MLX 本地语音识别与合成：**准备已启用的模型时，Rill 从 Hugging Face 及其下载存储获取目录中固定版本的 Qwen ASR、Qwen TTS 和 Silero VAD 文件。ASR 目录提供 Qwen3-ASR 0.6B 8bit 和 1.7B 8bit。程序在发布私有本地模型目录前核对仓库 revision、保留文件大小及 SHA-256。模型下载不发送麦克风音频或识别文本。准备完成后，识别、唤醒词匹配和本地语音合成在本机运行；合成路径可按产品说明回退到系统语音。
 - **使用 DeepSeek 的智能整理：**使用全局快速模型类别的地址、模型和 Keychain 凭据。配置 DeepSeek V4.1 Flash（`deepseek-flash`）后，润色请求关闭思考，预算为 5 秒，不接受截断结果。音频继续在本地识别，云端授权绑定所配置的模型、地址和凭据。
@@ -133,6 +147,8 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 数据到达第三方服务或用户自动化后，适用其自身的留存、账户与隐私条款。Rill 的本地历史控制无法删除这些目的地持有的数据。
 
 ## 本地存储与留存
+
+剪贴板保险柜沿用 Rill 的本地加密密钥，单独保留最近 50 条命中的文本、来源应用名和时间，不进入普通历史、搜索、工作流或 iCloud。保险柜不可用时跳过保存。打开保险柜需通过 macOS 身份验证，关闭、切换应用或满 1 分钟后自动锁定。可以逐条删除，也可以将全文复制到本机剪贴板，其他应用可读取复制出的内容。更改处理方式或清理普通历史不会移除保险柜条目。
 
 待发草稿的初始文字、可用的识别原文、当前修改和未应用语音建议保存在现有加密 Record 目录中。关闭面板会保留草稿；移除待发项会删除对应草稿，原始记录与工作流历史沿用各自的删除、留存规则。草稿不自动过期。差异比较只在本机运行，不新增云端请求，也不自动学习词汇。听写沿用已启用语音工作流及其现有云端授权；编辑器不会把草稿上下文额外附加到请求中。
 

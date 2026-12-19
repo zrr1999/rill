@@ -11,12 +11,15 @@ enum SettingsDestructiveConfirmation: Sendable {
 
 enum SettingsSheetDestination: Identifiable {
   case privacyNotice(PrivacyNoticeDocument)
+  case clipboardVault(SystemClipboardVaultSession)
   case corpusArchive
 
   var id: String {
     switch self {
     case .privacyNotice:
       return "privacy-notice"
+    case .clipboardVault:
+      return "clipboard-vault"
     case .corpusArchive:
       return "corpus-archive"
     }
@@ -122,6 +125,7 @@ struct SettingsPermissionPresentation: Equatable {
 }
 
 public struct SettingsView: View {
+  @Environment(UpdateSettings.self) private var updates: UpdateSettings?
   @Bindable var model: AppModel
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
   let privacyNoticeDocument: PrivacyNoticeDocument?
@@ -173,11 +177,19 @@ public struct SettingsView: View {
         switch pane {
         case .general:
           Section { languageSection }
+          if let updates { UpdateSettingsSection(updates: updates, language: model.settings.language) }
         case .input:
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
-          if let input = model.inputMethod { InputMethodSettingsView(input: input, language: model.settings.language) }
+          launcherSettingsSection
+          if let input = model.inputMethod {
+            InputMethodSettingsView(
+              input: input, language: model.settings.language,
+              keyboardFocus: $focusedSettingsSection, accessibilityFocus: $accessibilityFocusedSettingsSection
+            )
+            .id(SettingsSection.inputMethod)
+          }
         case .models:
           Section { speechEngineSection }
           Section { decisionProviderSettingsSection }
@@ -236,6 +248,8 @@ public struct SettingsView: View {
       switch destination {
       case .privacyNotice(let document):
         PrivacyNoticeSheet(document: document, language: model.settings.language)
+      case .clipboardVault(let session):
+        SystemClipboardVaultSheet(session: session, language: model.settings.language)
       case .corpusArchive:
         CorpusRecordingArchiveSheet(model: model.corpusArchive, language: model.settings.language)
       }
@@ -315,6 +329,33 @@ public struct SettingsView: View {
 }
 
 extension SettingsView {
+  var launcherSettingsSection: some View {
+    func text(_ key: LauncherText) -> String { L10n.launcher(key, language: model.settings.language) }
+    return Section(text(.title)) {
+      if model.settings.hasUnavailableScalarSettings(in: .launcher) {
+        unavailableScalarSettingsWarning(.launcher)
+      }
+      Group {
+        Toggle(
+          text(.shortcut),
+          isOn: Binding(get: { model.launcher.shortcutEnabled }, set: model.setLauncherShortcutEnabled)
+        )
+        .accessibilityIdentifier("settings.launcher.shortcut")
+        if model.launcher.shortcutUnavailable {
+          HStack {
+            Label(text(.conflict), systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
+              .font(.caption).foregroundStyle(.orange)
+            Spacer()
+            Button(text(.retry)) { model.launcher.configureShortcut(enabled: true) }
+          }
+        } else {
+          Text(text(.shortcutHelp)).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .disabled(!model.settings.canMutateScalarSettings(in: .launcher))
+    }
+  }
+
   private var recordPanelSection: some View {
     settingsDisclosure(.recordPanel) {
       if model.settings.hasUnavailableScalarSettings(in: .systemClipboard) {

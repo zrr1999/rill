@@ -195,6 +195,56 @@ final class RecordQuickPanelRenderTests: XCTestCase {
     }
   }
 
+  func testRenderLauncher() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR for launcher evidence.")
+    }
+    let output = URL(filePath: directory)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for dark in [false, true] {
+      let titles = [
+        ("Notes", "备忘录"), ("Calendar", "日历"), ("Calculator", "计算器"), ("Clock", "时钟"),
+        ("Mail", "邮件"), ("Maps", "地图"), ("Music", "音乐"), ("Reminders", "提醒事项"), ("Books", "图书"),
+      ]
+      let apps = titles.enumerated().map { index, title in
+        LauncherApplication(
+          url: URL(filePath: "/System/Applications/\(title.0).app"), bundleIdentifier: "test.\(index)",
+          name: dark ? title.0 : title.1, isRunning: index < 2)
+      }
+      let launcher = LauncherModel(applications: { apps }, perform: { _ in }, setShortcut: { _ in !dark })
+      let model = makeHarness(launcher: launcher).model
+      model.applyLanguage(dark ? .english : .simplifiedChinese)
+      launcher.start()
+      await launcher.waitForSearch()
+      XCTAssertFalse(launcher.results.isEmpty)
+      let style = dark ? "dark" : "light"
+      for actions in [false, true] {
+        if actions { launcher.toggleActions() }
+        let view = NSHostingView(
+          rootView: LauncherPanelView(model: model, onSubmit: { _ in }, onCancel: {})
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light))
+        try await render(
+          view, size: NSSize(width: dark ? 620 : 668, height: dark ? 400 : 468), dark: dark,
+          to: output.appending(path: "launcher-\(actions ? "actions" : "apps")-\(style).png"), settle: true)
+      }
+      if dark { launcher.configureShortcut(enabled: true) }
+      for unavailable in [false, true] where !unavailable || !dark {
+        if unavailable { model.settings.unavailableScalarSettingKeys.insert(.launcherShortcutEnabled) }
+        let settings = NSHostingView(
+          rootView: Form { SettingsView(model: model, pane: .input).launcherSettingsSection }
+            .formStyle(.grouped)
+            .environment(\.colorScheme, dark ? .dark : .light))
+        let scene = unavailable ? "settings-unavailable" : "settings"
+        try await render(
+          settings, size: NSSize(width: 520, height: unavailable ? 210 : 180), dark: dark,
+          to: output.appending(path: "launcher-\(scene)-\(style).png"), settle: true)
+      }
+      launcher.shutdown()
+      await model.recordWorkspace.shutdown()
+    }
+  }
+
   private func render<Content: View>(
     _ view: NSHostingView<Content>, size: NSSize, dark: Bool, to url: URL, settle: Bool = false
   ) async throws {
@@ -212,7 +262,7 @@ final class RecordQuickPanelRenderTests: XCTestCase {
     if settle { try await Task.sleep(for: .seconds(1)) }
     view.layoutSubtreeIfNeeded()
     let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-    view.cacheDisplay(in: view.bounds, to: bitmap)
+    window.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: bitmap) }
     try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
     window.close()
   }

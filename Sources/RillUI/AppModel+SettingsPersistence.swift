@@ -62,15 +62,15 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
   case speechRoute
   case localSpeech
   case openAI
-
   case input
+  case launcher
 
   public var id: String { rawValue }
 
   var settingKeys: Set<AppSettingKey> {
     switch self {
     case .interface:
-      [.interfaceLanguage]
+      [.interfaceLanguage, .voiceSetupCompleted]
     case .systemClipboard:
       [
         .systemClipboardCaptureEnabled,
@@ -93,10 +93,9 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
       [.openAIBaseURL, .openAIModel]
 
     case .input:
-      [
-        .longRecordingModeEnabled,
-        .recordingDurationLimit,
-      ]
+      [.longRecordingModeEnabled, .recordingDurationLimit]
+    case .launcher:
+      [.launcherShortcutEnabled]
     }
   }
 
@@ -116,6 +115,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .openAI: L10n.resource("models.service.llm")
 
     case .input: L10n.resource("settings.domain.input")
+    case .launcher: L10n.resource("launcher.title")
     }
   }
 }
@@ -325,6 +325,9 @@ extension AppModel {
     self.settings.isRestoringSettings = true
     applyStoredWorkflowSettings(settings, workflowFiles: workflowFiles)
     applyStoredInterfaceSettings(settings)
+    let available = settings.values.filter { shouldApplyStoredSetting($0.key) }
+    applyScalarSettings(available, in: .input)
+    applyScalarSettings(available, in: .launcher)
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -517,6 +520,9 @@ extension AppModel {
   }
 
   func applyStoredInterfaceSettings(_ settings: StoredAppSettingsSnapshot) {
+    if shouldApplyStoredSetting(.voiceSetupCompleted) {
+      didFinishVoiceSetup = settings.values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
+    }
     if shouldApplyStoredSetting(.interfaceLanguage),
       let storedLanguage = settings.values[.interfaceLanguage],
       let restoredLanguage = AppLanguage(rawValue: storedLanguage)
@@ -567,21 +573,6 @@ extension AppModel {
         ttsModelOptions.contains(where: { $0.id == storedModel })
           ? (storedModel ?? defaultTTSModelIdentifier)
           : defaultTTSModelIdentifier)
-    }
-
-    if shouldApplyStoredSetting(.longRecordingModeEnabled),
-      let rawLongRecordingMode = settings.values[.longRecordingModeEnabled]
-    {
-      applyLongRecordingModeEnabled(
-        AppSettingsCodec.storedBoolean(
-          rawLongRecordingMode, defaultValue: false))
-    }
-
-    if shouldApplyStoredSetting(.recordingDurationLimit),
-      let rawDurationLimit = settings.values[.recordingDurationLimit],
-      let durationLimit = RecordingDurationLimit(rawValue: rawDurationLimit)
-    {
-      applyRecordingDurationLimit(durationLimit)
     }
   }
 
@@ -882,6 +873,7 @@ extension AppModel {
       {
         applyLanguage(recoveredLanguage)
       }
+      didFinishVoiceSetup = values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
     case .systemClipboard:
       applyResolvedClipboardCapturePreference(
         enabled: values[.systemClipboardCaptureEnabled].flatMap(
@@ -926,6 +918,10 @@ extension AppModel {
       }
       if let model = values[AppSettingKey.openAIModel] {
         applyLanguageModelIdentifier(model)
+      }
+    case .launcher:
+      if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
+        launcher.configureShortcut(enabled: enabled)
       }
     case .input:
       if let rawValue = values[.longRecordingModeEnabled],
@@ -1480,6 +1476,13 @@ extension AppModel {
     applyPrivacyPolicySettings(policy)
   }
 
+  func setClipboardSecretHandling(_ handling: SystemClipboardSecretHandling) {
+    guard privacySettingsAreEditable, settings.privacyPolicySettings.clipboardSecretHandling != handling else { return }
+    var policy = settings.privacyPolicySettings
+    policy.clipboardSecretHandling = handling
+    applyPrivacyPolicySettings(policy)
+  }
+
   func setPrivacySecureInputConservativeMode(_ isEnabled: Bool) {
     guard privacySettingsAreEditable else { return }
     var policy = self.settings.privacyPolicySettings
@@ -1617,13 +1620,7 @@ extension AppModel {
     self.settings.isLoadingPrivacySettings = true
     workflowLibraryChangedAction()
     let settingsStore = self.settingsStore
-    let settingKeys: [AppSettingKey] = [
-      .privacySensitiveAppRules,
-      .privacyCloudConfirmationRequired,
-      .privacyCloudProcessingAuthorizations,
-      .privacyHistoryPreviewMode,
-      .privacySecureInputConservativeMode,
-    ]
+    let settingKeys = Array(AppSettingsCodec.privacySettingKeys)
     let slot = AppModelSettingsReadTaskSlot.privacySettingsRetry
     let taskID = UUID()
     let taskOwner = self.settings.settingsReadTaskOwner

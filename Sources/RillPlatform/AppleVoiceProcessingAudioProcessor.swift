@@ -199,6 +199,45 @@ protocol AppleVoiceProcessingEngineConfigurationTarget: AnyObject {
   func establishVoiceProcessingOutputPath(matching format: AppleVoiceProcessingIOFormat) -> Bool
 }
 
+enum MicrophoneInput {
+  // Leave the input node uninitialized when following the system default.
+  static func selectDevice(
+    _ inputDeviceID: AppleVoiceProcessingInputDeviceID?, on unit: @autoclosure () -> AudioUnit?
+  ) throws {
+    guard let inputDeviceID else { return }
+    guard let audioUnit = unit() else {
+      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
+    }
+    var mutableInputDeviceID = inputDeviceID
+    let status = AudioUnitSetProperty(
+      audioUnit,
+      kAudioOutputUnitProperty_CurrentDevice,
+      kAudioUnitScope_Global,
+      0,
+      &mutableInputDeviceID,
+      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
+    )
+    guard status == noErr else {
+      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
+    }
+  }
+
+  static func readyForStart(
+    in engine: AVAudioEngine, configured: Bool
+  ) throws -> (node: AVAudioInputNode, format: AVAudioFormat) {
+    guard configured else { throw AppleVoiceProcessingAudioError.engineWasNotConfigured }
+    guard !engine.isRunning else { throw AppleVoiceProcessingAudioError.engineMustBeStopped }
+    let node = engine.inputNode
+    guard let format = format(on: node) else { throw AppleVoiceProcessingAudioError.invalidInputFormat }
+    return (node, format)
+  }
+
+  static func format(on node: AVAudioInputNode) -> AVAudioFormat? {
+    let format = node.outputFormat(forBus: 0)
+    return format.sampleRate > 0 && format.channelCount > 0 ? format : nil
+  }
+}
+
 struct AppleVoiceProcessingIOFormat: Equatable, @unchecked Sendable {
   let audioFormat: AVAudioFormat
 
@@ -241,9 +280,8 @@ final class AppleVoiceProcessingOutputPath: @unchecked Sendable {
   }
 
   var inputFormat: AppleVoiceProcessingIOFormat? {
-    let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { return nil }
-    return AppleVoiceProcessingIOFormat(audioFormat: inputFormat)
+    MicrophoneInput.format(on: engine.inputNode)
+      .map(AppleVoiceProcessingIOFormat.init(audioFormat:))
   }
 
   func establish(matching format: AppleVoiceProcessingIOFormat) -> Bool {
@@ -404,6 +442,57 @@ struct AppleVoiceProcessingConfigurationChangePolicy: Equatable, Sendable {
 final class AppleVoiceProcessingConfigurationReuseState: @unchecked Sendable {
   private let lock = NSLock()
   private var configured = false
+  private let notifications: NotificationCenter
+  private var observer: NSObjectProtocol?
+  private var generation: UInt64 = 0
+  private var changes = AppleVoiceProcessingConfigurationChangePolicy()
+
+  init(notifications: NotificationCenter = .default) {
+    self.notifications = notifications
+  }
+
+  // A retained engine may be started again before a notification from the previous
+  // capture finishes. Check the generation and invalidate the graph under one lock.
+  func observeChanges(
+    on engine: AVAudioEngine, failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void
+  ) {
+    replaceObserver { generation in
+      notifications.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+      ) { [weak self] _ in
+        guard let self else { return }
+        let shouldFail = self.lock.withLock {
+          guard self.generation == generation, self.changes.observeConfigurationChange() else { return false }
+          self.configured = false
+          return true
+        }
+        if shouldFail { failureHandler(.inputConfigurationChanged) }
+      }
+    }
+  }
+
+  func stopObserving() {
+    replaceObserver { _ in nil }
+  }
+
+  private func replaceObserver(_ register: (UInt64) -> NSObjectProtocol?) {
+    let previous = lock.withLock {
+      let previous = observer
+      generation &+= 1
+      changes = AppleVoiceProcessingConfigurationChangePolicy()
+      observer = register(generation)
+      return previous
+    }
+    if let previous { notifications.removeObserver(previous) }
+  }
+
+  var revision: UInt64 {
+    lock.withLock { changes.revision }
+  }
+
+  func completeStartValidation(ifRevisionMatches revision: UInt64) -> Bool {
+    lock.withLock { changes.completeStartValidation(ifRevisionMatches: revision) }
+  }
 
   var isConfigured: Bool {
     lock.withLock { configured }
@@ -443,10 +532,21 @@ struct AppleVoiceProcessingChannelSelection: Equatable, Sendable {
   let channelRMS: [Float]
 }
 
+private func captureRMS(_ samples: some RandomAccessCollection<Float>) -> Float {
+  guard !samples.isEmpty else { return 0 }
+  var squaredSum = 0.0
+  for sample in samples {
+    let value = Double(sample)
+    squaredSum += value * value
+  }
+  let result = Float((squaredSum / Double(samples.count)).squareRoot())
+  return result.isFinite ? result : 0
+}
+
 enum AppleVoiceProcessingChannelSelector {
   static func select(channelSamples: [[Float]]) -> AppleVoiceProcessingChannelSelection? {
     guard !channelSamples.isEmpty else { return nil }
-    return selection(channelRMS: channelSamples.map(rms))
+    return selection(channelRMS: channelSamples.map(captureRMS))
   }
 
   static func select(
@@ -471,27 +571,10 @@ enum AppleVoiceProcessingChannelSelector {
     var channelRMS: [Float] = []
     channelRMS.reserveCapacity(channelCount)
     for channelIndex in 0..<channelCount {
-      var squaredSum = 0.0
-      let samples = channelData[channelIndex]
-      for frameIndex in 0..<frameLength {
-        let sample = Double(samples[frameIndex])
-        squaredSum += sample * sample
-      }
-      let value = Float((squaredSum / Double(frameLength)).squareRoot())
-      channelRMS.append(value.isFinite ? value : 0)
+      let samples = UnsafeBufferPointer(start: channelData[channelIndex], count: frameLength)
+      channelRMS.append(captureRMS(samples))
     }
     return selection(channelRMS: channelRMS)
-  }
-
-  private static func rms(_ samples: [Float]) -> Float {
-    guard !samples.isEmpty else { return 0 }
-    var squaredSum = 0.0
-    for sample in samples {
-      let value = Double(sample)
-      squaredSum += value * value
-    }
-    let result = Float((squaredSum / Double(samples.count)).squareRoot())
-    return result.isFinite ? result : 0
   }
 
   private static func selection(
@@ -518,6 +601,13 @@ struct AppleVoiceProcessingCaptureDiagnostics: Equatable, Sendable {
   let selectedChannel: Int
   let channelRMS: [Float]
   let outputRMS: Float
+
+  func log(to logger: Logger, source: String) {
+    let levels = channelRMS.map { String(format: "%.6f", $0) }.joined(separator: ",")
+    logger.debug(
+      "\(source, privacy: .public) input format=\(inputFormatDescription, privacy: .public) selectedChannel=\(selectedChannel, privacy: .public) channelRMS=[\(levels, privacy: .public)] outputRMS=\(outputRMS, privacy: .public)"
+    )
+  }
 }
 
 struct AppleVoiceProcessingCaptureConversion: Sendable {
@@ -536,6 +626,37 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
 
   init(outputFormat: AVAudioFormat) {
     self.outputFormat = outputFormat
+  }
+
+  static func makeTap(
+    format: AppleVoiceProcessingCaptureFormat,
+    bufferHandler: @escaping @Sendable ([Float]) -> Void,
+    failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void,
+    diagnostics: @escaping @Sendable (AppleVoiceProcessingCaptureConversion) -> Void
+  ) throws -> AVAudioNodeTapBlock {
+    guard
+      let outputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: format.sampleRate,
+        channels: format.channelCount,
+        interleaved: false
+      )
+    else {
+      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
+    }
+    let captureConverter = Self(outputFormat: outputFormat)
+
+    return { buffer, _ in
+      do {
+        let conversion = try captureConverter.convert(buffer)
+        diagnostics(conversion)
+        bufferHandler(conversion.samples)
+      } catch let error as AppleVoiceProcessingAudioError {
+        failureHandler(error)
+      } catch {
+        failureHandler(.audioConversionFailed(error.localizedDescription))
+      }
+    }
   }
 
   func convert(_ buffer: AVAudioPCMBuffer) throws -> AppleVoiceProcessingCaptureConversion {
@@ -584,7 +705,7 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
         inputChannelCount: buffer.format.channelCount,
         selectedChannel: selection.selectedChannel,
         channelRMS: selection.channelRMS,
-        outputRMS: Self.rms(samples)
+        outputRMS: captureRMS(samples)
       ),
       shouldReportDiagnostics: shouldReportDiagnostics
     )
@@ -666,17 +787,6 @@ final class AppleVoiceProcessingCaptureConverter: @unchecked Sendable {
     }
     return outputBuffer
   }
-
-  private static func rms(_ samples: [Float]) -> Float {
-    guard !samples.isEmpty else { return 0 }
-    var squaredSum = 0.0
-    for sample in samples {
-      let value = Double(sample)
-      squaredSum += value * value
-    }
-    let result = Float((squaredSum / Double(samples.count)).squareRoot())
-    return result.isFinite ? result : 0
-  }
 }
 
 private final class AppleVoiceProcessingConverterInputSupply: @unchecked Sendable {
@@ -744,10 +854,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
   private let startedStateValidator = AppleVoiceProcessingStartedStateValidator()
   private let configurationReuseState = AppleVoiceProcessingConfigurationReuseState()
   private let tearDownLock = NSLock()
-  private let configurationChangeLock = NSLock()
   private var isTapInstalled = false
-  private var configurationChangeObserver: NSObjectProtocol?
-  private var configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
 
   init(inputDeviceID: AppleVoiceProcessingInputDeviceID?) {
     let engine = AVAudioEngine()
@@ -800,7 +907,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
   }
 
   func configureVoiceProcessingInputDevice() throws {
-    try configureInputDeviceIfNeeded()
+    try MicrophoneInput.selectDevice(inputDeviceID, on: engine.inputNode.audioUnit)
   }
 
   func establishVoiceProcessingOutputPath(
@@ -825,73 +932,23 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     bufferHandler: @escaping @Sendable ([Float]) -> Void,
     failureHandler: @escaping @Sendable (AppleVoiceProcessingAudioError) -> Void
   ) throws {
-    guard configurationReuseState.isConfigured else {
-      throw AppleVoiceProcessingAudioError.engineWasNotConfigured
-    }
-    guard !engine.isRunning else {
-      throw AppleVoiceProcessingAudioError.engineMustBeStopped
-    }
-
-    let inputNode = engine.inputNode
-    let inputFormat = inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-      throw AppleVoiceProcessingAudioError.invalidInputFormat
-    }
-    guard
-      let outputFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: format.sampleRate,
-        channels: format.channelCount,
-        interleaved: false
-      )
-    else {
-      throw AppleVoiceProcessingAudioError.outputFormatCreationFailed
-    }
-    let captureConverter = AppleVoiceProcessingCaptureConverter(outputFormat: outputFormat)
-
-    inputNode.installTap(
-      onBus: 0,
-      bufferSize: format.bufferFrameCount,
-      format: nil
-    ) { buffer, _ in
-      do {
-        let conversion = try captureConverter.convert(buffer)
-        if conversion.shouldReportDiagnostics {
-          let diagnostics = conversion.diagnostics
-          let channelRMS = diagnostics.channelRMS
-            .map { String(format: "%.6f", $0) }
-            .joined(separator: ",")
-          Self.logger.debug(
-            "VPIO input format=\(diagnostics.inputFormatDescription, privacy: .public) selectedChannel=\(diagnostics.selectedChannel, privacy: .public) channelRMS=[\(channelRMS, privacy: .public)] outputRMS=\(diagnostics.outputRMS, privacy: .public)"
-          )
-        }
-        bufferHandler(conversion.samples)
-      } catch let error as AppleVoiceProcessingAudioError {
-        failureHandler(error)
-      } catch {
-        failureHandler(.audioConversionFailed(error.localizedDescription))
+    let (inputNode, inputFormat) = try MicrophoneInput.readyForStart(
+      in: engine, configured: configurationReuseState.isConfigured
+    )
+    let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
+      format: format,
+      bufferHandler: bufferHandler,
+      failureHandler: failureHandler
+    ) { conversion in
+      if conversion.shouldReportDiagnostics {
+        conversion.diagnostics.log(to: Self.logger, source: "VPIO")
       }
     }
+    inputNode.installTap(onBus: 0, bufferSize: format.bufferFrameCount, format: nil, block: tap)
     isTapInstalled = true
 
     do {
-      configurationChangeLock.withLock {
-        configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-      }
-      configurationChangeObserver = NotificationCenter.default.addObserver(
-        forName: .AVAudioEngineConfigurationChange,
-        object: engine,
-        queue: nil
-      ) { [weak self] _ in
-        guard let self else { return }
-        let shouldFailCapture = self.configurationChangeLock.withLock {
-          self.configurationChangePolicy.observeConfigurationChange()
-        }
-        if shouldFailCapture {
-          self.configurationReuseState.invalidate()
-          failureHandler(.inputConfigurationChanged)
-        }
-      }
+      configurationReuseState.observeChanges(on: engine, failureHandler: failureHandler)
       enableRecordingOtherAudioDucking()
       engine.prepare()
       let preparedInputFormat = AppleVoiceProcessingIOFormat(
@@ -906,9 +963,7 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
       try engine.start()
       var didCommitStableStartedState = false
       for _ in 0..<4 {
-        let observedRevision = configurationChangeLock.withLock {
-          configurationChangePolicy.revision
-        }
+        let observedRevision = configurationReuseState.revision
         let startedInputFormat = AppleVoiceProcessingIOFormat(
           audioFormat: inputNode.outputFormat(forBus: 0)
         )
@@ -926,17 +981,10 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
             )
           )
         } catch {
-          let changedDuringValidation = configurationChangeLock.withLock {
-            configurationChangePolicy.revision != observedRevision
-          }
-          if changedDuringValidation { continue }
+          if configurationReuseState.revision != observedRevision { continue }
           throw error
         }
-        didCommitStableStartedState = configurationChangeLock.withLock {
-          configurationChangePolicy.completeStartValidation(
-            ifRevisionMatches: observedRevision
-          )
-        }
+        didCommitStableStartedState = configurationReuseState.completeStartValidation(ifRevisionMatches: observedRevision)
         if didCommitStableStartedState { break }
       }
       guard didCommitStableStartedState else {
@@ -956,36 +1004,11 @@ private final class LiveAppleVoiceProcessingAudioEngineSession:
     tearDownEngine(preserveConfiguration: configurationReuseState.isConfigured)
   }
 
-  private func configureInputDeviceIfNeeded() throws {
-    guard let inputDeviceID else { return }
-    guard let audioUnit = engine.inputNode.audioUnit else {
-      throw AppleVoiceProcessingAudioError.inputDeviceUnavailable
-    }
-    var mutableInputDeviceID = inputDeviceID
-    let status = AudioUnitSetProperty(
-      audioUnit,
-      kAudioOutputUnitProperty_CurrentDevice,
-      kAudioUnitScope_Global,
-      0,
-      &mutableInputDeviceID,
-      UInt32(MemoryLayout<AppleVoiceProcessingInputDeviceID>.size)
-    )
-    guard status == noErr else {
-      throw AppleVoiceProcessingAudioError.inputDeviceConfigurationFailed(status)
-    }
-  }
-
   private func tearDownEngine(preserveConfiguration: Bool) {
     tearDownLock.lock()
     defer { tearDownLock.unlock() }
 
-    if let configurationChangeObserver {
-      NotificationCenter.default.removeObserver(configurationChangeObserver)
-      self.configurationChangeObserver = nil
-    }
-    configurationChangeLock.withLock {
-      configurationChangePolicy = AppleVoiceProcessingConfigurationChangePolicy()
-    }
+    configurationReuseState.stopObserving()
     engine.stop()
     minimizeOtherAudioDucking()
     if isTapInstalled {

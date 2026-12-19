@@ -10,10 +10,10 @@ final class SQLiteRecordGraphPersistenceTests: XCTestCase {
     let fixture = try makeFixture(byte: 0x71)
     _ = fixture.store
 
-    XCTAssertEqual(try integerQuery("PRAGMA user_version;", at: fixture.databaseURL), 16)
+    XCTAssertEqual(try integerQuery("PRAGMA user_version;", at: fixture.databaseURL), 17)
     XCTAssertEqual(
       try columnNames(in: "voice_utterance_facts", at: fixture.databaseURL),
-      ["run_id", "body", "audio", "plaintext_body_size", "plaintext_audio_size", "record_key"]
+      ["run_id", "body", "audio", "plaintext_body_size", "plaintext_audio_size", "record_key", "cataloged"]
     )
     XCTAssertEqual(
       try columnNames(in: "record_graph_metadata", at: fixture.databaseURL),

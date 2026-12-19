@@ -51,18 +51,28 @@ assemble_package() {
 }
 
 sign_and_verify_package() {
+  bash "$SCRIPT_DIR/sign_sparkle.sh" "$APP_BUNDLE" -
+  if plutil -extract SUFeedURL raw -o - "$APP_BUNDLE/Contents/Info.plist" >/dev/null 2>&1; then
+    error "A preflight app must not fetch release updates"
+  fi
   codesign --force --sign - \
     "$APP_BUNDLE/Contents/Helpers/$MLX_RESOURCE_BUNDLE_NAME"
   codesign --force --options runtime --sign - \
     "$APP_BUNDLE/Contents/Helpers/RillSpeechWorker"
   uv run --no-build --script "$SCRIPT_DIR/assemble_input_method.py" \
     --sign-existing "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app"
-  codesign --force --options runtime --sign - "$APP_BUNDLE"
+  # The ad-hoc preflight host has no team ID for library validation with Sparkle.
+  codesign --force --options 0 --sign - "$APP_BUNDLE"
   codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
   "$APP_BUNDLE/Contents/Helpers/RillSpeechWorker" </dev/null
 
   uv run --no-build --script "$SCRIPT_DIR/validate_input_method.py" bundle \
     "$APP_BUNDLE/Contents/Helpers/RillInputMethod.app"
+}
+
+build_and_verify_dmg() {
+  uv run --no-build --locked --script "$SCRIPT_DIR/build_dmg.py" "$APP_BUNDLE" "$PACKAGE_SMOKE_ROOT/Rill.dmg"
+  hdiutil verify "$PACKAGE_SMOKE_ROOT/Rill.dmg"
 }
 
 archive_package() {
@@ -123,6 +133,7 @@ APP_BUNDLE="$PACKAGE_SMOKE_ROOT/Rill.app"
 run_stage build locked_swift release --worker-cache "$WORKER_CACHE" --result-file "$BUILD_RESULT"
 run_stage assemble assemble_package
 run_stage verify sign_and_verify_package
+run_stage dmg build_and_verify_dmg
 run_stage working-diff check_working_diff
 if [[ -n "${RILL_PREFLIGHT_APP_DIR:-}" ]]; then
   run_stage archive archive_package

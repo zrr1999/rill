@@ -205,8 +205,7 @@ public actor RecordStore {
     didSet { dirtyCatalogIDs.removeAll(keepingCapacity: true) }
   }
   private var isInitialized = false
-  private var isInitializing = false
-  private var initializationWaiters: [CheckedContinuation<Void, Never>] = []
+  private var initializationTask: Task<Void, Never>?
   private var initializationError: RecordStoreError?
   private var isPersistingGraph = false
   private var graphPersistenceWaiters: [CheckedContinuation<Void, Never>] = []
@@ -219,9 +218,7 @@ public actor RecordStore {
   private var admissionWasLimited = false {
     didSet { catalogSnapshotCache = nil }
   }
-  private var searchCache: [RecordID: RecordSearchDocument] = [:]
-  private var searchCacheOrder: [RecordID] = []
-  private var searchCacheBytes = 0
+  private var searchCache = RecordSearchCache()
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
@@ -242,33 +239,32 @@ public actor RecordStore {
 
   private func ensureInitialized(waitForWrites: Bool = true) async throws {
     if !isInitialized {
-      if isInitializing {
-        await withCheckedContinuation { continuation in
-          initializationWaiters.append(continuation)
-        }
-      } else {
-        isInitializing = true
-        await loadPersistedGraph()
-        if initializationError == nil {
-          do {
-            if committedGraphState == nil { committedGraphState = graphState }
-            try await recoverUncatalogedVoiceFacts()
-          } catch {
-            initializationError = .persistenceUnavailable
-          }
-        }
-        isInitializing = false
-        isInitialized = true
-        let waiters = initializationWaiters
-        initializationWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
+      if initializationTask == nil {
+        // Recovery belongs to the store. Closing the first observing panel can cancel its read.
+        initializationTask = Task { await initializeFromPersistence() }
       }
+      await initializationTask?.value
+      try Task.checkCancellation()
     }
     if let initializationError { throw initializationError }
     if committedGraphState == nil {
       committedGraphState = graphState
     }
     if waitForWrites { await waitForGraphPersistence() }
+  }
+
+  private func initializeFromPersistence() async {
+    await loadPersistedGraph()
+    if initializationError == nil {
+      if committedGraphState == nil { committedGraphState = graphState }
+      do {
+        try await recoverUncatalogedVoiceFacts()
+      } catch {
+        initializationError = .persistenceUnavailable
+      }
+    }
+    isInitialized = true
+    initializationTask = nil
   }
 
   public func snapshot() async throws -> RecordStoreSnapshot {
@@ -415,17 +411,10 @@ public actor RecordStore {
     fulfilling bufferEntryID: BufferEntryID? = nil, recognitionText: String? = nil,
     voiceCapture: VoiceUtteranceCapture? = nil, recoveredFact: VoiceUtteranceFact? = nil
   ) async throws -> RecordProjection {
-    let destinations = RecordGraphRules.stableUnique(destinationCollectionIDs)
-    let voiceFact: VoiceUtteranceFact?
-    if let voiceCapture {
-      voiceFact = try await makeVoiceUtteranceFact(draft: draft, destinations: destinations, capture: voiceCapture)
-      await waitForGraphPersistence()
-    } else {
-      voiceFact = recoveredFact
-    }
     if let bufferEntryID {
       guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
     }
+    let destinations = RecordGraphRules.stableUnique(destinationCollectionIDs)
     guard destinations.count <= RecordGraphLimits.maximumRouteCollections else {
       throw RecordStoreError.routeCollectionLimitReached
     }
@@ -441,8 +430,21 @@ public actor RecordStore {
       }
     if let textDraft { try validateBufferDraft(textDraft) }
     let digest = contentDigest(of: encoded)
+    let voiceFact =
+      try recoveredFact
+      ?? makeVoiceUtteranceFact(
+        draft: draft, destinations: destinations, capture: voiceCapture)
     if !isDerivedCapture(draft.provenance) {
-      let lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+      let lookup: ContentLookup
+      if let existingID = recoveredFact?.existingRecordID {
+        if try await materializedRecord(existingID)?.payload == draft.payload {
+          lookup = ContentLookup(match: existingID, digests: [:])
+        } else {
+          lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+        }
+      } else {
+        lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+      }
       await waitForGraphPersistence()
       if let bufferEntryID {
         guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
@@ -943,51 +945,50 @@ public actor RecordStore {
     manualMembershipID: RecordMembershipID? = nil
   ) async throws -> RecordDeliveryLease {
     try await ensureInitialized()
-    for collectionID in sourceCollectionIDs {
-      guard let collection = graphState.collectionsByID[collectionID] else { continue }
-      let membership: RecordMembership?
-      if collection.selectionPolicy == .manual {
-        guard let manualMembershipID else { continue }
-        membership = graphState.membershipsByID[manualMembershipID].flatMap {
-          $0.collectionID == collectionID && $0.state == .active ? $0 : nil
-        }
-      } else {
-        let candidates = graphState.membershipIDsByCollectionID[collectionID, default: []]
-          .compactMap { graphState.membershipsByID[$0] }
-          .filter { $0.state == .active && !leasedMembershipIDs.contains($0.id) }
-        switch collection.selectionPolicy {
-        case .newestFirst: membership = candidates.max { $0.ordinal < $1.ordinal }
-        case .oldestFirst: membership = candidates.min { $0.ordinal < $1.ordinal }
-        case .manual: membership = nil
-        }
+    while let membership = deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) {
+      guard let record = try await materializedRecord(membership.recordID) else {
+        throw RecordStoreError.recordUnavailable
       }
-      guard let membership,
-        !leasedMembershipIDs.contains(membership.id),
-        let record = try await materializedRecord(membership.recordID),
-        graphState.membershipsByID[membership.id] == membership,
-        !leasedMembershipIDs.contains(membership.id)
-      else { continue }
-      let leaseID = UUID()
-      leasesByID[leaseID] = LeaseState(
-        membershipID: membership.id,
-        expectedRevision: membership.revision,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
-      leasedMembershipIDs.insert(membership.id)
-      return RecordDeliveryLease(
-        id: leaseID,
-        record: record,
-        membership: membership,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
+      // Loading a cold payload can let another request take the lease or change the route's selection.
+      guard deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) == membership else {
+        try Task.checkCancellation()
+        continue
+      }
+      return try reserveDelivery(of: record, membership: membership, sink: sink)
     }
     if manualMembershipID != nil { throw RecordStoreError.membershipUnavailable }
     if sourceCollectionIDs.contains(where: { graphState.collectionsByID[$0]?.selectionPolicy == .manual }) {
       throw RecordStoreError.manualSelectionRequired
     }
     throw RecordStoreError.membershipUnavailable
+  }
+
+  private func deliveryCandidate(
+    in sourceCollectionIDs: [RecordCollectionID],
+    manualMembershipID: RecordMembershipID?
+  ) -> RecordMembership? {
+    func available(_ id: RecordMembershipID) -> Bool {
+      graphState.membershipsByID[id]?.state == .active && !leasedMembershipIDs.contains(id)
+    }
+
+    for collectionID in sourceCollectionIDs {
+      guard let collection = graphState.collectionsByID[collectionID] else { continue }
+      // The collection index is ordered by increasing ordinal, including after a restart.
+      let ids = graphState.membershipIDsByCollectionID[collectionID, default: []]
+      let selected: RecordMembershipID?
+      switch collection.selectionPolicy {
+      case .newestFirst: selected = ids.last(where: available)
+      case .oldestFirst: selected = ids.first(where: available)
+      case .manual:
+        guard let manualMembershipID,
+          graphState.membershipsByID[manualMembershipID]?.collectionID == collectionID,
+          available(manualMembershipID)
+        else { continue }
+        selected = manualMembershipID
+      }
+      if let selected { return graphState.membershipsByID[selected] }
+    }
+    return nil
   }
 
   public func beginDelivery(
@@ -1009,6 +1010,15 @@ public actor RecordStore {
     guard !leasedMembershipIDs.contains(membership.id) else {
       throw RecordStoreError.membershipAlreadyInUse
     }
+    return try reserveDelivery(of: record, membership: membership, sink: sink)
+  }
+
+  private func reserveDelivery(
+    of record: Record,
+    membership: RecordMembership,
+    sink: RecordSinkIdentity
+  ) throws -> RecordDeliveryLease {
+    try Task.checkCancellation()
     guard let collection = graphState.collectionsByID[membership.collectionID] else {
       throw RecordStoreError.collectionUnavailable
     }
@@ -1304,18 +1314,15 @@ public actor RecordStore {
   private func makeVoiceUtteranceFact(
     draft: RecordDraft,
     destinations: [RecordCollectionID],
-    capture: VoiceUtteranceCapture
-  ) async throws -> VoiceUtteranceFact? {
-    guard persistence != nil, !isDerivedCapture(draft.provenance) else { return nil }
+    capture: VoiceUtteranceCapture?
+  ) throws -> VoiceUtteranceFact? {
+    guard persistence != nil, let capture, !isDerivedCapture(draft.provenance) else { return nil }
     guard case .text(let payloadText) = draft.payload, let runID = draft.provenance.workflowRunID else {
       throw RecordStoreError.invalidGraph
     }
     let audio: Data
     do {
-      audio = try await VoiceUtteranceFact.audioBytes(from: capture.audio)
-      try Task.checkCancellation()
-    } catch is CancellationError {
-      throw CancellationError()
+      audio = try VoiceUtteranceFact.audioBytes(from: capture.audio)
     } catch VoiceUtteranceFactError.tooLarge {
       throw RecordStoreError.payloadLimitReached
     } catch {
@@ -1349,16 +1356,29 @@ public actor RecordStore {
     for runID in runIDs {
       guard let fact = try await catalogStore.loadVoiceUtteranceFact(runID: runID) else { continue }
       guard fact.provenance.workflowRunID == fact.runID else { throw RecordStoreError.invalidGraph }
-      if let id = catalogedRuns[runID], try await materializedRecord(id)?.payload == .text(fact.payloadText) {
+      if fact.existingRecordID == nil, fact.draftDestination == nil,
+        let id = catalogedRuns[runID], try await materializedRecord(id)?.payload == .text(fact.payloadText)
+      {
         try await persistCurrentGraph(voiceFact: (fact, id))
         continue
       }
       let destinations = fact.collectionIDs.filter { graphState.collectionsByID[$0] != nil }
+      let draft = RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt)
       do {
-        _ = try await ingestInitialized(
-          RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt),
-          into: destinations, recoveredFact: fact)
-      } catch RecordStoreError.recordLimitReached, RecordStoreError.totalPayloadLimitReached, RecordStoreError.membershipLimitReached {
+        if let destination = fact.draftDestination {
+          let suggestion = BufferDraftSuggestion(id: runID, text: fact.payloadText, recognitionText: destination.recognitionText)
+          do {
+            let entry = try bufferEntryReceiving(suggestion, for: destination.intent)
+            _ = try await commitBufferDictation(draft, fulfilling: entry, voiceFact: fact)
+            continue
+          } catch BufferDraftError.changed {
+            // The user removed the original draft. Only restore the history.
+          }
+        }
+        _ = try await ingestInitialized(draft, into: destinations, recoveredFact: fact)
+      } catch RecordStoreError.recordLimitReached, RecordStoreError.payloadLimitReached, RecordStoreError.totalPayloadLimitReached,
+        RecordStoreError.membershipLimitReached, BufferDraftError.suggestionLimit
+      {
         // Keep the pending fact; the catalog must remain accessible so space can be freed.
         continue
       }
@@ -1939,8 +1959,10 @@ extension RecordStore {
     }
     do {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore {
-        if let voiceFact {
-          try await catalogStore.commitVoiceUtteranceFact(voiceFact.fact)
+        if let (staged, recordID) = voiceFact {
+          var fact = staged
+          if rollbackState?.recordsByID[recordID] != nil { fact.existingRecordID = recordID }
+          try await catalogStore.commitVoiceUtteranceFact(fact)
         }
         var prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
         prepared.mutation.catalogedUtterance = voiceFact.map { ($0.fact.runID, $0.recordID) }
@@ -1966,9 +1988,11 @@ extension RecordStore {
       if let rollbackState {
         restoreCommittedGraphState(rollbackState)
       }
-      if error as? VoiceUtteranceFactError == .tooLarge { throw RecordStoreError.payloadLimitReached }
-      if error as? VoiceUtteranceFactError == .storageFull { throw RecordStoreError.totalPayloadLimitReached }
-      throw RecordStoreError.persistenceUnavailable
+      switch error {
+      case RecordStoreError.payloadLimitReached, VoiceUtteranceFactError.tooLarge: throw RecordStoreError.payloadLimitReached
+      case VoiceUtteranceFactError.storageFull: throw VoiceUtteranceFactError.storageFull
+      default: throw RecordStoreError.persistenceUnavailable
+      }
     }
   }
 
@@ -2123,7 +2147,7 @@ private extension RecordStore {
 
   func publishCollectionEvents(_ descriptors: [RecordCollectionEventDescriptor]) async {
     // Recovery restores the catalog without replaying collection-triggered outputs.
-    guard !isInitializing else { return }
+    guard isInitialized else { return }
     guard let collectionEventSink else { return }
     for descriptor in descriptors {
       _ = await collectionEventSink.submit(descriptor)
@@ -2175,9 +2199,7 @@ private extension RecordStore {
   }
 
   func trimPayloadCache() {
-    searchCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
-    searchCache = searchCache.filter { graphState.recordsByID[$0.key] != nil }
-    searchCacheBytes = searchCache.values.reduce(0) { $0 + $1.byteCount }
+    searchCache.removeAll { graphState.recordsByID[$0] == nil }
     payloadCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
     payloadCache = payloadCache.filter { graphState.recordsByID[$0.key] != nil }
     payloadCacheBytes = payloadCache.keys.reduce(0) { $0 + (graphState.recordsByID[$1]?.byteCount ?? 0) }
@@ -2366,9 +2388,15 @@ extension RecordStore {
         query.collectionID == nil || item.memberships.contains(where: { $0.collectionID == query.collectionID })
       else { continue }
       if !matcher.keywords.isEmpty {
-        var metadata = RecordSearchDocument(
-          ([item.header.provenance.sourceApplicationName ?? "", item.header.provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags)
-            .joined(separator: " "))
+        let provenance = item.header.provenance
+        let key = ([provenance.sourceApplicationName ?? "", provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags).joined(separator: " ")
+        var metadata: RecordSearchDocument
+        if let cached = preparedMetadata[key] {
+          metadata = cached
+        } else {
+          metadata = RecordSearchDocument(key)
+          preparedMetadata[key] = metadata
+        }
         if !matcher.matchesLiteral("", metadata: metadata.text) {
           var content = try await searchableContent(id, kind: item.header.kind)
           if !matcher.matchesLiteral(content.text, metadata: metadata.text) {
@@ -2377,11 +2405,9 @@ extension RecordStore {
               content = try await content.preparingApproximation()
               cacheSearchContent(content, for: id)
             }
-            if let cached = preparedMetadata[metadata.text] {
-              metadata = cached
-            } else {
+            if metadata.approximation == nil {
               metadata = try await metadata.preparingApproximation()
-              preparedMetadata[metadata.text] = metadata
+              preparedMetadata[key] = metadata
             }
             try Task.checkCancellation()
             guard graphState.revision == expectedRevision else { throw RecordStoreError.membershipChanged }
@@ -2411,24 +2437,8 @@ extension RecordStore {
   }
 
   private func cacheSearchContent(_ content: RecordSearchDocument, for id: RecordID) {
-    if let previous = searchCache.removeValue(forKey: id) {
-      searchCacheBytes -= previous.byteCount
-      if searchCacheOrder.last == id {
-        searchCacheOrder.removeLast()
-      } else {
-        searchCacheOrder.removeAll { $0 == id }
-      }
-    }
-    let bytes = content.byteCount
-    let maximumBytes = 16 * 1_024 * 1_024
-    guard bytes <= maximumBytes, graphState.recordsByID[id] != nil else { return }
-    while searchCacheBytes + bytes > maximumBytes, !searchCacheOrder.isEmpty {
-      let evicted = searchCacheOrder.removeFirst()
-      searchCacheBytes -= searchCache.removeValue(forKey: evicted)?.byteCount ?? 0
-    }
-    searchCache[id] = content
-    searchCacheOrder.append(id)
-    searchCacheBytes += bytes
+    guard graphState.recordsByID[id] != nil else { return }
+    searchCache.insert(content, for: id)
   }
 
   public func prepareCleanup(olderThan cutoff: Date = .distantFuture) async throws -> RecordCleanupPlan {
@@ -3189,11 +3199,6 @@ extension RecordStore {
     guard let runID = capture.provenance.workflowRunID, let text = capture.payload.textValue,
       !text.isEmpty
     else { throw BufferDraftError.empty }
-    var voiceFact: VoiceUtteranceFact?
-    if let voiceCapture, bufferEntries[intent.entryID]?.draft?.receivedInputIDs.contains(runID) != true {
-      voiceFact = try await makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
-      await waitForGraphPersistence()
-    }
     if bufferEntries[intent.entryID]?.draft?.receivedInputIDs.contains(runID) == true {
       guard let header = graphState.recordsByID.values.first(where: { $0.provenance.workflowRunID == runID }),
         let projection = try await projection(for: header.id)
@@ -3202,6 +3207,14 @@ extension RecordStore {
     }
     let suggestion = BufferDraftSuggestion(id: runID, text: text, recognitionText: recognitionText)
     let entry = try bufferEntryReceiving(suggestion, for: intent)
+    var voiceFact = try makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
+    voiceFact?.draftDestination = .init(intent: intent, recognitionText: recognitionText)
+    return try await commitBufferDictation(capture, fulfilling: entry, voiceFact: voiceFact)
+  }
+
+  private func commitBufferDictation(
+    _ capture: RecordDraft, fulfilling entry: BufferEntry, voiceFact: VoiceUtteranceFact?
+  ) async throws -> RecordProjection {
     try prepareNewRecordAdmission(capture, destinations: [])
     let encoded = try encodedPayload(capture.payload)
     let record = try insertRecordWithoutPersistence(

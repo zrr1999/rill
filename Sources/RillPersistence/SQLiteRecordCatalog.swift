@@ -207,7 +207,7 @@ extension SQLitePersistenceSession {
         let recordKey = "record/\(utterance.recordID.description)"
         let bindFact = try prepare(
           """
-          UPDATE voice_utterance_facts SET record_key = ?
+          UPDATE voice_utterance_facts SET record_key = ?, cataloged = 1
           WHERE run_id = ? AND (record_key IS NULL OR record_key = ?);
           """)
         try bind([.text(recordKey), .text(utterance.runID.uuidString), .text(recordKey)], to: bindFact)
@@ -316,8 +316,8 @@ extension SQLitePersistenceSession {
       let insert = try prepare(
         """
         INSERT INTO voice_utterance_facts (
-          run_id, body, audio, plaintext_body_size, plaintext_audio_size
-        ) VALUES (?, ?, ?, ?, ?);
+          run_id, body, audio, plaintext_body_size, plaintext_audio_size, record_key
+        ) VALUES (?, ?, ?, ?, ?, ?);
         """)
       defer { withExtendedLifetime(insert) {} }
       try bind(
@@ -327,6 +327,7 @@ extension SQLitePersistenceSession {
           .blob(sealedAudio),
           .int(Int64(encodedBody.count)),
           .int(Int64(fact.audio.count)),
+          fact.existingRecordID.map { .text("record/\($0.description)") } ?? .null,
         ],
         to: insert
       )
@@ -343,7 +344,7 @@ extension SQLitePersistenceSession {
 
   func pendingVoiceUtteranceRunIDs() throws -> [UUID] {
     let statement = try prepare(
-      "SELECT run_id FROM voice_utterance_facts WHERE record_key IS NULL ORDER BY rowid;")
+      "SELECT run_id FROM voice_utterance_facts WHERE cataloged = 0 ORDER BY rowid;")
     defer { withExtendedLifetime(statement) {} }
     var ids: [UUID] = []
     while true {
@@ -424,6 +425,8 @@ private struct StoredVoiceUtterance: Codable, Equatable {
   var createdAtMillis: Int64
   var provenance: RecordProvenance
   var collectionIDs: [RecordCollectionID]
+  var existingRecordID: RecordID?
+  var draftDestination: VoiceUtteranceFact.DraftDestination?
 
   init(_ fact: VoiceUtteranceFact) {
     recognitionText = fact.recognitionText
@@ -434,10 +437,12 @@ private struct StoredVoiceUtterance: Codable, Equatable {
     createdAtMillis = Int64(exactly: millis) ?? 0
     provenance = fact.provenance
     collectionIDs = fact.collectionIDs
+    existingRecordID = fact.existingRecordID
+    draftDestination = fact.draftDestination
   }
 
   func fact(runID: UUID, audio: Data) -> VoiceUtteranceFact {
-    VoiceUtteranceFact(
+    var fact = VoiceUtteranceFact(
       runID: runID,
       recognitionText: recognitionText,
       payloadText: payloadText,
@@ -448,5 +453,8 @@ private struct StoredVoiceUtterance: Codable, Equatable {
       provenance: provenance,
       collectionIDs: collectionIDs
     )
+    fact.existingRecordID = existingRecordID
+    fact.draftDestination = draftDestination
+    return fact
   }
 }

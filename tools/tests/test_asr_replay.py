@@ -60,7 +60,7 @@ for line in sys.stdin:
             executable.chmod(0o700)
             worker = replay.Worker(executable, 2)
             try:
-                metrics = worker.preview(path, "model", None, "realtime")
+                metrics, _ = worker.preview(path, "model", None, "realtime")
                 self.assertIn("preview_retire_ms", metrics)
                 self.assertNotIn("worker_first_hypothesis_ms", metrics)
             finally:
@@ -77,6 +77,58 @@ for line in sys.stdin:
                     worker.preview(path, "model", None, "realtime")
             finally:
                 worker.close()
+
+    def test_replay_binds_only_pause_aware_preview_to_the_verified_recording(self):
+        class Probe(replay.Worker):
+            def __init__(self):
+                self.events = []
+                self.timeout = 2
+
+            def send(self, identifier, sequence, body):
+                command = body["command"]["_0"]
+                if "start" in command:
+                    self.start = command["start"]["_0"]
+                    self.events.append({"started": {"modelID": "model"}})
+                if "finish" in command:
+                    self.events.append({"completed": {"previewText": "preview"}})
+
+            def read_frame(self, timeout):
+                if self.events:
+                    return {"body": {"event": {"_0": self.events.pop()}}}
+                return None
+
+            def validate_frame(self, frame, identifier, sequence):
+                pass
+
+            def request(self, operation, payload):
+                self.final = payload
+                metadata = {"provider.model": "model", "provider.model_revision": "rev"}
+                if "recognitionRunID" in self.start:
+                    metadata["provider.segment_count"] = "3"
+                return {"metadata": metadata, "rawText": "final"}, 1.0
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.wav"
+            with wave.open(str(path), "wb") as audio:
+                audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                audio.writeframes(b"\0\0" * 16)
+            case = {"audio_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            for profile in ("realtime", "pause-aware"):
+                worker = Probe()
+                row = replay.replay_case(
+                    worker, case, path, 0.001, "model", "rev", ["Swift"], "zh", profile
+                )
+                self.assertEqual(row["texts"], {"raw": "final"})
+                self.assertEqual(worker.start["profile"], "realtime")
+                self.assertIn("worker_finish_to_final_ms", row["metrics"])
+                if profile == "pause-aware":
+                    self.assertEqual(worker.start["recognitionRunID"], worker.final["runID"])
+                    self.assertEqual(worker.start["keyterms"], ["Swift"])
+                    self.assertEqual(row["recognition_segments"], 3)
+                else:
+                    self.assertNotIn("recognitionRunID", worker.start)
+                    self.assertEqual(worker.start["keyterms"], [])
+                    self.assertEqual(row["recognition_segments"], 1)
 
     def test_authorization_audio_identity_and_failure_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:

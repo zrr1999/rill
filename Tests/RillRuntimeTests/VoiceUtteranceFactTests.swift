@@ -130,6 +130,179 @@ final class VoiceUtteranceFactTests: XCTestCase {
     }
   }
 
+  func testDeletionIncludesAnInterruptedRepeatBeforeRestart() async throws {
+    try await checkInterruptedRepeat(deleteRecord: true)
+  }
+
+  func testRecoveryAddsTheMissingMembershipToTheExistingRecord() async throws {
+    try await checkInterruptedRepeat(deleteRecord: false)
+  }
+
+  private func checkInterruptedRepeat(deleteRecord: Bool) async throws {
+    let fixture = try makeFixture()
+    let capture = try shortCapture()
+    let original = try await RecordStore(persistence: fixture.store).ingest(
+      voiceDraft(runID: UUID(), text: "repeat"), into: [RecordCollection.inboxID], voiceCapture: capture)
+    let live = RecordStore(persistence: CatalogCommitCutoff(base: fixture.store))
+    let run = UUID()
+    try await assertCatalogCutoff {
+      try await live.ingest(self.voiceDraft(runID: run, text: "repeat"), into: [RecordCollection.voiceInputID], voiceCapture: capture)
+    }
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertEqual(pending, [run])
+    if deleteRecord { try await live.deleteRecord(original.id) }
+    let staged = try await fixture.store.loadVoiceUtteranceFact(runID: run)
+    let reopened = RecordStore(persistence: try reopen(fixture))
+    let records = try await reopened.catalogSnapshot().records
+    if deleteRecord {
+      XCTAssertNil(staged)
+      XCTAssertTrue(records.isEmpty)
+    } else {
+      XCTAssertEqual(staged?.existingRecordID, original.id)
+      XCTAssertEqual(records.map(\.id), [original.id])
+      let saved = try await reopened.record(id: original.id)
+      XCTAssertEqual(Set(saved?.memberships.map(\.collectionID) ?? []), [RecordCollection.inboxID, RecordCollection.voiceInputID])
+    }
+    let remaining = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(remaining.isEmpty)
+  }
+
+  func testCancellingFirstReaderDoesNotCancelSharedRecovery() async throws {
+    let fixture = try makeFixture()
+    let capture = try shortCapture()
+    let run = UUID()
+    let initial = RecordStore(persistence: CatalogCommitCutoff(base: fixture.store))
+    try await assertCatalogCutoff {
+      try await initial.ingest(self.voiceDraft(runID: run, text: "recover"), into: [], voiceCapture: capture)
+    }
+    let recovering = expectation(description: "Reading the staged utterance")
+    let release = AsyncStream<Void>.makeStream()
+    let boundary = CatalogCommitCutoff(base: try reopen(fixture), interruptCatalog: false) {
+      recovering.fulfill()
+      for await _ in release.stream { break }
+    }
+    let store = RecordStore(persistence: boundary)
+    let first = Task { try await store.catalogSnapshot() }
+    await fulfillment(of: [recovering], timeout: 5)
+    first.cancel()
+    let second = Task { try await store.catalogSnapshot() }
+    release.continuation.finish()
+    do {
+      _ = try await first.value
+      XCTFail("The first caller was cancelled")
+    } catch is CancellationError {}
+    let catalog = try await second.value
+    XCTAssertEqual(catalog.records.map { $0.header.provenance.workflowRunID }, [run])
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(pending.isEmpty)
+  }
+
+  func testRecoveryBindsDictationToItsOriginalDraftOnce() async throws {
+    try await checkDraftRecovery(deleteTarget: false)
+  }
+
+  func testRecoveryPreservesHistoryAfterOriginalDraftIsDeleted() async throws {
+    try await checkDraftRecovery(deleteTarget: true)
+  }
+
+  func testFullDraftKeepsCatalogAccessibleUntilPendingDictationFits() async throws {
+    let fixture = try makeFixture()
+    let store = RecordStore(persistence: fixture.store)
+    // The entry stores both the original and current text. Only the suggestion exceeds the node limit.
+    let text = String(repeating: "a", count: RecordCatalogNode.maximumValueByteCount / 2 - 1_024)
+    let entry = try await store.createBufferDraft(text: text)
+    let loaded = try await store.bufferDraft(for: entry)
+    let draft = try XCTUnwrap(loaded)
+    let intent = BufferDraftInputIntent(
+      entryID: entry, draftID: draft.id, revision: draft.revision, selection: .init(location: 0), editingSessionID: UUID())
+    let run = UUID()
+    let spoken = voiceDraft(runID: run, text: String(repeating: "b", count: 2_048))
+    do {
+      _ = try await store.ingestBufferDictation(spoken, recognitionText: "raw", for: intent, voiceCapture: shortCapture())
+      XCTFail("The suggestion cannot fit in the draft")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .payloadLimitReached)
+    }
+
+    let reopened = RecordStore(persistence: try reopen(fixture))
+    let catalog = try await reopened.catalogSnapshot()
+    XCTAssertTrue(catalog.records.isEmpty)
+    let pending = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertEqual(pending, [run])
+    _ = try await reopened.saveBufferDraft(entry, draftID: draft.id, expectedRevision: draft.revision, text: "shorter")
+
+    let recovered = RecordStore(persistence: try reopen(fixture))
+    let updated = try await recovered.bufferDraft(for: entry)
+    XCTAssertEqual(updated?.text, "shorter")
+    XCTAssertEqual(updated?.suggestions.map(\.id), [run])
+    let restored = try await recovered.catalogSnapshot()
+    XCTAssertEqual(restored.records.map { $0.header.provenance.workflowRunID }, [run])
+    let remaining = try await fixture.store.pendingVoiceUtteranceRunIDs()
+    XCTAssertTrue(remaining.isEmpty)
+  }
+
+  private func checkDraftRecovery(deleteTarget: Bool) async throws {
+    let fixture = try makeFixture()
+    let seed = RecordStore(persistence: fixture.store)
+    let entry = try await seed.createBufferDraft(text: "existing")
+    let other = try await seed.createBufferDraft(text: "other")
+    let loaded = try await seed.bufferDraft(for: entry)
+    let draft = try XCTUnwrap(loaded)
+    let intent = BufferDraftInputIntent(
+      entryID: entry, draftID: draft.id, revision: draft.revision, selection: .init(location: 2, length: 1), editingSessionID: UUID())
+    let run = UUID()
+    let capture = try shortCapture()
+    let live = RecordStore(persistence: CatalogCommitCutoff(base: fixture.store))
+    try await assertCatalogCutoff {
+      try await live.ingestBufferDictation(self.voiceDraft(runID: run, text: "output"), recognitionText: "raw", for: intent, voiceCapture: capture)
+    }
+    if deleteTarget { try await live.discardBufferEntry(entry) }
+    for _ in 0..<2 {
+      let recovered = RecordStore(persistence: try reopen(fixture))
+      let records = try await recovered.catalogSnapshot().records
+      XCTAssertEqual(records.map { $0.header.provenance.workflowRunID }, [run])
+      let actual = try await recovered.bufferDraft(for: entry)
+      if deleteTarget {
+        XCTAssertNil(actual)
+      } else {
+        XCTAssertEqual(actual?.suggestions, [.init(id: run, text: "output", recognitionText: "raw", intent: intent)])
+        XCTAssertEqual(actual?.receivedInputIDs, [run])
+      }
+      let untouched = try await recovered.bufferDraft(for: other)
+      XCTAssertEqual(untouched?.suggestions, [])
+    }
+  }
+
+  func testVoiceQuotaRejectionIdentifiesTheAudioBudget() async throws {
+    let fixture = try makeFixture()
+    let boundary = CatalogCommitCutoff(base: fixture.store, interruptCatalog: false, rejectVoiceQuota: true)
+    let store = RecordStore(persistence: boundary)
+    let draft = voiceDraft(runID: UUID(), text: "voice")
+    do {
+      _ = try await store.ingest(draft, into: [], voiceCapture: shortCapture())
+      XCTFail("The voice budget should reject the audio")
+    } catch let error as VoiceUtteranceFactError {
+      XCTAssertEqual(error, .storageFull)
+    }
+    let saved = try await store.ingest(draft, into: [])
+    XCTAssertEqual(saved.record.payload, .text("voice"))
+  }
+
+  private func shortCapture() throws -> VoiceUtteranceCapture {
+    VoiceUtteranceCapture(
+      recognitionText: "recognized",
+      audio: try CapturedAudio(durationSeconds: 0.1, format: .init(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16), inlineData: Data([1, 2])))
+  }
+
+  private func assertCatalogCutoff(_ operation: () async throws -> RecordProjection) async throws {
+    do {
+      _ = try await operation()
+      XCTFail("The catalog write should have been interrupted")
+    } catch let error as RecordStoreError {
+      XCTAssertEqual(error, .persistenceUnavailable)
+    }
+  }
+
   func testOversizedFileIsRejectedBeforeStagingTheUtterance() async throws {
     let fixture = try makeFixture()
     let url = fixture.directory.appendingPathComponent("too-large.wav")
@@ -167,17 +340,14 @@ final class VoiceUtteranceFactTests: XCTestCase {
   ) async throws {
     let fixture = try makeFixture()
     let runID = UUID()
-    let workflow = voiceWorkflow()
-    let source = UtterancePCMSource()
-    let runtime = LocalSpeechVoiceCaptureRuntime(permissionRequester: { true }, sourceFactory: { source })
-    let request = AudioCaptureRequest(runID: runID, workflow: workflow)
-    try await runtime.startCapture(request: request)
-    source.frames.continuation.yield(Array(repeating: -0.25, count: 800))
-    let capture = try await runtime.finishCaptureDeferred(for: request).value()
-    defer { _ = try? capture.removeManagedTemporaryFile() }
-    XCTAssertEqual(capture.durationSeconds, 2_400.0 / 16_000, accuracy: 0.0001)
-    let audio = try Data(contentsOf: XCTUnwrap(capture.fileURL))
+    let audio = Data("spoken-audio".utf8)
+    let capture = try CapturedAudio(
+      durationSeconds: 0.2,
+      format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
+      inlineData: audio
+    )
     let store = RecordStore(persistence: fixture.store)
+    let workflow = voiceWorkflow()
     let focus = FocusSnapshot(
       applicationName: "Editor",
       bundleIdentifier: "com.example.Editor",
@@ -272,7 +442,6 @@ final class VoiceUtteranceFactTests: XCTestCase {
     XCTAssertEqual(fact?.recognitionText, "已说的话")
     XCTAssertEqual(fact?.payloadText, "插入失败仍在")
 
-    XCTAssertTrue(try capture.removeManagedTemporaryFile())
     let reopened = RecordStore(persistence: try reopen(fixture))
     let again = try await spokenRecord(in: reopened, text: "插入失败仍在", runID: runID)
     XCTAssertEqual(again.record.id, kept.record.id)
@@ -350,26 +519,22 @@ final class VoiceUtteranceFactTests: XCTestCase {
   }
 }
 
-private final class UtterancePCMSource: LocalSpeechAudioCaptureSource {
-  let frames = AsyncThrowingStream<[Float], Error>.makeStream()
-  let meterRMS: [Float] = [0.2]
-
-  func startStreaming() -> LocalSpeechAudioStream {
-    frames.continuation.yield(Array(repeating: 0.2, count: 1_600))
-    return LocalSpeechAudioStream(
-      stream: frames.stream, continuation: frames.continuation,
-      terminalState: AppleVoiceProcessingPCMStreamTerminalState())
-  }
-
-  func stop() { frames.continuation.finish() }
-}
-
 private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
   private let base: SQLitePersistenceStore
   private(set) var factVisibleBeforeCatalogCommit: VoiceUtteranceFact?
 
-  init(base: SQLitePersistenceStore) {
+  private var interruptCatalog: Bool
+  private let rejectVoiceQuota: Bool
+  private let beforeVoiceRead: @Sendable () async -> Void
+
+  init(
+    base: SQLitePersistenceStore, interruptCatalog: Bool = true, rejectVoiceQuota: Bool = false,
+    beforeVoiceRead: @escaping @Sendable () async -> Void = {}
+  ) {
     self.base = base
+    self.interruptCatalog = interruptCatalog
+    self.rejectVoiceQuota = rejectVoiceQuota
+    self.beforeVoiceRead = beforeVoiceRead
   }
 
   func loadRecordCatalog() async throws -> RecordCatalogRead? {
@@ -381,7 +546,8 @@ private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
   }
 
   func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 {
-    _ = mutation
+    guard interruptCatalog else { return try await base.commitRecordCatalog(mutation) }
+    interruptCatalog = false
     if let runID = try await base.pendingVoiceUtteranceRunIDs().first {
       factVisibleBeforeCatalogCommit = try await base.loadVoiceUtteranceFact(runID: runID)
     }
@@ -389,11 +555,13 @@ private actor CatalogCommitCutoff: RecordCatalogPersistenceStore {
   }
 
   func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) async throws {
+    if rejectVoiceQuota { throw VoiceUtteranceFactError.storageFull }
     try await base.commitVoiceUtteranceFact(fact)
   }
 
   func loadVoiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
-    try await base.loadVoiceUtteranceFact(runID: runID)
+    await beforeVoiceRead()
+    return try await base.loadVoiceUtteranceFact(runID: runID)
   }
 
   func pendingVoiceUtteranceRunIDs() async throws -> [UUID] {

@@ -107,6 +107,15 @@ public final class RunContextPreparation: @unchecked Sendable {
     lock.withLock { cancelled || (hasFrozen && imageTask == nil && memoryTask == nil) }
   }
 
+  /// Keep the glossary private and leave terms that did not fit its budget available to ASR.
+  public func recognitionHints(excludingReferenceTermsFrom hints: RecognitionHints) -> RecognitionHints {
+    lock.withLock {
+      guard isValid, let vocabularyReference, !vocabularyReference.terms.isEmpty else { return hints }
+      let deferred = Set(vocabularyReference.terms)
+      return RecognitionHints(keyterms: hints.keyterms.filter { !deferred.contains($0) })
+    }
+  }
+
   public func recordingStarted() {
     let action = lock.withLock {
       defer { startAction = nil }

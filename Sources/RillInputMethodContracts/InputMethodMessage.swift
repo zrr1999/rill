@@ -43,6 +43,7 @@ public struct InputMethodCommit: Codable, Sendable, Equatable {
 public struct InputMethodMessage: Codable, Sendable {
   public enum Payload: Codable, Sendable {
     case hello
+    case quitIfIdle(expires: Date)
     case policy(InputMethodLearningPolicy)
     case commit(InputMethodCommit)
   }

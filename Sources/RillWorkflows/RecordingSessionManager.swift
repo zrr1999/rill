@@ -108,7 +108,7 @@ public actor RecordingSessionManager {
   private let eventBus: EventBus
   private let diagnostics: DiagnosticsRecorder?
   private let privacyRunGate: PrivacyRunGate?
-  private let workflowProvider: @Sendable () async -> [WorkflowDefinition]
+  private let workflowProvider: @Sendable () async throws(RecordingStartFailure) -> [WorkflowDefinition]
   private let privacyContextProvider: @Sendable () async -> ContextSnapshot
   private let focusIdentitySampleProvider: @Sendable () async -> FocusPrivacyIdentitySample
   private let targetBoundAuthorizedContextProvider:
@@ -124,6 +124,7 @@ public actor RecordingSessionManager {
   private let runPreflight: RecognitionRunPreflight
   private let liveAuthorizationMonitorInterval: Duration
   private let longRecordingModeProvider: @Sendable () async -> Bool
+  private let practiceWorkflowProvider: @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition?
   private let recordingDurationLimitProvider: @Sendable () async -> RecordingDurationLimit
   private let recognizerDurationProvider: @Sendable (String) -> Double?
   private let pushToTalkGestureStateProvider: @Sendable (PushToTalkGesture) -> Bool
@@ -175,7 +176,7 @@ public actor RecordingSessionManager {
     eventBus: EventBus,
     diagnostics: DiagnosticsRecorder? = nil,
     privacyRunGate: PrivacyRunGate? = nil,
-    workflowProvider: @escaping @Sendable () async -> [WorkflowDefinition],
+    workflowProvider: @escaping @Sendable () async throws(RecordingStartFailure) -> [WorkflowDefinition],
     privacyContextProvider: (@Sendable () async -> ContextSnapshot)? = nil,
     authorizedContextProvider: (@Sendable (PrivacyPolicyDecision) async -> ContextSnapshot)? = nil,
     focusIdentitySampleProvider: @escaping @Sendable () async -> FocusPrivacyIdentitySample = {
@@ -198,6 +199,7 @@ public actor RecordingSessionManager {
     runPreflight: @escaping RecognitionRunPreflight = { _ in },
     liveAuthorizationMonitorInterval: Duration = .milliseconds(50),
     longRecordingModeProvider: @escaping @Sendable () async -> Bool = { false },
+    practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
     recordingDurationLimitProvider: @escaping @Sendable () async -> RecordingDurationLimit = {
       .fiveMinutes
     },
@@ -227,6 +229,7 @@ public actor RecordingSessionManager {
     self.runPreflight = runPreflight
     self.liveAuthorizationMonitorInterval = liveAuthorizationMonitorInterval
     self.longRecordingModeProvider = longRecordingModeProvider
+    self.practiceWorkflowProvider = practiceWorkflowProvider
     self.recordingDurationLimitProvider = recordingDurationLimitProvider
     self.recognizerDurationProvider = recognizerDurationProvider
     self.cleanupOwner = cleanupOwner
@@ -396,7 +399,7 @@ public actor RecordingSessionManager {
   /// settings/privacy preparation off the listener. The pending intent is
   /// mutated synchronously before this method returns, so a following release
   /// can never overtake an unregistered press.
-  private func processStreamHotkeyEvent(_ event: GlobalInputEvent) async {
+  func processStreamHotkeyEvent(_ event: GlobalInputEvent) async {
     guard !hasBegunApplicationShutdown else { return }
     switch event {
     case .pushToTalkPressed(let gesture):
@@ -633,22 +636,30 @@ public actor RecordingSessionManager {
     triggeredBy gesture: PushToTalkGesture,
     controlMode: RecordingControlMode,
     expectedFocus: FocusPrivacyIdentitySample,
-    streamStartTaskID: UUID? = nil
+    streamStartTaskID: UUID? = nil,
+    runID: UUID = UUID(),
+    practiceWorkflow: WorkflowDefinition? = nil
   ) async -> PendingPushToTalkStart? {
     guard !hasBegunApplicationShutdown, case .idle = state else { return nil }
-    let availableWorkflows = await workflowProvider()
-    guard !hasBegunApplicationShutdown, case .idle = state else { return nil }
-    if let streamStartTaskID {
-      guard
-        shouldCommitPendingStreamHotkeyStart(
-          taskID: streamStartTaskID,
-          controlMode: controlMode
-        )
-      else {
-        return nil
-      }
+    // A cancelled or superseded gesture owns neither capture nor an error panel.
+    func canCommitStart() -> Bool {
+      guard !Task.isCancelled, !hasBegunApplicationShutdown, case .idle = state else { return false }
+      guard let streamStartTaskID else { return true }
+      return shouldCommitPendingStreamHotkeyStart(taskID: streamStartTaskID, controlMode: controlMode)
     }
-    guard let workflow = availableWorkflows.first else { return nil }
+    let availableWorkflows: [WorkflowDefinition]
+    do {
+      availableWorkflows = if let practiceWorkflow { [practiceWorkflow] } else { try await workflowProvider() }
+    } catch {
+      guard canCommitStart() else { return nil }
+      await publishBlockedRecordingStart(runID: runID, reason: error)
+      return nil
+    }
+    guard canCommitStart() else { return nil }
+    guard let workflow = availableWorkflows.first else {
+      await publishBlockedRecordingStart(runID: runID, reason: .noWorkflow)
+      return nil
+    }
     guard availableWorkflows.count == 1 else {
       let conflictingNames = availableWorkflows.map(\.name).joined(separator: ", ")
       let message = "Multiple enabled workflows share the hotkey trigger: \(conflictingNames)"
@@ -665,7 +676,6 @@ public actor RecordingSessionManager {
       return nil
     }
 
-    let runID = UUID()
     let startCueToken = RecordingCueToken()
     state = .preparing(runID)
     activeRunID = runID
@@ -1251,10 +1261,10 @@ extension RecordingSessionManager {
     defer { finishStartOperation() }
     guard let intent = pendingStreamHotkeyStart, intent.taskID == taskID else { return }
 
-    let controlMode: RecordingControlMode =
-      await longRecordingModeProvider()
-      ? .toggle
-      : .holdToTalk
+    let runID = UUID()
+    let practice = intent.gesture == .fnHold ? await practiceWorkflowProvider(intent.expectedFocus, runID) : nil
+    let useToggle = practice == nil ? await longRecordingModeProvider() : false
+    let controlMode: RecordingControlMode = useToggle ? .toggle : .holdToTalk
     guard resolvePendingStreamHotkeyMode(taskID: taskID, controlMode: controlMode) else {
       return
     }
@@ -1263,7 +1273,9 @@ extension RecordingSessionManager {
         triggeredBy: intent.gesture,
         controlMode: controlMode,
         expectedFocus: intent.expectedFocus,
-        streamStartTaskID: taskID
+        streamStartTaskID: taskID,
+        runID: runID,
+        practiceWorkflow: practice
       )
     else {
       return
@@ -1347,6 +1359,16 @@ extension RecordingSessionManager {
     await withCheckedContinuation { continuation in
       startOperationDrainWaiters.append(continuation)
     }
+  }
+
+  private func publishBlockedRecordingStart(runID: UUID, reason: RecordingStartFailure) async {
+    enqueueDiagnostic(
+      level: .error, event: .recordingFailure,
+      message: "Recording could not start (\(reason.rawValue)).", runID: runID
+    )
+    await eventBus.publish(
+      .liveSubtitleUpdated(.init(runID: runID, phase: .failed, startFailure: reason))
+    )
   }
 
   fileprivate func publishFailure(runID: UUID?, workflow: WorkflowPresentation?, message: String)

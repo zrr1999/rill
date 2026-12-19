@@ -5,6 +5,7 @@
 # ///
 """Check architectural dependencies using SwiftPM and the Swift parser."""
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
@@ -27,8 +28,8 @@ DEPENDENCIES = {
     "RillPlatform": {"RillCore", "RillInputMethodContracts", "TOML"},
     "RillProviders": {"OpenAI", "RillCore", "RillSpeech", "RillSpeechContracts"},
     "RillUI": {"RillCore", "RillInputMethodContracts", "RillInputMethodIPC", "RillKnowledge", "RillRecords", "RillWorkflows"},
-    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows"},
-    "RillMLXRuntime": {"HuggingFace", "MLX", "MLXAudioCore", "MLXAudioSTT", "MLXAudioTTS", "MLXAudioVAD", "MLXEmbedders", "MLXHuggingFace", "MLXLMCommon", "MLXNN", "RillCore", "RillSpeechContracts", "Tokenizers"},
+    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows", "Sparkle"},
+    "RillMLXRuntime": {"Crypto", "HuggingFace", "MLX", "MLXAudioCore", "MLXAudioSTT", "MLXAudioTTS", "MLXAudioVAD", "MLXEmbedders", "MLXHuggingFace", "MLXLMCommon", "MLXNN", "RillCore", "RillSpeechContracts", "Tokenizers"},
     "RillSpeechWorker": {"RillMLXRuntime", "RillSpeechContracts"},
     "RillTestSupport": {"RillCore", "RillKnowledge", "RillRecords", "RillSpeech", "RillUI", "RillWorkflows"},
     "RillDomainTestSupport": {"RillCore", "RillKnowledge", "RillPlatform", "RillRecords", "RillSpeech", "RillWorkflows"},
@@ -55,7 +56,7 @@ SYSTEM_IMPORTS = {
     "RillPersistence": FOUNDATION_IMPORTS | {"OSLog", "SQLite3"},
     "RillProviders": FOUNDATION_IMPORTS | {"OSLog"},
     "RillPlatform": FOUNDATION_IMPORTS | {"AVFoundation", "AudioToolbox", "OSLog", "AppKit", "ApplicationServices",
-        "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "Observation", "ScreenCaptureKit", "Security",
+        "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "LocalAuthentication", "Observation", "ScreenCaptureKit", "Security",
         "UniformTypeIdentifiers"},
     "RillUI": FOUNDATION_IMPORTS | {"AppKit", "Carbon", "ImageIO", "Observation", "Quartz",
         "QuartzCore", "QuickLookThumbnailing", "SwiftUI", "UniformTypeIdentifiers"},
@@ -103,4 +104,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     main()
