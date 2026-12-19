@@ -41,13 +41,16 @@ public struct SystemClipboardCopyAction: OutputAction {
 public struct FocusedApplicationInsertAction: OutputAction {
   public let id = RecordActionID.focusedApplicationInsert
   private let engine: TextInjectionEngine
+  private let timeline: LocalTimeline?
   private let cursorPreviewCoordinator: CursorTextPreviewCoordinator?
 
   public init(
     engine: TextInjectionEngine,
+    timeline: LocalTimeline? = nil,
     cursorPreviewCoordinator: CursorTextPreviewCoordinator? = nil
   ) {
     self.engine = engine
+    self.timeline = timeline
     self.cursorPreviewCoordinator = cursorPreviewCoordinator
   }
 
@@ -61,10 +64,12 @@ public struct FocusedApplicationInsertAction: OutputAction {
         finalText: text
       ) {
       case .committed:
+        noteDictationInsert(ok: true, context: context)
         return .injected
       case .useStandardInjection:
         break
       case .blocked:
+        noteDictationInsert(ok: false, context: context)
         return .skipped(
           "The cursor preview target changed, so Rill did not overwrite its contents."
         )
@@ -103,9 +108,18 @@ public struct FocusedApplicationInsertAction: OutputAction {
       // The paste command has already committed. Preserve that semantic
       // across the Platform -> Runtime boundary so callers never turn a
       // clipboard-recovery problem into a retryable output failure.
+      noteDictationInsert(ok: true, context: context)
       throw CommittedOutputFailure.clipboardRestorationFailedAfterInjection
+    } catch {
+      noteDictationInsert(ok: false, context: context)
+      throw error
     }
+    noteDictationInsert(ok: true, context: context)
     return .injected
+  }
+
+  private func noteDictationInsert(ok: Bool, context: ActionContext) {
+    timeline?.noteDictation(LocalTimeline.dictationInserted, runID: context.runID, workflow: context.workflow, ok: ok)
   }
 }
 
