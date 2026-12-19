@@ -29,6 +29,7 @@ public final class ContextMemoryModel {
   private let fingerprint: @MainActor () async throws -> String
   private let screenPermission: @MainActor (Bool) -> Bool
   private let maintain: @MainActor () -> Void
+  private var initialAuthorization: Task<Bool, Never>?
   private var loadTask: Task<Void, Never>?
   private let writes = PersistenceWriteCoordinator()
   private var settingsWrite: Task<Void, Error>?
@@ -55,28 +56,36 @@ public final class ContextMemoryModel {
   public func load() {
     guard !stopped, loadTask == nil else { return }
     let revision = revision
-    loadTask = Task {
-      defer {
-        isLoading = false
-        loadTask = nil
-      }
+    let restore = Task {
       do {
         if let value = try await settingsStore.string(forKey: .contextFeatureSettings) {
           let loaded = try JSONDecoder().decode(ContextFeatureSettings.self, from: Data(value.utf8))
-          guard revision == self.revision, !stopped else { return }
+          guard revision == self.revision, !stopped else { return false }
           settings = loaded
         }
         try Task.checkCancellation()
-        guard revision == self.revision, !stopped else { return }
+        guard revision == self.revision, !stopped else { return false }
         let authorized = try await activate(settings)
-        guard revision == self.revision, !stopped else { return }
+        guard revision == self.revision, !stopped else { return false }
         isAuthorized = authorized
         hasScreenPermission = screenPermission(false)
-        await refresh()
-      } catch is CancellationError { return } catch {
+        return true
+      } catch is CancellationError { return false } catch {
         self.error = .settingsLoad
+        return false
       }
     }
+    initialAuthorization = restore
+    loadTask = Task {
+      if await restore.value, !stopped { await refresh() }
+      initialAuthorization = nil
+      isLoading = false
+      loadTask = nil
+    }
+  }
+
+  func waitForInitialAuthorization() async {
+    _ = await initialAuthorization?.value
   }
 
   public func invalidateAuthorization() {
@@ -199,6 +208,7 @@ public final class ContextMemoryModel {
   public func shutdown() async {
     stopped = true
     _ = suspendAuthorization()
+    initialAuthorization?.cancel()
     loadTask?.cancel()
     await loadTask?.value
     await writes.flush()
