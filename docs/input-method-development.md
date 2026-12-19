@@ -20,6 +20,10 @@ A confirmed update runs in the main window and opens input settings only if inte
 
 The host pauses new dictionary refreshes while updating. It verifies the replacement, takes the installation, startup and engine locks, then checks for a new writer before exchanging the bundles. It does not import or replace the profile. A failed registration attempts to restore the previous bundle under the same locks. If another instance appeared, retain the backup instead of swapping underneath it. Pending enumeration leaves the new component in place.
 
+## Dictionary sync
+
+The host still polls iCloud when the local dictionary is idle. After a successful refresh, it remembers the installation and file metadata for the user databases and this Mac’s exports in memory. It skips the next local export only if that state is unchanged and no refresh is pending. An edit after the helper removes the request belongs to the next refresh. A peer snapshot still requests a merge when the input method is idle.
+
 ## Wanxiang spelling
 
 For an imported `wanxiang` schema with `lua_processor@*typo_corrector`, CRime replaces the input-rewriting processor with a bundled [candidate translator](../Resources/rill_correction.lua) in the live Rime configuration. Keep the schema handle open across sessions. The compiled schema, Lua files and spelling table on disk stay unchanged. The lightweight profile does not use this adapter.
