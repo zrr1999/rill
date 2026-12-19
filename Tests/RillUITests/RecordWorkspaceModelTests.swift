@@ -6,6 +6,62 @@ import XCTest
 
 @MainActor
 final class RecordWorkspaceModelTests: XCTestCase {
+  func testCollectionIndexUsesMembershipOrderAndRefreshesFilteredResults() async throws {
+    let store = RecordStore()
+    let collection = try await store.createCollection(name: "Manual", preset: .list)
+    let first = try await store.ingest(draft("first", bundleID: "app2"), into: [])
+    let second = try await store.ingest(draft("second", bundleID: "app10"), into: [collection.id])
+    _ = try await store.ingest(draft("unrelated", bundleID: "app2"), into: [])
+    let model = RecordWorkspaceModel(store: store)
+    await model.refresh()
+    XCTAssertEqual(model.recordSources.map(\.id), ["app2", "app10"])
+    model.selectCollection(collection.id)
+    XCTAssertEqual(model.recordCount(in: collection.id), 1)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [second.id])
+    await model.addRecord(first.id, to: [collection.id])
+    XCTAssertEqual(model.recordCount(in: collection.id), 2)
+    XCTAssertEqual(model.visibleIndex(of: first.id), 0)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id, second.id])
+    XCTAssertEqual(model.deliverySubject(forVisibleRecordAt: 0)?.recordID, first.id)
+    model.selectedRecordID = first.id
+    model.setSourceAppFilter("app2")
+    model.setShowsPinnedOnly(true)
+    XCTAssertTrue(model.visibleRecords.isEmpty)
+    XCTAssertNil(model.selectedVisibleRecord)
+    XCTAssertNil(model.visibleIndex(of: first.id))
+    let before = try XCTUnwrap(model.summary(for: first.id))
+    await model.updateMetadata(for: before, isPinned: true)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id])
+    let pinned = try XCTUnwrap(model.selectedVisibleRecord)
+    XCTAssertTrue(pinned.metadata.isPinned)
+    await model.updateMetadata(for: pinned, isPinned: false)
+    XCTAssertTrue(model.visibleRecords.isEmpty)
+    model.clearFilters()
+    XCTAssertEqual(model.selectedVisibleRecord?.id, first.id)
+    XCTAssertEqual(model.visibleRecords.map(\.id), [first.id, second.id])
+    await model.shutdown()
+  }
+
+  func testAdmissionFailureUpdatesCapacityWithoutChangingTheCatalogRevision() async throws {
+    var limits = RecordStorageLimits.productDefault
+    limits.maximumHistoryOnlyRecordCount = 1
+    let store = RecordStore(storageLimits: limits)
+    let first = try await store.ingest(draft("first"), into: [])
+    let model = RecordWorkspaceModel(store: store)
+    await model.refresh()
+    let revision = model.snapshot.revision
+    XCTAssertFalse(model.snapshot.capacity.admissionWasLimited)
+    do {
+      _ = try await store.ingest(draft("second"), into: [])
+      XCTFail("Expected the history limit to reject a second record")
+    } catch RecordStoreError.recordLimitReached {}
+    await model.refresh()
+    XCTAssertTrue(model.snapshot.capacity.admissionWasLimited)
+    XCTAssertEqual(model.snapshot.revision, revision)
+    XCTAssertEqual(model.selectedVisibleRecord?.id, first.id)
+    await model.shutdown()
+  }
+
   func testCorrectionFromCollectionSelectsDerivedTextWithoutChangingOriginal() async throws {
     let store = RecordStore()
     let original = try await store.ingest(
@@ -219,21 +275,25 @@ final class RecordWorkspaceModelTests: XCTestCase {
 
   func testFilteredSelectionHidesInspectorAndReturnsWhenFilterClears() async throws {
     let store = RecordStore()
-    _ = try await store.ingest(draft("first visible"), into: [])
-    _ = try await store.ingest(draft("selected visible"), into: [])
+    let payloads: [RecordPayload] = [.text("selected text"), .image(Data([0x89])), .files([URL(fileURLWithPath: "/record-fixture")])]
     let model = RecordWorkspaceModel(store: store)
+    for payload in payloads {
+      _ = try await store.ingest(.init(payload: payload, provenance: .init(source: .init(kind: .user))), into: [])
+    }
     await model.refresh()
     let records = model.visibleRecords
-    XCTAssertEqual(records.count, 2)
-    let selected = try XCTUnwrap(records.last)
-    XCTAssertNotEqual(records.first?.id, selected.id)
-    model.selectedRecordID = selected.id
-    XCTAssertEqual(model.selectedVisibleRecord?.id, selected.id)
-    model.setPayloadKindFilter(.image)
-    XCTAssertNil(model.selectedVisibleRecord)
-    XCTAssertEqual(model.selectedRecordID, selected.id)
-    model.clearFilters()
-    XCTAssertEqual(model.selectedVisibleRecord?.id, selected.id)
+    XCTAssertEqual(records.count, payloads.count)
+    for record in records {
+      model.selectedRecordID = record.id
+      for kind in RecordPayloadKind.allCases {
+        model.setPayloadKindFilter(kind)
+        XCTAssertEqual(model.selectedVisibleRecord?.id, record.header.kind == kind ? record.id : nil)
+        XCTAssertEqual(model.selectedRecordID, record.id)
+        model.clearFilters()
+        XCTAssertEqual(model.selectedVisibleRecord?.id, record.id)
+      }
+    }
+    await model.shutdown()
   }
 
   private func draft(_ text: String, bundleID: String? = nil) -> RecordDraft {

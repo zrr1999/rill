@@ -10,6 +10,17 @@ enum RillInputMethodMain {
     let library = Bundle.main.bundleURL.appendingPathComponent(
       "Contents/Frameworks/librime.1.dylib")
     let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments.first == "--refresh-dictionaries" {
+      do {
+        guard arguments.count <= 2 else { exit(64) }
+        let directory = arguments.count == 2 ? URL(fileURLWithPath: arguments[1]) : InputMethodPaths.dataDirectory
+        try RimeEngine.refreshInHelper(library: library, directory: directory)
+      } catch RimeEngine.EngineError.alreadyRunning {
+        guard arguments.count == 1 else { exit(75) }
+        DistributedNotificationCenter.default().postNotificationName(RimeDictionaryExchange.notification, object: nil, userInfo: nil, deliverImmediately: true)
+      } catch { exit(1) }
+      return
+    }
     if arguments.first == "--probe-profile" {
       do {
         guard arguments.count == 4 else { throw CocoaError(.fileReadInvalidFileName) }
@@ -26,23 +37,27 @@ enum RillInputMethodMain {
     let lifecycle = InputMethodLifecycle()
     application.delegate = lifecycle
     application.setActivationPolicy(.accessory)
-    do {
-      RillInputController.engine = try RimeEngine(
-        library: library, directory: InputMethodPaths.dataDirectory)
-    } catch {
-      NSLog("Rill input method cannot open its imported profile.")
-      return
+    let startup = Task {
+      do {
+        let engine = try await RimeEngine.startInputMethod(library: library, directory: InputMethodPaths.dataDirectory)
+        RillInputController.engine = engine
+        engine.observeSyncRequests()
+        RillInputController.learning = try? InputMethodLearningClient()
+        lifecycle.server = IMKServer(name: InputMethodPaths.connectionName, bundleIdentifier: InputMethodPaths.bundleIdentifier)
+      } catch {
+        NSLog("Rill input method cannot open its imported profile.")
+        application.terminate(nil)
+      }
     }
-    RillInputController.learning = try? InputMethodLearningClient()
-    let server = IMKServer(
-      name: InputMethodPaths.connectionName, bundleIdentifier: InputMethodPaths.bundleIdentifier)
-    withExtendedLifetime((server, lifecycle)) { application.run() }
+    withExtendedLifetime(lifecycle) { application.run() }
+    startup.cancel()
     lifecycle.shutdown()
   }
 }
 
 @MainActor
 private final class InputMethodLifecycle: NSObject, NSApplicationDelegate {
+  var server: IMKServer?
   private var stopped = false
   func applicationWillTerminate(_ notification: Notification) { shutdown() }
   func shutdown() {

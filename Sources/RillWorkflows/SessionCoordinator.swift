@@ -593,7 +593,7 @@ public extension SessionCoordinator {
       try Task.checkCancellation()
       if correctionContext?.request.authorization?.isValid == false { throw CancellationError() }
       let finalText = transformation.finalText
-      let correctionSource = RecognitionCorrectionSource(
+      var correctionSource = RecognitionCorrectionSource(
         preMappingText: resolvedRecognition.bestText,
         context: vocabularyContext(in: session),
         languageModelInputTexts:
@@ -615,8 +615,10 @@ public extension SessionCoordinator {
       let deliverySummary = try await deliver(
         finalText: finalText,
         recognition: resolvedRecognition,
+        capturedAudio: capturedAudio,
         in: session
       )
+      correctionSource.storedRecordID = deliverySummary.storedRecordID
       await finishRunReceipt(
         runID: runID,
         isActive: receiptIsActive,
@@ -911,7 +913,7 @@ public extension SessionCoordinator {
           runID: runID,
           workflow: workflow.presentation,
           actionID: selectedActionID,
-          result: .storedRecord
+          result: .storedRecord(lease.record.id)
         )
         _ = try await recordDeliveryCoordinator.completeDelivery(lease.id)
         await finishRunReceipt(
@@ -1690,12 +1692,16 @@ private extension SessionCoordinator {
   private func deliver(
     finalText: String,
     recognition: RecognitionResult,
+    capturedAudio: CapturedAudio? = nil,
     in session: RunSession
   ) async throws -> DeliveryExecutionSummary {
     state = .delivering(session.runID)
     return try await outputExecutor.deliver(
-      finalText: finalText, recognition: recognition, in: session,
-      bufferEntryID: speechBufferInputs[session.runID]?.id
+      finalText: finalText,
+      recognition: recognition,
+      in: session,
+      bufferEntryID: speechBufferInputs[session.runID]?.id,
+      capturedAudio: capturedAudio
     )
   }
 

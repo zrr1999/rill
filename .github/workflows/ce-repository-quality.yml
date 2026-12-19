@@ -13,6 +13,36 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  codeql-swift:
+    name: CodeQL (swift)
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install locked development tools
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: "2026.12.7"
+      - name: Resolve locked packages before tracing
+        run: |
+          swift package --scratch-path .artifacts/build/codeql --force-resolved-versions resolve
+          git diff --exit-code -- Package.resolved
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Build application sources with tracing
+        # SwiftBuild's Metal resource compilation fails under the macOS tracer.
+        run: uv run --no-build --script scripts/build_driver.py build --build-system native --scratch-path .artifacts/build/codeql --arch arm64
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: /language:swift
+
   dependencies:
     name: Dependency Vulnerabilities
     runs-on: ubuntu-latest
@@ -34,9 +64,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.11.12"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -66,9 +96,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.11.12"
+          version: "2026.12.7"
+          install_args: uv node
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -90,7 +121,10 @@ jobs:
           uv run --no-build --directory tools --python 3.13 --frozen --group quality radon cc --json src > .artifacts/quality/python-complexity.json
       - shell: bash
         run: |
-          git ls-files -z '*.md' ':(exclude).agents/notes/**' | xargs -0 uvx --from lychee-bin==0.24.2 lychee --scheme https --scheme http --exclude '^https://github.com/zrr1999/rill/settings/' --timeout 20 --max-retries 1 --no-progress --format json --output .artifacts/quality/links.json
+          git ls-files -z '*.md' ':(exclude).agents/notes/**' | xargs -0 uvx --from lychee-bin==0.24.2 lychee \
+            --scheme https --scheme http --exclude '^https://github.com/zrr1999/rill/settings/' \
+            --remap "^https://github[.]com/([^/]+/[^/]+)/blob/ https://raw.githubusercontent.com/\$1/" \
+            --timeout 20 --max-retries 1 --no-progress --format json --output .artifacts/quality/links.json
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -122,9 +156,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.11.12"
+          version: "2026.12.7"
 
       - name: Restore Python and hook caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

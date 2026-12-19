@@ -40,19 +40,20 @@ struct RecordBufferExpirationTests {
     }
   }
 
-  @Test func inputTimeSurvivesSlowRecognitionDeduplicationAndRestart() async throws {
+  @Test(arguments: [1, 60, 3_600, 43_200, 86_399])
+  func inputTimeSurvivesSlowRecognitionDeduplicationAndRestart(delay: TimeInterval) async throws {
     let clock = BufferDateClock(start)
     let persistence = BufferCatalogFake()
     let store = RecordStore(persistence: persistence, currentDate: clock.now)
     let first = try await store.reserveBufferInput(in: RecordBuffer.speechID)
-    clock.advance(60 * 60)
+    clock.advance(delay)
     let record = try await store.ingest(
       .init(payload: .text("same"), provenance: .init(source: .init(kind: .voiceInput))),
       into: [], fulfilling: first)
     let second = try await store.enqueueRecord(record.id, in: RecordBuffer.clipboardID)
     let entries = try await store.entries(in: RecordBuffer.speechID)
     #expect(entries.first?.enqueuedAt == start)
-    clock.advance(BufferEntry.pendingLifetime - 60 * 60)
+    clock.advance(BufferEntry.pendingLifetime - delay)
     let restored = RecordStore(persistence: persistence, currentDate: clock.now)
     #expect(try await restored.entries(in: RecordBuffer.speechID).isEmpty)
     #expect(try await restored.entries(in: RecordBuffer.clipboardID).map(\.id) == [second])

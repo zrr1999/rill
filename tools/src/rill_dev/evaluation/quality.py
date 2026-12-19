@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -27,6 +28,7 @@ class Observation(TypedDict):
     attempted: bool
     elapsed: float
     category: str
+    checks: dict[str, bool]
 
 
 SUITES = {
@@ -52,6 +54,8 @@ SUITES = {
 
 
 def corpus_path(suite, environment):
+    if suite == "text-rewrite" and environment.get("RILL_REWRITE_LONG_FORM") == "1":
+        return ROOT / "Evals" / "TextRewrite" / "long-form.json"
     if suite == "vocabulary-correction" and environment.get("RILL_VOCABULARY_EVALUATION_CASES"):
         return Path(environment["RILL_VOCABULARY_EVALUATION_CASES"]).resolve()
     return ROOT / "Evals" / SUITES[suite][0] / "cases.json"
@@ -89,7 +93,7 @@ def expected_observations(suite, cases):
     return expected
 
 
-def validate_cases(cases):
+def validate_cases(cases, *, long_form=False):
     if (
         not cases
         or any(not isinstance(case.get("id"), str) or not case["id"] for case in cases)
@@ -97,36 +101,83 @@ def validate_cases(cases):
     ):
         raise ValueError("Evaluation cases must be nonempty and have unique IDs.")
     for case in cases:
+        transcript = case.get("transcript", "")
         literals = case.get("protected_literals", [])
         if (
             not isinstance(literals, list)
             or any(not isinstance(value, str) or not value for value in literals)
             or len(set(literals)) != len(literals)
             or any(
-                value not in case.get("transcript", "") or value not in case.get("expected", "")
+                value not in transcript or (not long_form and value not in case.get("expected", ""))
                 for value in literals
             )
         ):
             raise ValueError(
                 "Protected literals must be unique nonempty strings present in the input and expectation."
             )
+        if long_form:
+            units = case.get("meaning_units")
+            fillers = case.get("disfluencies")
+            minimum = case.get("min_paragraphs")
+            if (
+                not isinstance(units, list)
+                or not units
+                or any(
+                    not isinstance(group, list)
+                    or not group
+                    or any(not isinstance(word, str) or not word for word in group)
+                    or not any(word in transcript for word in group)
+                    for group in units
+                )
+                or not isinstance(fillers, list)
+                or not fillers
+                or any(
+                    not isinstance(word, str) or not word or word not in transcript
+                    for word in fillers
+                )
+                or type(minimum) is not int
+                or minimum < 2
+                or "expected" in case
+            ):
+                raise ValueError("Invalid long-form evaluation rubric.")
 
 
 def protected_literals_match(case, output):
     literals = case.get("protected_literals", [])
     return not literals or (
         isinstance(output, str)
-        and all(output.count(value) == case["expected"].count(value) for value in literals)
+        and all(
+            output.count(value) == case.get("expected", case.get("transcript", "")).count(value)
+            for value in literals
+        )
     )
 
 
-def quality_counts(rows, suite):
+def long_form_checks(case, output):
+    """Surface measurable edits and regressions without claiming semantic equivalence."""
+    text = output.strip() if isinstance(output, str) else ""
+    compact = re.sub(r"[^\w]", "", text)
+    return {
+        "literals": bool(text) and protected_literals_match(case, text),
+        "meaning_units": bool(text)
+        and all(any(word in text for word in choices) for choices in case["meaning_units"]),
+        "disfluencies_removed": bool(text)
+        and all(re.sub(r"[^\w]", "", filler) not in compact for filler in case["disfluencies"]),
+        "paragraphs": len(re.split(r"\n\s*\n", text)) >= case["min_paragraphs"],
+    }
+
+
+def quality_counts(rows, suite, *, long_form=False):
     result = {
         "n": len(rows),
-        "exact_matches": sum(row["matched"] for row in rows),
+        ("rubric_matches" if long_form else "exact_matches"): sum(row["matched"] for row in rows),
         "failures": sum(row["failed"] for row in rows),
         "fallbacks": sum(row["fallback"] for row in rows),
     }
+    if long_form:
+        for row in rows:
+            for name, passed in row["checks"].items():
+                result[name] = result.get(name, 0) + int(passed)
     if suite == "vocabulary-correction":
         result["preservation_mismatches"] = sum(
             not row["matched"] and row["category"] not in {"correction", "identifier"}
@@ -180,13 +231,23 @@ def paired_comparisons(suite, expected, indexed):
     return comparisons
 
 
-def reports(suite, raw, cases, identity, runner_succeeded):
+def request_timings(rows):
+    timings = sorted(row["elapsed"] for row in rows if row["attempted"])
+    return {
+        "n": len(timings),
+        "p50_ms": timings[math.ceil(len(timings) * 0.5) - 1] if timings else None,
+        "p95_ms": timings[math.ceil(len(timings) * 0.95) - 1] if timings else None,
+    }
+
+
+def reports(suite, raw, cases, identity, runner_succeeded, *, long_form=False):
     body = raw.get("observations", [])
     observations = body if isinstance(body, list) else body["observations"]
     expected = expected_observations(suite, cases)
     by_id = {case["id"]: case for case in cases}
     # Only the repository's public category names may become uploaded summary keys.
-    fixed_cases = json.loads((ROOT / "Evals" / SUITES[suite][0] / "cases.json").read_text())
+    filename = "long-form.json" if long_form else "cases.json"
+    fixed_cases = json.loads((ROOT / "Evals" / SUITES[suite][0] / filename).read_text())
     categories = {case["category"] for case in fixed_cases}
     grouped: dict[tuple[str, str, int], list[Observation]] = {}
     for row in observations:
@@ -208,11 +269,15 @@ def reports(suite, raw, cases, identity, runner_succeeded):
         key = identifier, mode, repetition
         if key not in expected:
             continue
-        matched = (
-            row["matchesExpectedContent"]
-            if suite == "text-rewrite"
-            else row["exactMatch" if suite == "vocabulary-correction" else "exactContentMatch"]
-        )
+        case = by_id[identifier]
+        checks = {}
+        if long_form:
+            checks = long_form_checks(case, row.get("output"))
+            matched = all(checks.values())
+        elif suite == "text-rewrite":
+            matched = row["matchesExpectedContent"]
+        else:
+            matched = row["exactMatch" if suite == "vocabulary-correction" else "exactContentMatch"]
         failed = row.get("failed", False)
         fallback = row.get("fallback", row.get("fellBack", False))
         attempted = row.get("attemptedRequest", True)
@@ -221,8 +286,10 @@ def reports(suite, raw, cases, identity, runner_succeeded):
         elapsed = row["elapsedMilliseconds"]
         if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
             raise ValueError("Invalid provider timing.")
-        case = by_id[identifier]
-        if suite == "text-rewrite":
+        if long_form and (failed or fallback or not attempted):
+            checks = dict.fromkeys(checks, False)
+            matched = False
+        elif suite == "text-rewrite" and not long_form:
             matched = matched and protected_literals_match(case, row.get("output"))
         category = case.get("category")
         value: Observation = {
@@ -233,6 +300,7 @@ def reports(suite, raw, cases, identity, runner_succeeded):
             "attempted": attempted,
             "elapsed": elapsed,
             "category": category if category in categories else "other",
+            "checks": checks,
         }
         grouped.setdefault(key, []).append(value)
     # An ambiguous coordinate contributes no score or timing, even if its rows agree.
@@ -244,7 +312,7 @@ def reports(suite, raw, cases, identity, runner_succeeded):
         and set(indexed) == expected
         and not any(pair["incomplete_pairs"] for pair in paired)
     )
-    quality, by_category, performance = {}, {}, {}
+    quality, by_category, performance, category_timings = {}, {}, {}, {}
     for mode in sorted({mode for _, mode, _ in expected}):
         group = [row for row in values if row["mode"] == mode]
         # The vocabulary suite's established counts exclude empty, unrequested input.
@@ -253,30 +321,25 @@ def reports(suite, raw, cases, identity, runner_succeeded):
             if suite == "vocabulary-correction"
             else group
         )
-        quality[mode] = quality_counts(scored, suite)
-        by_category[mode] = {
-            category: quality_counts([row for row in scored if row["category"] == category], suite)
+        quality[mode] = quality_counts(scored, suite, long_form=long_form)
+        groups = {
+            category: [row for row in scored if row["category"] == category]
             for category in sorted({row["category"] for row in scored})
         }
-        timings = sorted(row["elapsed"] for row in group if row["attempted"])
-        performance[mode] = {
-            "n": len(timings),
-            "p50_ms": timings[math.ceil(len(timings) * 0.5) - 1] if timings else None,
-            "p95_ms": timings[math.ceil(len(timings) * 0.95) - 1] if timings else None,
+        by_category[mode] = {
+            name: quality_counts(rows, suite, long_form=long_form) for name, rows in groups.items()
         }
+        performance[mode] = request_timings(group)
+        if long_form:
+            category_timings[mode] = {name: request_timings(rows) for name, rows in groups.items()}
     known_failure = any(row["failed"] for rows in grouped.values() for row in rows)
-    failed = known_failure or any(suite == "text-rewrite" and not row["matched"] for row in values)
+    strict = suite == "text-rewrite" and not long_form
+    failed = known_failure or (strict and any(not row["matched"] for row in values))
     incomplete = [] if complete else ["incomplete_observations"]
     if not runner_succeeded:
         incomplete.append("runner_failed")
     decision = (
-        "fail"
-        if failed
-        else "incomplete"
-        if incomplete
-        else "pass"
-        if suite == "text-rewrite"
-        else "not_assessed"
+        "fail" if failed else "incomplete" if incomplete else "pass" if strict else "not_assessed"
     )
     common = dict(
         identity,
@@ -296,7 +359,11 @@ def reports(suite, raw, cases, identity, runner_succeeded):
         quality_by_category=by_category,
         paired_comparisons=paired,
         incomplete=incomplete,
-        policy="all_expected_content_matches" if suite == "text-rewrite" else "report_only",
+        policy="long_form_rubric"
+        if long_form
+        else "all_expected_content_matches"
+        if strict
+        else "report_only",
     )
     if suite == "vocabulary-correction":
         eligible = {identifier for identifier, mode, _ in expected if mode == "asrVocabulary"}
@@ -309,17 +376,24 @@ def reports(suite, raw, cases, identity, runner_succeeded):
         measurements=performance,
         incomplete=incomplete,
     )
+    if long_form:
+        performance_report["measurements_by_category"] = category_timings
     return quality_report, performance_report
 
 
-def run_llm(suite, output):
+def run_llm(suite, output, *, long_form=False):
     environment = dict(os.environ)
+    environment.pop("RILL_REWRITE_LONG_FORM", None)
+    if long_form:
+        if suite != "text-rewrite":
+            raise ValueError("--long-form requires text-rewrite.")
+        environment["RILL_REWRITE_LONG_FORM"] = "1"
     missing = [name for name in SUITES[suite][3] if not environment.get(name, "").strip()]
     if missing:
         raise ValueError("Missing evaluation configuration: " + ", ".join(missing))
     corpus = corpus_path(suite, environment)
     cases = json.loads(corpus.read_text())
-    validate_cases(cases)
+    validate_cases(cases, long_form=long_form)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.mkdir(mode=0o700)
     identity = {
@@ -353,7 +427,7 @@ def run_llm(suite, output):
         and identity["corpus_sha256"] == hashlib.sha256(corpus.read_bytes()).hexdigest()
     )
     quality, performance = reports(
-        suite, raw, cases, identity, result.returncode == 0 and unchanged
+        suite, raw, cases, identity, result.returncode == 0 and unchanged, long_form=long_form
     )
     for report in (quality, performance):
         runs.write_private(output / "summaries" / (report["kind"] + "-report.json"), report)
@@ -368,6 +442,9 @@ def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["asr", *SUITES])
     parser.add_argument(
+        "--long-form", action="store_true", help="Use the fixed long dictations for text-rewrite"
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         help="New private run directory; an existing directory is never overwritten",
@@ -375,7 +452,7 @@ def main(arguments=None):
     args = parser.parse_args(arguments)
     output = args.output_dir or ROOT / ".artifacts/evals" / args.suite / str(uuid.uuid4())
     try:
-        return run_llm(args.suite, output)
+        return run_llm(args.suite, output, long_form=args.long_form)
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

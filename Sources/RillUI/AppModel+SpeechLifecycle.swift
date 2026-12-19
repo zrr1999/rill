@@ -6,6 +6,10 @@ import RillKnowledge
 
 extension AppModel {
   public func prepareLocalSpeechModel() {
+    prepareLocalSpeechModel(enablingSelection: false)
+  }
+
+  func prepareLocalSpeechModel(enablingSelection: Bool) {
     guard !hasBegunApplicationShutdown,
       !self.settings.isLoading,
       self.voice.localSpeechPreparationState != .preparing
@@ -31,6 +35,9 @@ extension AppModel {
         self.voice.localSpeechPreparedModelIdentifier = nil
         self.voice.localSpeechPreparationFailure = L10n.resource("interface.localSpeechTrustMaterialUnavailable")
         return
+      }
+      if enablingSelection {
+        applyEnabledSpeechModelIDs(settings.enabledSpeechModelIDs.union([selectedModel]))
       }
       if self.settings.localSpeechModel != selectedModel {
         applyLocalSpeechModel(selectedModel)

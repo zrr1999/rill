@@ -14,7 +14,7 @@ from rill_dev import repository
 def checkout(tmp_path):
     root = tmp_path / "checkout with spaces"
     (root / "scripts").mkdir(parents=True)
-    for name in ("build_driver.py", "file_input.py"):
+    for name in ("build_driver.py", "file_io.py"):
         shutil.copy2(repository.ROOT / "scripts" / name, root / "scripts" / name)
     (root / "Package.swift").write_text("fixture")
     (root / ".gitignore").write_text(".artifacts/\n__pycache__/\n.venv/\n")

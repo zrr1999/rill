@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_driver as build
+import generate_third_party_notices as notices
 
 
 def try_lock(path, connection):
@@ -34,6 +37,111 @@ class BuildDriverTests(unittest.TestCase):
         (self.root / ".gitignore").write_text(".build/\n.artifacts/\n")
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.context = build.BuildContext(self.root, "release", build.RELEASE_ARGUMENTS)
+
+    def test_profiles_keep_native_pins_and_warnings_scoped_to_owned_targets(self):
+        lock = json.loads((build.PROJECT / "Package.resolved").read_text())
+        pins = {pin["identity"]: pin["state"] for pin in lock["pins"]}
+        native = {"mlx-audio-swift", "swift-huggingface", "mlx-swift", "mlx-swift-lm"}
+        for profile in ("full", "domain-tests"):
+            with self.subTest(profile=profile):
+                command = ["swift", "package", "--package-path", str(build.PROJECT),
+                           "--scratch-path", str(self.root / "manifest"), "dump-package"]
+                graph = json.loads(subprocess.check_output(
+                    command, env={**os.environ, "RILL_BUILD_PROFILE": profile},
+                ))
+                platform = next(p for p in graph["platforms"] if p["platformName"] == "macos")
+                self.assertEqual(build.APP_TARGET, ["--triple", "arm64-apple-macosx" + platform["version"]])
+                packages = {source["identity"]: source for dep in graph["dependencies"]
+                            for source in dep.get("sourceControl", [])}
+                products = {
+                    dep["product"][1].lower() for target in graph["targets"]
+                    for dep in target["dependencies"] if "product" in dep
+                }
+                self.assertEqual(set(packages), products)
+                if profile == "full":
+                    self.assertLessEqual(native, set(packages))
+                    self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                else:
+                    self.assertTrue(native.isdisjoint(packages))
+                for identity, package in packages.items():
+                    pin = pins[identity]
+                    expected = (
+                        {"exact": [pin["version"]]} if pin.get("version")
+                        else {"revision": [pin["branch"]]}
+                    )
+                    self.assertEqual(package["requirement"], expected, identity)
+                for target in graph["targets"]:
+                    self.assertIn({"tool": "swift", "kind": {"treatAllWarnings": {"_0": "error"}}},
+                                  target["settings"], target["name"])
+
+    def test_every_release_cache_mode_uses_the_resource_compiling_build_engine(self):
+        for ci in ("true", "false"):
+            for mode in ("auto", "off"):
+                with (
+                    self.subTest(ci=ci, mode=mode),
+                    patch.dict(os.environ, CI=ci),
+                    patch.object(build, "PROJECT", self.root),
+                    patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+                ):
+                    build.release(["--worker-cache", mode, "--show-bin-path"])
+                    subcommand, arguments = swift.call_args.args
+                    self.assertEqual(subcommand, "build")
+                    self.assertEqual(arguments[arguments.index("--build-system") + 1], "swiftbuild")
+                    self.assertNotIn("-warnings-as-errors", arguments)
+                    self.assertEqual(arguments[arguments.index("--triple") + 1], build.APP_TARGET[1])
+                    self.assertNotIn("--arch", arguments)
+
+    def test_swiftbuild_targets_the_app_floor_unless_the_caller_selects_a_destination(self):
+        for command, flags, expected in (
+            ("build", [], build.APP_TARGET),
+            ("test", ["--build-system", "swiftbuild"], build.APP_TARGET),
+            ("build", ["--swift-sdk", "custom"], ["--swift-sdk", "custom"]),
+            ("build", ["--build-system", "native"], ["--build-system", "native"]),
+            ("test", ["--arch", "arm64"], ["--arch", "arm64"]),
+            ("build", ["--triple=arm64-apple-macosx27.0"], ["--triple=arm64-apple-macosx27.0"]),
+            ("test-domain", [], []),
+        ):
+            with (
+                self.subTest(command=command, flags=flags),
+                patch.dict(os.environ),
+                patch.object(build, "PROJECT", self.root),
+                patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+            ):
+                build.main([command, *flags, "--show-bin-path"])
+                settings = build.build_settings(swift.call_args.args[1])
+                if settings[:2] == ["--build-system", "swiftbuild"]:
+                    settings = settings[2:]
+                self.assertEqual(settings, expected)
+
+    def test_only_older_swiftbuild_tests_need_an_explicit_sparkle_runpath(self):
+        for xcode, needs_path in (
+            ("26.4", True), ("27.0.1", True), ("27.1", False), ("28.0", False), ("custom", True),
+        ):
+            with (
+                self.subTest(xcode=xcode),
+                patch.dict(os.environ),
+                patch.object(build, "toolchain_identity", return_value={"xcode": f"Xcode {xcode}\nBuild version 1"}),
+                patch.object(build.BuildContext, "build"),
+            ):
+                build.main(["test"])
+                manifest = json.loads(subprocess.check_output([
+                    "swift", "package", "--package-path", str(build.PROJECT),
+                    "--scratch-path", str(self.root / "manifest"), "dump-package",
+                ]))
+                app_tests = next(t for t in manifest["targets"] if t["name"] == "RillAppTests")
+                flags = [arg for setting in app_tests["settings"] if setting["tool"] == "linker"
+                         for arg in setting["kind"]["unsafeFlags"]["_0"]]
+                self.assertEqual(flags.count("@loader_path/../../.."), int(needs_path))
+
+    def test_release_notices_cover_locked_packages_and_bundled_json_license(self):
+        pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
+        manifest = notices.load_manifest(notices.DEFAULT_MANIFEST)
+        notices.validate_inventory(pins, manifest)
+        for name, package in manifest.items():
+            licenses = {item["path"] for item in package["evidence"] if item["kind"] == "license"}
+            self.assertTrue(licenses, name)
+            if name == "mlx-swift":
+                self.assertTrue({"LICENSE", "Source/Cmlx/json/LICENSE.MIT"} <= licenses, licenses)
 
     def test_metal_remount_reuses_outputs_but_compiler_changes_invalidate_them(self):
         first_mount = self.root / "mount-one/metal"
@@ -117,6 +225,33 @@ class BuildDriverTests(unittest.TestCase):
         with build.file_lock(self.context.lock_path, blocking=False) as acquired:
             self.assertTrue(acquired)
 
+    def test_failed_json_replacement_keeps_prior_output_and_no_temporary_files(self):
+        output = self.root / ".artifacts/report.json"
+        build.write_json(output, {"state": "original"})
+        with patch("os.replace", side_effect=OSError("cannot replace")):
+            with self.assertRaisesRegex(OSError, "cannot replace"):
+                build.write_json(output, {"state": "updated"})
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(json.loads(output.read_bytes()), {"state": "original"})
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_receipt_rejects_duplicate_fields_even_inside_file_entries(self):
+        receipt = self.root / "receipt.json"
+        receipt.write_text('{"files":{"RillApp":{"mode":0,"mode":493}}}')
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            build.receipt_products(receipt, self.root)
+
+    def test_metadata_rejects_oversized_files_and_named_pipes(self):
+        manifest = self.root / "manifest.json"
+        with manifest.open("wb") as output:
+            output.truncate(32 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(notices.NoticeError, "exceeds"):
+            notices.load_manifest(manifest)
+        manifest.unlink()
+        os.mkfifo(manifest)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            build.receipt_products(manifest, self.root)
+
     def test_receipt_preserves_products_and_rejects_changed_inputs(self):
         output = self.context.scratch / "out/Products/Release"
         output.mkdir(parents=True)
@@ -143,6 +278,11 @@ class BuildDriverTests(unittest.TestCase):
         ):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
+        framework = output / "Sparkle.framework"
+        (framework / "Versions/B").mkdir(parents=True)
+        (framework / "Versions/B/Sparkle").write_text("framework")
+        (framework / "Versions/Current").symlink_to("B")
+        (framework / "Sparkle").symlink_to("Versions/Current/Sparkle")
         extra_metadata = metadata.with_name("Other.swiftconstvalues")
         extra_metadata.write_text("other release values")
         build.make_receipt(
@@ -154,6 +294,14 @@ class BuildDriverTests(unittest.TestCase):
         receipt_link = receipt_path.with_name("receipt-link.json")
         receipt_link.symlink_to(receipt_path)
         self.assertEqual(build.receipt_products(receipt_link, self.root), receipt)
+        link = Path(receipt["productsDirectory"]) / "Sparkle.framework/Sparkle"
+        self.assertEqual(link.read_text(), "framework")
+        link.unlink()
+        link.symlink_to("../RillApp")
+        with self.assertRaisesRegex(build.BuildError, "Symlink"):
+            build.receipt_products(receipt_path, self.root)
+        link.unlink()
+        link.symlink_to("Versions/Current/Sparkle")
         copied_metadata = Path(receipt["productsDirectory"]) / metadata.name
         self.assertEqual(copied_metadata.read_text(), "release")
         self.assertEqual(

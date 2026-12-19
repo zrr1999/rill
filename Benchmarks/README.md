@@ -43,10 +43,14 @@ still depends on macOS APIs. The macOS-only `renderedMarkdown` attributed-text
 API is excluded on Linux; both platforms run the same production `previewText`
 implementation and validate the same expected outputs.
 
-`--codspeed` downloads the official `instrument-hooks` C library at commit
-`4c76dbb5b99fc4927289281c7b7ca71cc46e6836`, verifies the archive SHA-256, and links
-it only into the benchmark binary. The archive includes its
-[MIT and Apache-2.0 licenses](https://github.com/CodSpeedHQ/instrument-hooks/tree/4c76dbb5b99fc4927289281c7b7ca71cc46e6836).
+`--codspeed` verifies the SHA-256 of the [pinned archive](../scripts/build_benchmarks.sh)
+and links [instrument-hooks](https://github.com/CodSpeedHQ/instrument-hooks) only
+into the benchmark binary. The archive includes its MIT and Apache-2.0 licenses.
+The build compiles a separate copy of the generated C so the logger prints
+preformatted lines as data and the overflow helpers receive `uint64_t` storage.
+When updating the pin, check both Linux and macOS and drop each adaptation
+once the original source compiles cleanly.
+
 The custom harness follows CodSpeed's supported C interface. Preview hooks
 surround one batch after one warmup; URI construction, aggregate validation and
 logging stay outside the window. Each preview checks its result inside the

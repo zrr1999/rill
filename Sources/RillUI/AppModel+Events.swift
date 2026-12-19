@@ -155,6 +155,11 @@ extension AppModel {
   }
 
   func handle(_ event: RillEvent) {
+    if voiceSetupPractice.runID != nil {
+      var practice = voiceSetupPractice
+      practice.handle(event)
+      if practice != voiceSetupPractice { voiceSetupPractice = practice }
+    }
     switch event {
     case .runStarted(let run):
       voice.begin(run)
@@ -173,6 +178,12 @@ extension AppModel {
     case .recognitionCompleted(let identity, let recognition):
       voice.updateText(recognition.bestText, from: identity)
     case .liveSubtitleUpdated(let snapshot):
+      if let reason = snapshot.startFailure {
+        guard !hasBegunApplicationShutdown, voice.workflowAudioRunState == .idle,
+          voice.currentCaptureLiveSubtitleSnapshot == nil || voice.currentCaptureLiveSubtitleSnapshot?.phase == .failed
+        else { return }
+        lastFailureResource = L10n.recordingStartFailure(reason)
+      }
       voice.applyLiveSubtitleUpdate(snapshot)
     case .recordingReleaseChanged(let runID, let isReleased):
       voice.applyRecordingRelease(runID: runID, isReleased: isReleased)

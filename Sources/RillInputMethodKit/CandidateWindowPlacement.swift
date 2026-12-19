@@ -24,7 +24,8 @@ struct CandidateWindowPlacement {
   private var lastCaret: CGRect?
 
   mutating func resolve(
-    _ caret: CGRect, screens: [Screen], fallbackCaret: (() -> CGRect)? = nil
+    _ caret: CGRect, screens: [Screen], fallbackCaret: (() -> CGRect)? = nil,
+    pointerLocation: CGPoint? = nil
   ) -> Anchor? {
     if let anchor = Self.anchor(for: caret, screens: screens)
       ?? fallbackCaret.flatMap({ Self.anchor(for: $0(), screens: screens) })
@@ -32,8 +33,14 @@ struct CandidateWindowPlacement {
       lastCaret = anchor.caret
       return anchor
     }
-    guard let lastCaret else { return nil }
-    return Self.anchor(for: lastCaret, screens: screens)
+    if let lastCaret, let anchor = Self.anchor(for: lastCaret, screens: screens) {
+      return anchor
+    }
+    guard let pointerLocation else { return nil }
+    let pointer = CGRect(origin: pointerLocation, size: .zero)
+    guard let anchor = Self.anchor(for: pointer, screens: screens) else { return nil }
+    lastCaret = anchor.caret
+    return anchor
   }
 
   mutating func reset() { lastCaret = nil }

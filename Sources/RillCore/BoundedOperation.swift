@@ -21,6 +21,7 @@ public actor BoundedOperation {
 
   public func run<Value: Sendable>(
     timeout: Duration,
+    clock: some Clock<Duration> = ContinuousClock(),
     operation: @escaping @Sendable () async throws -> Value
   ) async throws -> Value {
     try Task.checkCancellation()
@@ -28,7 +29,6 @@ public actor BoundedOperation {
     guard operations.count < capacity else { throw OperationDeadlineError.capacityExceeded }
     let id = UUID()
     let race = DeadlineResult<Value>()
-    let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
     let work = Task {
       defer { operations.removeValue(forKey: id) }
@@ -44,7 +44,7 @@ public actor BoundedOperation {
     operations[id] = work
     let timer = Task {
       do {
-        try await clock.sleep(until: deadline)
+        try await clock.sleep(until: deadline, tolerance: nil)
         race.finish(.failure(OperationDeadlineError.timedOut))
       } catch {}
     }

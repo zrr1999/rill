@@ -6,7 +6,7 @@ import XCTest
 
 final class Qwen3RecordEmbedderTests: XCTestCase {
   func testDocumentWindowPlanPreservesAllStartsWithinTheLimit() {
-    for tokenCount in [1, 192, 193, 3_072] {
+    for tokenCount in 1...3_072 {
       let plan = Qwen3RecordEmbedder.documentWindowPlan(tokenCount: tokenCount)
       XCTAssertEqual(plan.starts, Array(stride(from: 0, to: tokenCount, by: 192)))
       XCTAssertFalse(plan.coverageLimited)
@@ -14,8 +14,9 @@ final class Qwen3RecordEmbedderTests: XCTestCase {
   }
 
   func testDocumentWindowPlanSamplesTheEntireDocumentWithoutDuplicates() {
-    for windowCount in [17, 33, 201, 513] {
-      let tokenCount = (windowCount - 1) * 192 + 1
+    for windowCount in 17...513 {
+      // Include both full and partial final windows across the sampling range.
+      let tokenCount = (windowCount - 1) * 192 + 1 + (windowCount % 192)
       let plan = Qwen3RecordEmbedder.documentWindowPlan(tokenCount: tokenCount)
       XCTAssertTrue(plan.coverageLimited)
       XCTAssertEqual(plan.starts.count, 16)

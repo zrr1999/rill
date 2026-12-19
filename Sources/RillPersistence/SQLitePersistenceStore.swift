@@ -6,7 +6,7 @@ import RillCore
 /// exists only inside that queue access; transactions never cross an actor suspension.
 public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMaintaining,
   ExportMetadataRepository, RecordGraphPersistenceStore, RecordCatalogPersistenceStore,
-  SensitiveSettingsStore, ContextMemoryRepository, HistoryRepository, HistoryMaintaining,
+  SensitiveSettingsStore, SystemClipboardVault, ContextMemoryRepository, HistoryRepository, HistoryMaintaining,
   WorkflowRunReceiptMaintaining, WorkflowRunTerminalRepository, RunHistoryBrowsing
 {
   public let databaseURL: URL
@@ -197,6 +197,22 @@ public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMain
     try access { try $0.removeValue(forKey: key) }
   }
 
+  public func saveClipboardSecret(_ text: String, entry: SystemClipboardVaultEntry) async throws {
+    try access { try $0.saveClipboardSecret(text, entry: entry) }
+  }
+
+  public func clipboardVaultEntries() async throws -> [SystemClipboardVaultEntry] {
+    try access { try $0.clipboardVaultEntries() }
+  }
+
+  public func clipboardSecret(id: UUID) async throws -> String {
+    try access { try $0.clipboardSecret(id: id) }
+  }
+
+  public func deleteClipboardSecret(id: UUID) async throws {
+    try access { try $0.deleteClipboardSecret(id: id) }
+  }
+
   public func captureRunHistoryWriteGeneration() async throws -> RunHistoryWriteGeneration {
     try access { try $0.captureRunHistoryWriteGeneration() }
   }
@@ -347,5 +363,17 @@ public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMain
 
   public func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 {
     try access { try $0.commitRecordCatalog(mutation) }
+  }
+
+  public func commitVoiceUtteranceFact(_ fact: VoiceUtteranceFact) async throws {
+    try access { try $0.commitVoiceUtteranceFact(fact) }
+  }
+
+  public func loadVoiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
+    try access { try $0.loadVoiceUtteranceFact(runID: runID) }
+  }
+
+  public func pendingVoiceUtteranceRunIDs() async throws -> [UUID] {
+    try access { try $0.pendingVoiceUtteranceRunIDs() }
   }
 }

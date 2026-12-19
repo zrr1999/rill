@@ -1446,6 +1446,57 @@
         }
       }
     },
+    "Localization.CloudPrivacy.Startup.AskWhenRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask When Recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录音时再问"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Remember": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you allow and remember, Rill won’t ask again for this workflow and service configuration. You can revoke access in Settings > Privacy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择“允许并记住”后，工作流和服务配置不变时不会再询问。你可以在“设置 > 隐私”中撤销授权。"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you use Fn with “%1$@”, Rill transcribes audio on this Mac and sends the transcript to %2$@ for processing. Nothing is sent now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Fn 使用“%1$@”时，Rill 会在本机转写录音，再将转写文本发送到 %2$@ 处理。现在不会发送任何内容。"
+          }
+        }
+      }
+    },
     "Localization.CloudPrivacy.The.workflow.requested.cloud.processing.but.its.cloud.destination.could.not.be.classified.Cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -8657,6 +8708,261 @@
         }
       }
     },
+    "icloud.clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板历史"
+          }
+        }
+      }
+    },
+    "icloud.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning a category on syncs existing items and future changes with this iCloud account. Clipboard history includes text and images. Deleting a clipboard item or vocabulary entry syncs too. Turning sync off keeps existing copies."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，已有条目和后续更改都会同步到当前 iCloud 账户。剪贴板包含文字和图片。删除剪贴板记录或个人词条也会同步。关闭后保留已有副本。"
+          }
+        }
+      }
+    },
+    "icloud.rime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learned input method dictionary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法学习词库"
+          }
+        }
+      }
+    },
+    "icloud.status.accountChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iCloud account changed. Choose what to sync with the new account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 账户已更换。请选择要与新账户同步的数据。"
+          }
+        }
+      }
+    },
+    "icloud.status.accountUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud is unavailable. Check your Apple Account and network connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 暂不可用。请检查 Apple 账户和网络连接。"
+          }
+        }
+      }
+    },
+    "icloud.status.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭"
+          }
+        }
+      }
+    },
+    "icloud.status.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待同步"
+          }
+        }
+      }
+    },
+    "icloud.status.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some data could not sync. Rill will retry while sync is on."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分数据未完成同步。开启同步期间，Rill 会自动重试。"
+          }
+        }
+      }
+    },
+    "icloud.status.syncing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing with iCloud…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在与 iCloud 同步…"
+          }
+        }
+      }
+    },
+    "icloud.status.unsigned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build has no iCloud access. Use a CloudKit-enabled build to sync."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此构建未配置 iCloud 权限。请使用支持 CloudKit 的构建开启同步。"
+          }
+        }
+      }
+    },
+    "icloud.status.updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步"
+          }
+        }
+      }
+    },
+    "icloud.status.rimePending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the input method to finish typing and merge its dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待输入法结束当前输入并合并词库。"
+          }
+        }
+      }
+    },
+    "icloud.status.zoneRemoved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This data was removed from iCloud. Enable the category again to upload a new copy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这类数据已从 iCloud 移除。重新开启相应类别可上传新副本。"
+          }
+        }
+      }
+    },
+    "icloud.syncNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即同步"
+          }
+        }
+      }
+    },
+    "icloud.vocabulary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal vocabulary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人词汇"
+          }
+        }
+      }
+    },
     "inputMethod.activationHelp": {
       "extractionState": "manual",
       "localizations": {
@@ -8670,6 +8976,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "在系统设置 → 键盘 → 文字输入 → 编辑中，点 + 搜索并添加 Rill。如果搜不到，请注销并重新登录后再添加，无需重复安装。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.candidateContrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected candidate is easier to see against light and dark backgrounds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "候选窗使用更清晰的选中高亮，浅色和深色背景下都更容易辨认。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.correction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wanxiang now suggests pinyin corrections and keeps the letters you typed when you press Return."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "万象拼音纠错只补充候选词，按回车保留原来输入的字母。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.dictionarySync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync the words Rime learns and how often you use them across Macs with iCloud."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 iCloud 在多台 Mac 间同步 Rime 学到的词和词频。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes Rime 1.18.0 for typing and OpenCC 1.4.2 for Chinese character conversion."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入引擎升级至 Rime 1.18.0，繁简转换使用 OpenCC 1.4.2。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshes the Rill icon in the macOS input menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新了 macOS 输入法菜单中的 Rill 图标。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.idleUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Future updates can ask the input method to quit when idle."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今后更新时，输入法可在空闲时自动退出。"
           }
         }
       }
@@ -9218,6 +9626,23 @@
         }
       }
     },
+    "inputMethod.manualExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version needs a manual quit. Quit RillInputMethod in Activity Monitor to continue the update."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前版本需要手动退出。请在活动监视器中退出 RillInputMethod，更新会自动继续。"
+          }
+        }
+      }
+    },
     "inputMethod.openSettings": {
       "extractionState": "manual",
       "localizations": {
@@ -9328,6 +9753,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$d 次 · %2$@"
+          }
+        }
+      }
+    },
+    "inputMethod.switchSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish typing and switch to another input source. The update will continue automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请完成输入并切换到其他输入源，更新会自动继续。"
+          }
+        }
+      }
+    },
+    "inputMethod.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Component"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新组件"
+          }
+        }
+      }
+    },
+    "inputMethod.updateCompleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input method updated. Your settings and dictionary were preserved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法组件已更新，配置与词库已保留。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your settings and dictionary will be kept. Finish typing and switch input sources. Rill will ask compatible versions to quit when idle."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新会保留配置和词库。请完成输入并切换输入源。支持自动退出的版本会在空闲时退出。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateLater": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind Me Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后提醒"
+          }
+        }
+      }
+    },
+    "inputMethod.updateNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Method Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法有更新"
+          }
+        }
+      }
+    },
+    "inputMethod.updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新…"
+          }
+        }
+      }
+    },
+    "inputMethod.waitingForExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Rill input method to quit…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 Rill 输入法退出…"
           }
         }
       }
@@ -9719,6 +10280,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "组件已安装，等待系统识别；请注销并重新登录。"
+          }
+        }
+      }
+    },
+    "inputMethodState.updateAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new input method component is available. Updating keeps your settings and dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新版输入法组件可用。更新会保留现有配置与词库。"
           }
         }
       }
@@ -12908,13 +13486,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Complete the steps required by your selected speech route. Permissions are requested only when you choose an action below."
+            "value": "Allow microphone and Fn key access, then prepare the local model to try dictation here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "完成当前语音路线所需的步骤。只有点击下面的操作时，Rill 才会请求系统权限。"
+            "value": "允许 Rill 使用麦克风和 Fn 键，再准备本地模型，就可以在这里试说一句。"
           }
         }
       }
@@ -13221,6 +13799,261 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私设置不可用，因此语音运行保持阻断。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDeviceControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Control and Data Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备控制与数据访问"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDragApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Rill in the list. If it is missing, drag the app icon into the list, then turn it on. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在列表中打开 Rill 的开关。找不到 Rill 时，把上方图标拖入列表，再打开开关。回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupInputMonitoring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Monitoring"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入监控"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeProcessing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing your sample…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在转写刚才说的话…"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticePrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn while you read the line below. Release it to see your transcription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 读出下面这句话，松开后在这里查看转写。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening. Release Fn when you finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在听。说完后松开 Fn。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your transcription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的转写"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPrepareModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable and prepare model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用并准备模型"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupTryAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn to try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 可以再试一次。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No transcription was available. Hold Fn and try another sentence."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没有得到转写。按住 Fn，再试说一句。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeSample": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is my first note."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是我的第一条笔记。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try dictation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试说一句"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupProtectionOverride": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System & App Protection Override"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统与 App 保护覆盖"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupSelectApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Rill in System Settings and allow access. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置中选择 Rill 并允许访问，然后回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupShowInFinder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
           }
         }
       }
@@ -14024,6 +14857,261 @@
         }
       }
     },
+    "launcher.actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        }
+      }
+    },
+    "launcher.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
+    "launcher.conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ Space is unavailable. Check Spotlight and other launchers, then retry. You can still open the launcher from the menu bar."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 空格不可用。请检查聚焦和其他启动器后重试。仍可从菜单栏打开启动器。"
+          }
+        }
+      }
+    },
+    "launcher.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行"
+          }
+        }
+      }
+    },
+    "launcher.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching applications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的应用"
+          }
+        }
+      }
+    },
+    "launcher.failure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the selection. Check that it is still available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开所选项目，请检查它是否仍然可用。"
+          }
+        }
+      }
+    },
+    "launcher.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开启动器"
+          }
+        }
+      }
+    },
+    "launcher.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
+          }
+        }
+      }
+    },
+    "launcher.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search applications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索应用"
+          }
+        }
+      }
+    },
+    "launcher.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "launcher.reveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        }
+      }
+    },
+    "launcher.running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中"
+          }
+        }
+      }
+    },
+    "launcher.shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use ⌘ Space to open the launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 ⌘ 空格打开启动器"
+          }
+        }
+      }
+    },
+    "launcher.shortcutHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off conflicting shortcuts in Spotlight and other launchers first. Rill won’t change them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先关闭聚焦和其他启动器中冲突的快捷键。Rill 不会修改这些设置。"
+          }
+        }
+      }
+    },
+    "launcher.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动器"
+          }
+        }
+      }
+    },
     "localPersistence.alternateDataProtectionKeyRetained.bannerMessage": {
       "extractionState": "manual",
       "localizations": {
@@ -14581,6 +15669,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩余 %@。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.conflictingWorkflows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several workflows use this shortcut.\nKeep only one enabled in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多个工作流使用同一快捷键。\n请在「工作流」中只启用一个。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.inaccessibleAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill can’t read the saved API key.\nCheck that Keychain is unlocked and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从钥匙串读取 API Key。\n请检查钥匙串是否已解锁，再试一次。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.invalidLanguageModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the service URL and model ID in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查语言模型的服务地址和模型 ID。\n前往「设置 → 模型服务 → 语言模型」修改。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.localSpeechUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local speech is unavailable.\nCheck the speech model in Settings → Model services."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音识别不可用。\n请在「设置 → 模型服务 → 语音识别」检查模型。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.microphonePermissionRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill needs microphone access.\nOpen Rill Settings → Privacy → Microphone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风权限。\n请打开 Rill「设置 → 隐私 → 麦克风」授权。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.missingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the missing API key in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型缺少 API Key。\n请在「设置 → 模型服务 → 语言模型」中添加。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.noWorkflow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recording workflow is enabled.\nEnable one for this shortcut in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有启用录音工作流。\n请在「工作流」中启用快捷键录音。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.pendingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill is loading or saving the API key. Try again in a moment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取或保存 API Key，请稍后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.privacySettingsUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy settings are unavailable.\nCheck Settings → Privacy and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取隐私设置。\n请检查「设置 → 隐私」后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.verificationFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the failed connection again in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型验证失败。\n请在「设置 → 模型服务 → 语言模型」重新验证。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.workflowUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This shortcut’s workflow is unavailable.\nCheck its configuration in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前快捷键工作流不可用。\n请在「工作流」中检查配置。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailureTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始录音"
           }
         }
       }
@@ -15299,6 +16591,125 @@
         }
       }
     },
+    "privacy.clipboardIgnore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全不记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardIgnoreDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip the entire copy when a key or token is detected. You can still paste it normally."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出密钥或令牌时，跳过整条复制。仍可正常粘贴。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormalDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected keys and tokens can appear in history, search, pending output and workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌会进入普通记录，可能出现在搜索、待发区和工作流中。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardSecrets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到剪贴板密钥时"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save detected keys and tokens as encrypted text on this Mac. Opening the vault requires authentication."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌仅以加密文本保存在这台 Mac 上。打开保险柜需要验证身份。"
+          }
+        }
+      }
+    },
     "privacy.cloudAlwaysAllowed": {
       "extractionState": "manual",
       "localizations": {
@@ -15941,6 +17352,159 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私与敏感 App"
+          }
+        }
+      }
+    },
+    "privacy.vaultAuthenticate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open your clipboard vault."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开剪贴板保险柜。"
+          }
+        }
+      }
+    },
+    "privacy.vaultDelete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this copy from the vault?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从保险柜删除这条记录？"
+          }
+        }
+      }
+    },
+    "privacy.vaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault keeps the last 50 copies on this Mac. It locks after one minute or when you switch apps. Copy puts the full text on the clipboard."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜仅在本机保留最近 50 条，1 分钟后或切换应用时自动锁定。点击“复制”会将完整文本放回剪贴板。"
+          }
+        }
+      }
+    },
+    "privacy.vaultEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜为空"
+          }
+        }
+      }
+    },
+    "privacy.vaultFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t complete this action. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作未完成，请重试。"
+          }
+        }
+      }
+    },
+    "privacy.vaultLocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault is locked. Authenticate to open it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜已锁定，请验证身份后打开。"
+          }
+        }
+      }
+    },
+    "privacy.vaultOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Vault…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开保险柜…"
+          }
+        }
+      }
+    },
+    "privacy.vaultTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板保险柜"
+          }
+        }
+      }
+    },
+    "privacy.vaultUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault storage is unavailable. Detected secrets won’t be saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜暂不可用，识别出的密钥不会保存。"
           }
         }
       }
@@ -23400,6 +24964,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "这里仅编辑环境唤醒触发。Fn 和其他交互识别会立即取得麦克风优先级；LLM 与语音输出在独立助手通道继续处理，不阻塞下一次识别。"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateChannel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update channel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新渠道"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateCheck": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新…"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stable receives official releases. Nightly also receives daily builds when the code changes. Switching back to Stable never downgrades Rill."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稳定版只接收正式更新。每日版还会在代码有变化时接收预发布版本。切回稳定版不会自动降级。"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateDownload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically download updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动下载更新"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateNightly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nightly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日版"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateStable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稳定版"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software Updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件更新"
           }
         }
       }

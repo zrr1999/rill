@@ -2,6 +2,46 @@
 import PackageDescription
 import Foundation
 
+let domainTests = ProcessInfo.processInfo.environment["RILL_BUILD_PROFILE"] == "domain-tests"
+let domainDependencies: [Package.Dependency] = [
+  .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1"),
+  .package(
+    url: "https://github.com/mattt/swift-toml.git",
+    exact: "2.3.1"
+  ),
+  .package(
+    url: "https://github.com/MacPaw/OpenAI.git",
+    exact: "0.6.1"
+  ),
+]
+
+let desktopDependencies: [Package.Dependency] = [
+  .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0"),
+  // swift-transformers 1.4 caps swift-crypto below 5. Keep Apple's fixed
+  // release tag until its version range includes it (GHSA-jwv7-rv4f-rff2).
+  .package(url: "https://github.com/apple/swift-crypto.git", revision: "refs/tags/5.0.3"),
+  .package(
+    url: "https://github.com/Blaizzy/mlx-audio-swift.git",
+    exact: "0.2.2"
+  ),
+  .package(
+    url: "https://github.com/huggingface/swift-huggingface.git",
+    exact: "1.0.2"
+  ),
+  .package(
+    url: "https://github.com/ml-explore/mlx-swift.git",
+    exact: "0.33.1"
+  ),
+  // Rill uses the MLX APIs directly and does not build the optional
+  // MLXFoundationModels adapter.
+  .package(
+    url: "https://github.com/ml-explore/mlx-swift-lm.git",
+    exact: "3.33.0",
+    traits: []
+  ),
+  .package(url: "https://github.com/huggingface/swift-transformers.git", exact: "1.4.0"),
+]
+
 let package = Package(
   name: "RillMacOS",
   defaultLocalization: "en",
@@ -11,38 +51,7 @@ let package = Package(
     .executable(name: "RillSpeechWorker", targets: ["RillSpeechWorker"]),
     .executable(name: "RillInputMethod", targets: ["RillInputMethod"]),
   ],
-  dependencies: [
-    .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
-    .package(
-      url: "https://github.com/mattt/swift-toml.git",
-      exact: "2.2.2"
-    ),
-    .package(
-      url: "https://github.com/Blaizzy/mlx-audio-swift.git",
-      exact: "0.2.1"
-    ),
-    .package(
-      url: "https://github.com/huggingface/swift-huggingface.git",
-      exact: "1.0.1"
-    ),
-    .package(
-      url: "https://github.com/ml-explore/mlx-swift.git",
-      exact: "0.33.0"
-    ),
-    // The default trait compiles MLXFoundationModels, which 3.32.3 cannot
-    // type-check against the current FoundationModels SDK. Rill does not use
-    // that adapter.
-    .package(
-      url: "https://github.com/ml-explore/mlx-swift-lm.git",
-      exact: "3.33.0",
-      traits: []
-    ),
-    .package(url: "https://github.com/huggingface/swift-transformers.git", exact: "1.4.0"),
-    .package(
-      url: "https://github.com/MacPaw/OpenAI.git",
-      exact: "0.6.1"
-    ),
-  ],
+  dependencies: domainDependencies + (domainTests ? [] : desktopDependencies),
   targets: [
     .target(name: "RillCore"),
     .target(name: "CRime", linkerSettings: [.linkedLibrary("dl")]),
@@ -81,6 +90,7 @@ let package = Package(
       dependencies: [
         "RillSpeechContracts",
         "RillCore",
+        .product(name: "Crypto", package: "swift-crypto"),
         .product(name: "MLXAudioCore", package: "mlx-audio-swift"),
         .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
         .product(name: "MLXAudioTTS", package: "mlx-audio-swift"),
@@ -113,6 +123,7 @@ let package = Package(
     .executableTarget(
       name: "RillApp",
       dependencies: [
+        .product(name: "Sparkle", package: "Sparkle"),
         "RillClipboard",
         "RillSpeechContracts",
         "RillCore",
@@ -127,7 +138,8 @@ let package = Package(
         .process("Resources/RillMenuBarTemplate.pdf"),
         .process("Resources/RillMenuBarRecordsTemplate.pdf"),
         .copy("Resources/WorkflowTemplates"),
-      ]
+      ],
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
     ),
     .executableTarget(
       name: "RillSpeechWorker",
@@ -208,7 +220,10 @@ let package = Package(
         "RillPlatform",
         "RillProviders",
         "RillWorkflows", "RillRecords", "RillKnowledge", "RillSpeech",
-      ]
+      ],
+      // Older SwiftBuild test bundles need an explicit runpath to the adjacent Sparkle framework.
+      linkerSettings: ProcessInfo.processInfo.environment["RILL_SWIFTPM_PROVIDES_TEST_RPATH"] == "1"
+        ? [] : [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../../.."])]
     ),
   ]
 )
@@ -220,7 +235,7 @@ for target in package.targets {
 }
 
 // Fast tests use this same manifest and lock, never a parallel dependency graph.
-if ProcessInfo.processInfo.environment["RILL_BUILD_PROFILE"] == "domain-tests" {
+if domainTests {
   let excluded: Set<String> = [
     "RillApp", "RillUI", "RillSpeechWorker", "RillMLXRuntime", "RillTestSupport",
     "RillAppTests", "RillUITests", "RillMLXRuntimeTests", "RillPlatformTests",

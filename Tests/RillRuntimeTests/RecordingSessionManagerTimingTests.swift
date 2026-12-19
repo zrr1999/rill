@@ -593,6 +593,7 @@ private func makeManager(
   hotkeyTap: HotkeyEventTap = HotkeyEventTap(),
   cueProbe: RecordingTimingCueProbe = RecordingTimingCueProbe(),
   longRecordingModeEnabled: Bool = false,
+  practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
   deferredReleaseSleep: (@Sendable (Duration) async throws -> Void)? = nil,
   recordingCueAction: (@Sendable (RecordingInteractionCue, RecordingCueToken) async -> Void)? = nil,
   workflowProvider: (@Sendable () async -> [WorkflowDefinition])? = nil
@@ -639,6 +640,7 @@ private func makeManager(
     privacyRunGate: privacyRunGate,
     workflowProvider: workflowProvider ?? { [workflow] },
     longRecordingModeProvider: { longRecordingModeEnabled },
+    practiceWorkflowProvider: practiceWorkflowProvider,
     deferredReleaseSleep: deferredReleaseSleep,
     recordingCueAction: recordingCueAction ?? { _, _ in
       await cueProbe.perform()
@@ -669,6 +671,51 @@ private struct RecordingReleaseSleepGate: Sendable {
 
 @Suite(.timeLimit(.minutes(1)))
 struct RecordingSessionManagerReleaseDelayTests {
+  @Test
+  func fnPracticeUsesHoldThroughTranscriptionWithToggleEnabled() async throws {
+    let bus = EventBus()
+    let events = await bus.stream()
+    let tap = HotkeyEventTap()
+    let audio = try makeAudioCaptureService(testName: #function)
+    let manager = makeManager(
+      audioCaptureService: audio, diagnostics: nil, eventBus: bus, hotkeyTap: tap,
+      longRecordingModeEnabled: true,
+      practiceWorkflowProvider: { _, runID in
+        WorkflowDefinition(
+          id: runID, name: "Practice", trigger: .hotkey,
+          plan: makeTestAudioPlan(recognizerID: "recording.timing-recognizer"),
+          ui: .init(symbolName: "mic.fill", accentColorName: "red"))
+      }, deferredReleaseSleep: { _ in }, workflowProvider: { [] })
+    guard case .swallow(let press?) = tap.testingHandlePushToTalk(type: .flagsChanged, keyCode: 63, flags: [.maskSecondaryFn]) else {
+      Issue.record("Expected a Fn press")
+      return
+    }
+    await manager.processStreamHotkeyEvent(press)
+    await manager.waitForHotkeyLifecycleTasksToDrainForTesting()
+    guard case .recording(let runID) = await manager.currentState() else {
+      Issue.record("Fn must start the practice recording")
+      return
+    }
+    guard case .swallow(let release?) = tap.testingHandlePushToTalk(type: .flagsChanged, keyCode: 63, flags: []) else {
+      Issue.record("Expected a Fn release")
+      return
+    }
+    await manager.processStreamHotkeyEvent(release)
+    for await event in events {
+      if case .runCompleted(let summary) = event {
+        #expect(summary.runID == runID)
+        #expect(summary.workflowID == runID)
+        #expect(summary.finalText == "recorded")
+        break
+      }
+      if case .runFailed(_, _, let message) = event {
+        Issue.record("Practice failed: \(message)")
+        break
+      }
+    }
+    await manager.stopForApplicationShutdown()
+  }
+
   @Test(arguments: [false, true])
   func physicalReleaseFinishesEvenWhenSystemFlagsRemainPressed(interruptFirst: Bool) async throws {
     let gate = RecordingReleaseSleepGate()

@@ -6,6 +6,42 @@ import Testing
 @testable import RillInputMethodKit
 
 struct InputMethodAppearanceTests {
+  @Test @MainActor func opaqueHighlightFollowsTheSelectedCandidateInBothAppearances() throws {
+    let application = NSApplication.shared
+    let existing = Set(application.windows.map(\.windowNumber))
+    let candidates = CandidateWindow()
+    defer { candidates.hide() }
+    let screen = try #require(NSScreen.screens.first)
+    let caret = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 0, height: 22)
+    let choices = ["输入法", "输入", "输入框"].map { RimeSession.Candidate(text: $0, comment: "") }
+    for selected in 0...1 {
+      candidates.show(.init(preedit: "shuru", caretUTF16: 5, candidates: choices, selected: selected), at: caret)
+      let panel = try #require(application.windows.first { !existing.contains($0.windowNumber) && $0.isVisible })
+      let view = try #require(panel.contentView)
+      let stack = try #require(view.subviews.first as? NSStackView)
+      let rows = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+      try #require(rows.count == choices.count)
+      for name: NSAppearance.Name in [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
+        panel.appearance = NSAppearance(named: name)
+        let image = try render(panel, named: "candidate-panel-\(name.rawValue)-\(selected)")
+        let scale = CGFloat(image.pixelsWide) / view.bounds.width
+        for (index, row) in rows.enumerated() {
+          let frame = view.convert(row.bounds, from: row)
+          let y = Int((view.bounds.maxY - frame.midY) * scale)
+          // Compare the panel margin with the highlight before the number and after the short title.
+          let panelColor = try #require(image.colorAt(x: Int(scale), y: y))
+          let leading = try #require(image.colorAt(x: Int((frame.minX - 2) * scale), y: y))
+          let trailing = try #require(image.colorAt(x: Int((frame.maxX - 2) * scale), y: y))
+          #expect(panelColor.alphaComponent == 1)
+          #expect(leading.alphaComponent == 1)
+          #expect(leading == trailing)
+          #expect((leading != panelColor) == (index == selected))
+          #expect(row.contentTintColor == (index == selected ? NSColor.alternateSelectedControlTextColor : .labelColor))
+        }
+      }
+    }
+  }
+
   @Test @MainActor func oversizedCandidatesScrollAndKeepTheSelectedRowVisible() throws {
     let application = NSApplication.shared
     let existing = Set(application.windows.map(\.windowNumber))
@@ -18,7 +54,7 @@ struct InputMethodAppearanceTests {
     appearance.fontSize = 48
     _ = try #require(NSFont(name: "Zapfino", size: 48))
     let count = max(6, Int(screen.visibleFrame.height / appearance.fontSize) + 1)
-    for index in [0, count - 1] {
+    for index in (0..<count).reversed() {
       let snapshot = RimeSession.Snapshot(
         preedit: "hello", caretUTF16: 5,
         candidates: (0..<count).map { .init(text: "Candidate \($0 + 1)", comment: "候选词") }, selected: index)
@@ -35,7 +71,9 @@ struct InputMethodAppearanceTests {
         panel.contentView?.layoutSubtreeIfNeeded()
         #expect(scroll.documentVisibleRect.contains(button.frame))
       }
-      #expect(button.isAccessibilitySelected() == true)
+      let rows = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+      #expect(rows.count == count)
+      #expect(rows.filter { $0.isAccessibilitySelected() }.map(\.tag) == [index])
       var selected: Int?
       candidates.selected = { selected = $0 }
       button.performClick(nil)
@@ -70,16 +108,24 @@ struct InputMethodAppearanceTests {
     candidates.selected = { selected = $0 }
     buttons.last?.performClick(nil)
     #expect(selected == 1)
-    if let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"], let view = panel.contentView {
+    if ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] != nil {
+      _ = try render(panel, named: "candidate-panel-custom-font")
+    }
+  }
+
+  @MainActor private func render(_ panel: NSWindow, named name: String) throws -> NSBitmapImageRep {
+    let view = try #require(panel.contentView)
+    panel.layoutIfNeeded()
+    view.layoutSubtreeIfNeeded()
+    let representation = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    panel.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: representation) }
+    if let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] {
       let output = URL(fileURLWithPath: directory, isDirectory: true)
       try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-      panel.layoutIfNeeded()
-      view.layoutSubtreeIfNeeded()
-      let representation = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-      view.cacheDisplay(in: view.bounds, to: representation)
       try #require(representation.representation(using: .png, properties: [:]))
-        .write(to: output.appendingPathComponent("candidate-panel-custom-font.png"))
+        .write(to: output.appendingPathComponent("\(name).png"))
     }
+    return representation
   }
 
   @Test func savedAppearanceSurvivesNewReadersAndInvalidEdits() throws {

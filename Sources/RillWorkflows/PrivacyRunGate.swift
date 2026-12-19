@@ -12,6 +12,13 @@ public struct AuthorizedPrivacyContext: Sendable, Equatable {
   }
 }
 
+public struct CloudTextConfirmation: Identifiable, Sendable {
+  public let workflow: WorkflowPresentation
+  public let serviceHost: String
+  public let authorization: CloudProcessingAuthorization
+  public var id: UUID { authorization.id }
+}
+
 public struct PrivacyRunGate: Sendable {
   public var modelSnapshotProvider: @Sendable (WorkflowDefinition) throws -> WorkflowModelSnapshot = { _ in .init() }
   private var modelSnapshot: WorkflowModelSnapshot?
@@ -35,6 +42,22 @@ public struct PrivacyRunGate: Sendable {
       return classify(active, invocation)
     }
     return gate
+  }
+
+  /// Prepare the disclosure without capturing context or authorizing a run.
+  /// A webhook or cloud recognizer needs a different disclosure.
+  public func cloudTextConfirmation(for workflow: WorkflowDefinition) -> CloudTextConfirmation? {
+    guard workflow.inputKind == .audio,
+      !workflow.plan.output.actions.contains(where: { $0.id == ExternalOutputActionID.webhookPost }),
+      let gate = try? bindingModels(for: workflow),
+      let destinations = gate.destinationClassifier(workflow, .capture).destinations,
+      destinations.contains(.cloudText), !destinations.contains(.cloudSpeech),
+      let settings = gate.modelSnapshot?.languageModel,
+      let host = URLComponents(string: settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+      let authorization = CloudProcessingAuthorization(
+        workflow: workflow, processingDestinations: destinations, modelSnapshot: gate.modelSnapshot)
+    else { return nil }
+    return CloudTextConfirmation(workflow: workflow.presentation, serviceHost: host, authorization: authorization)
   }
 
   public var prepareLiveRecognition:
@@ -496,16 +519,15 @@ public struct PrivacyRunGate: Sendable {
       contextProvider: contextProvider,
       workflow: workflow
     )
-    var recognitionOptions = try await recognitionOptionsProvider(
+    let recognitionOptions = try await recognitionOptionsProvider(
       workflow,
       capture.authorizedContext
     )
-    let preparedRecognition: PreparedRecognitionContext?
+    var preparedRecognition: PreparedRecognitionContext?
     if let audioLifetime {
       preparedRecognition = try await prepareLiveRecognition(
         runID, workflow, capture.authorizedContext, recognitionOptions, audioLifetime
       )
-      if let preparedRecognition { recognitionOptions = preparedRecognition.options }
     } else {
       preparedRecognition = nil
     }
@@ -523,8 +545,18 @@ public struct PrivacyRunGate: Sendable {
     let contextPreparation: RunContextPreparation?
     if let audioLifetime {
       contextPreparation = try await prepareCorrectionContext(
-        runID, workflow, capture.authorizedContext, recognitionOptions, preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
+        runID, workflow, capture.authorizedContext, preparedRecognition?.options ?? recognitionOptions,
+        preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
       try Task.checkCancellation()
+      // A conditional rewrite might not run. Defer terms only to an admitted, unconditional cleanup.
+      if let prepared = preparedRecognition,
+        workflow.plan.process.steps.contains(where: {
+          $0.kind == .llmRewrite && $0.preservesContent && gate.modelSnapshot?.skippedStepIDs.contains($0.id) != true
+        })
+      {
+        let hints = contextPreparation?.recognitionHints(excludingReferenceTermsFrom: prepared.options.hints) ?? prepared.options.hints
+        preparedRecognition = prepared.preparingDictation(with: hints)
+      }
     } else {
       contextPreparation = nil
     }
@@ -535,7 +567,7 @@ public struct PrivacyRunGate: Sendable {
         workflow: workflow,
         sourcePrivacyContext: capture.sourcePrivacyContext,
         authorizedContext: capture.authorizedContext,
-        recognitionOptions: recognitionOptions,
+        recognitionOptions: preparedRecognition?.options ?? recognitionOptions,
         policySettings: finalPolicy.settings,
         decision: finalPolicy.decision,
         processingDestinations: finalPolicy.processingDestinations,

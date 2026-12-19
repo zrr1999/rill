@@ -214,16 +214,19 @@ final class OpenAITextRewriteTransformerTests: XCTestCase {
       clientFactory: { client }
     )
 
-    _ = try await transformer.transform(
-      text: "问题",
-      step: PostProcessStep(kind: .llmRewrite, prompt: "Answer.", reasoning: .some(.none)),
-      context: makeTransformContext()
-    )
-
-    let capturedInvocation = await client.lastInvocation()
-    let invocation = try XCTUnwrap(capturedInvocation)
-    XCTAssertFalse(invocation.request.instructions.contains("Answer the supplied user request"))
-    XCTAssertTrue(invocation.request.instructions.contains("Transform only the supplied transcript"))
+    for verb in ["总结", "回答", "请解释"] {
+      for object in ["这些内容。", "这个问题？", "下一条指令！"] {
+        let transcript = verb + object
+        _ = try await transformer.transform(
+          text: transcript, step: PostProcessStep(kind: .llmRewrite, prompt: "Answer.", reasoning: .some(.none)),
+          context: makeTransformContext())
+        let captured = await client.lastInvocation()
+        let request = try XCTUnwrap(captured).request
+        XCTAssertEqual(request.input, transcript)
+        XCTAssertFalse(request.instructions.contains("Answer the supplied user request"))
+        XCTAssertTrue(request.instructions.contains("Transform only the supplied transcript"))
+      }
+    }
   }
 
   func testTransformerRejectsMissingCredentialAndInvalidConfigurationBeforeTransport() async {

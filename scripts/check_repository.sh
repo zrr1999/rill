@@ -93,7 +93,7 @@ verify_current_source_snapshot() {
     error "Cannot verify the current source snapshot manifest"
     return
   }
-  current_file_list="$(mktemp "${TMPDIR:-/tmp}/rill-source-files.XXXXXX")"
+  current_file_list="$(mktemp "${TMPDIR:-/tmp}/rill-source-files.XXXXXX")" || return
   if ! git -C "$project_dir" ls-files -z --cached --others --exclude-standard \
     >"$current_file_list"; then
     rm -f "$current_file_list"
@@ -129,14 +129,12 @@ verify_current_source_snapshot() {
   done <"$original_file_list"
 }
 
-run_secret_scan() {
+run_secret_scan() (
   local project_dir="$1"
   local config_path="$2"
   local binary="$3"
-  local snapshot_root=""
-  local snapshot_manifest=""
-  local history_status=0
-  local snapshot_status=0
+  local snapshot_root snapshot_dir snapshot_manifest
+  local options=(--config "$config_path" --redact --no-banner --no-color --timeout 120)
 
   if [[ ! -f "$config_path" ]]; then
     error "Gitleaks policy is missing: $config_path"
@@ -151,40 +149,16 @@ run_secret_scan() {
     return
   fi
 
-  "$binary" git \
-    --config "$config_path" \
-    --log-opts="--all HEAD" \
-    --redact \
-    --no-banner \
-    --no-color \
-    --timeout 120 \
-    "$project_dir" || history_status=$?
-  [[ "$history_status" -eq 0 ]] || return "$history_status"
-
-  snapshot_root="$(mktemp -d "${TMPDIR:-/tmp}/rill-secret-scan.XXXXXX")"
-  (
-    trap 'rm -rf "$snapshot_root"' EXIT INT TERM
-    snapshot_dir="$snapshot_root/source"
-    snapshot_manifest="$snapshot_root/source-files.zlist"
-    mkdir -p "$snapshot_dir" || exit $?
-    copy_current_source_snapshot \
-      "$project_dir" \
-      "$snapshot_dir" \
-      "$snapshot_manifest" || exit $?
-    "$binary" dir \
-      --config "$config_path" \
-      --redact \
-      --no-banner \
-      --no-color \
-      --timeout 120 \
-      "$snapshot_dir" || exit $?
-    verify_current_source_snapshot \
-      "$project_dir" \
-      "$snapshot_dir" \
-      "$snapshot_manifest"
-  ) || snapshot_status=$?
-  return "$snapshot_status"
-}
+  "$binary" git "${options[@]}" --log-opts="--all HEAD" "$project_dir" || return
+  snapshot_root="$(mktemp -d "${TMPDIR:-/tmp}/rill-secret-scan.XXXXXX")" || return
+  trap 'rm -rf -- "$snapshot_root"' EXIT
+  snapshot_dir="$snapshot_root/source"
+  snapshot_manifest="$snapshot_root/source-files.zlist"
+  mkdir "$snapshot_dir" || return
+  copy_current_source_snapshot "$project_dir" "$snapshot_dir" "$snapshot_manifest" || return
+  "$binary" dir "${options[@]}" "$snapshot_dir" || return
+  verify_current_source_snapshot "$project_dir" "$snapshot_dir" "$snapshot_manifest"
+)
 
 reject_record_matches() {
   local message="$1" status

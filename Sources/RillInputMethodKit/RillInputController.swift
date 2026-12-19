@@ -13,7 +13,7 @@ public final class RillInputController: IMKInputController {
   private var session: RimeSession?
   private var inputClient: (any IMKTextInput)?
   private let candidates = CandidateWindow()
-  private var composition = InputMethodComposition()
+  private let composition = InputMethodComposition()
 
   public override func activateServer(_ sender: Any!) {
     nonisolated(unsafe) let owner = self
@@ -25,7 +25,7 @@ public final class RillInputController: IMKInputController {
     guard Self.engine != nil else { return }
     candidates.hide()
     if let session { rill_rime_clear(session.id) }
-    composition = InputMethodComposition()
+    composition.reset()
     inputClient = sender as? any IMKTextInput
     session = RimeSession()
     InputMethodAppearanceObserver.shared.reload()
@@ -42,11 +42,13 @@ public final class RillInputController: IMKInputController {
   }
 
   private func deactivate(_ sender: Any!) {
+    let departing = session
     commit(sender)
+    guard session === departing else { return }
     candidates.hide()
     inputClient = nil
     session = nil
-    composition = InputMethodComposition()
+    composition.reset()
   }
 
   public override func recognizedEvents(_ sender: Any!) -> Int {
@@ -73,7 +75,7 @@ public final class RillInputController: IMKInputController {
     }
     if let previous = inputClient, (previous as AnyObject) !== (client as AnyObject) {
       rill_rime_clear(session.id)
-      composition = InputMethodComposition()
+      composition.reset()
       candidates.hide()
     }
     inputClient = client
@@ -96,16 +98,14 @@ public final class RillInputController: IMKInputController {
   private func commit(_ sender: Any!) {
     guard let session, let client = inputClient else { return }
     rill_rime_commit_composition(session.id)
-    update(client)
-    rill_rime_clear(session.id)
-    candidates.hide()
+    update(client, finishing: true)
   }
 
-  private func update(_ client: any IMKTextInput) {
+  private func update(_ client: any IMKTextInput, finishing: Bool = false) {
     guard let session else { return }
     let committed = session.takeCommit()
     let snapshot = session.snapshot()
-    composition.update(
+    let isCurrent = composition.update(
       commit: committed, preedit: snapshot?.preedit ?? "", caret: snapshot?.caretUTF16 ?? 0,
       insert: { text in
         client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -118,7 +118,9 @@ public final class RillInputController: IMKInputController {
           text, selectionRange: selection,
           replacementRange: NSRange(location: NSNotFound, length: 0))
       })
-    guard let snapshot else {
+    guard isCurrent else { return }
+    if finishing { rill_rime_clear(session.id) }
+    guard !finishing, let snapshot else {
       candidates.hide()
       return
     }
@@ -132,7 +134,8 @@ public final class RillInputController: IMKInputController {
         let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
         guard index != NSNotFound else { return .zero }
         return client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
-      }, appearance: InputMethodAppearanceObserver.shared.appearance)
+      }, pointerLocation: NSEvent.mouseLocation,
+      appearance: InputMethodAppearanceObserver.shared.appearance)
   }
 }
 
@@ -145,9 +148,15 @@ public final class InputMethodLearningClient {
   public init() throws {
     channel = try LocalInputMethodChannel(host: false)
     channel.receive = { [weak self] message, sender in
-      guard sender == LocalInputMethodChannel.hostPath, case .policy(let policy) = message.payload
-      else { return }
-      self?.policy = policy
+      guard let self, sender == LocalInputMethodChannel.hostPath else { return }
+      switch message.payload {
+      case .policy(let policy): self.policy = policy
+      case .quitIfIdle(let expires):
+        // Never defer a quit request across a composition or an unavailable host.
+        guard expires > Date(), RimeEngine.activeSessions == 0, Self.isSwitchedAway else { return }
+        NSApplication.shared.terminate(nil)
+      case .hello, .commit: break
+      }
     }
     channel.didConnect = { [weak self] _ in self?.hello() }
     channel.didDisconnect = { [weak self] _ in self?.policy = nil }
@@ -155,6 +164,16 @@ public final class InputMethodLearningClient {
       MainActor.assumeIsolated { self?.hello() }
     }
     hello()
+  }
+
+  private static var isSwitchedAway: Bool {
+    guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
+    func value(_ key: CFString) -> String? {
+      guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+      return Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue() as? String
+    }
+    return InputMethodUpdate.isSwitchedAway(
+      sourceID: value(kTISPropertyInputSourceID), bundleID: value(kTISPropertyBundleID))
   }
 
   private func hello() {

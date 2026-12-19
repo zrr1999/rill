@@ -3,40 +3,28 @@ import XCTest
 @testable import RillPlatform
 
 final class FunctionKeyCompatibilityTests: XCTestCase {
-  func testGlobeKeyCodeVariantStartsAndStopsPushToTalk() {
-    var recognizer = PushToTalkGestureRecognizer()
-
-    let press = recognizer.handle(
-      type: .flagsChanged,
-      keyCode: 179,
-      flags: [.maskSecondaryFn]
-    )
-    let release = recognizer.handle(
-      type: .flagsChanged,
-      keyCode: 179,
-      flags: []
-    )
-
-    XCTAssertEqual(press, .swallow(.pushToTalkPressed(.fnHold)))
-    XCTAssertEqual(release, .swallow(.pushToTalkReleased(.fnHold)))
-  }
-
-  func testUnknownBareFunctionKeyCodeVariantStartsAndStopsPushToTalk() {
-    var recognizer = PushToTalkGestureRecognizer()
-
-    let press = recognizer.handle(
-      type: .flagsChanged,
-      keyCode: 255,
-      flags: [.maskSecondaryFn]
-    )
-    let release = recognizer.handle(
-      type: .flagsChanged,
-      keyCode: 255,
-      flags: []
-    )
-
-    XCTAssertEqual(press, .swallow(.pushToTalkPressed(.fnHold)))
-    XCTAssertEqual(release, .swallow(.pushToTalkReleased(.fnHold)))
+  func testFnEdgesAreBalancedAcrossRepeatedFlagEventsAndKeyCodeVariants() {
+    for keyCode: CGKeyCode in [63, 179, 255] {
+      // Each bit is a flagsChanged event. Consecutive equal bits are repeats.
+      for sequence in 0..<64 {
+        var recognizer = PushToTalkGestureRecognizer()
+        var wasDown = false
+        for bit in 0..<7 {
+          let isDown = sequence & (1 << bit) != 0
+          let output = recognizer.handle(type: .flagsChanged, keyCode: keyCode, flags: isDown ? [.maskSecondaryFn] : [])
+          let expected: PushToTalkGestureRecognizerOutput
+          switch (wasDown, isDown) {
+          case (false, true): expected = .swallow(.pushToTalkPressed(.fnHold))
+          case (true, false): expected = .swallow(.pushToTalkReleased(.fnHold))
+          case (true, true): expected = .swallow(nil)
+          case (false, false): expected = .passThrough
+          }
+          XCTAssertEqual(output, expected, "key=\(keyCode), sequence=\(sequence), bit=\(bit)")
+          XCTAssertEqual(recognizer.activeGesture, isDown ? .fnHold : nil)
+          wasDown = isDown
+        }
+      }
+    }
   }
 
   func testFunctionFamilyPhantomFlagsDoNotStartPushToTalk() {

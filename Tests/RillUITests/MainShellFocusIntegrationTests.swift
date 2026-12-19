@@ -448,7 +448,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
           IndexSet(integer: recordCollectionRow),
           byExtendingSelection: false
         )
-        window.contentView?.addSubview(detailHost)
+        self.addProbe(detailHost, to: window)
         detailHost.layoutSubtreeIfNeeded()
         XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
       }
@@ -576,7 +576,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     )
 
     let newDetailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(newDetailFocusProbe)
+    addProbe(newDetailFocusProbe, to: window)
     defer { newDetailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(newDetailFocusProbe))
 
@@ -630,7 +630,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     XCTAssertEqual(harness.model.selectedSidebarSection, .records)
 
     let newDetailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(newDetailFocusProbe)
+    addProbe(newDetailFocusProbe, to: window)
     defer { newDetailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(newDetailFocusProbe))
 
@@ -685,7 +685,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(sidebar.selectedRow, 0)
 
     let persistentDetailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(persistentDetailFocusProbe)
+    addProbe(persistentDetailFocusProbe, to: window)
     defer { persistentDetailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(persistentDetailFocusProbe))
 
@@ -754,7 +754,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(sidebar.selectedRow, 0)
 
     let persistentDetailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(persistentDetailFocusProbe)
+    addProbe(persistentDetailFocusProbe, to: window)
     defer { persistentDetailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(persistentDetailFocusProbe))
 
@@ -867,7 +867,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: departingFocusProbe)
     )
     departingHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(departingHost)
+    addProbe(departingHost, to: window)
     departingHost.layoutSubtreeIfNeeded()
     XCTAssertTrue(window.makeFirstResponder(departingFocusProbe))
 
@@ -942,7 +942,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: departingFocusProbe)
     )
     departingHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(departingHost)
+    addProbe(departingHost, to: window)
     departingHost.layoutSubtreeIfNeeded()
     XCTAssertTrue(window.makeFirstResponder(departingFocusProbe))
 
@@ -956,7 +956,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: committedFocusProbe)
     )
     committedHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(committedHost)
+    addProbe(committedHost, to: window)
     committedHost.layoutSubtreeIfNeeded()
     defer { committedHost.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(committedFocusProbe))
@@ -986,7 +986,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     let sidebar = try XCTUnwrap(sidebarTable(in: window))
     let sidebarScrollView = try XCTUnwrap(sidebar.enclosingScrollView)
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
 
@@ -1012,8 +1012,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     let window = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
       styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-    window.contentView = NSHostingView(rootView: MainShellView(model: harness.model))
-    window.makeKeyAndOrderFront(nil)
+    showShell(MainShellView(model: harness.model), in: window)
     let alternateWindow = NSPanel(
       contentRect: NSRect(x: 40, y: 40, width: 240, height: 160),
       styleMask: [.titled, .nonactivatingPanel],
@@ -1030,7 +1029,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     XCTAssertTrue(window.isKeyWindow)
     let sidebar = try XCTUnwrap(sidebarTable(in: window))
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
 
@@ -1063,7 +1062,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     await settle(window)
     let sidebar = try XCTUnwrap(sidebarTable(in: window))
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
     await settle(window)
@@ -1117,7 +1116,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: departingFocusProbe)
     )
     departingHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(departingHost)
+    addProbe(departingHost, to: window)
     departingHost.layoutSubtreeIfNeeded()
     XCTAssertTrue(window.makeFirstResponder(departingFocusProbe))
 
@@ -1179,7 +1178,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: departingFocusProbe)
     )
     departingHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(departingHost)
+    addProbe(departingHost, to: window)
     departingHost.layoutSubtreeIfNeeded()
     XCTAssertTrue(window.makeFirstResponder(departingFocusProbe))
 
@@ -1193,7 +1192,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: committedFocusProbe)
     )
     committedHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(committedHost)
+    addProbe(committedHost, to: window)
     committedHost.layoutSubtreeIfNeeded()
     defer { committedHost.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(committedFocusProbe))
@@ -1250,7 +1249,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: clipboardFocusProbe)
     )
     clipboardHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(clipboardHost)
+    addProbe(clipboardHost, to: window)
     clipboardHost.layoutSubtreeIfNeeded()
 
     XCTAssertTrue(window.makeFirstResponder(clipboardFocusProbe))
@@ -1327,7 +1326,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       rootView: HostedFocusProbe(probe: clipboardFocusProbe)
     )
     clipboardHost.frame = NSRect(x: 300, y: 80, width: 240, height: 120)
-    window.contentView?.addSubview(clipboardHost)
+    addProbe(clipboardHost, to: window)
     clipboardHost.layoutSubtreeIfNeeded()
     XCTAssertTrue(window.makeFirstResponder(clipboardFocusProbe))
 
@@ -1358,7 +1357,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
 
     await settle(window)
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
     await settle(window)
@@ -1383,7 +1382,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     await settle(window)
     let sidebar = try XCTUnwrap(sidebarTable(in: window))
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
 
@@ -1403,6 +1402,40 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     )
   }
 
+  func testInputSettingsAreMountedOnceOnFirstVisit() async {
+    _ = NSApplication.shared
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    var inspections = 0
+    let input = InputMethodFeatureModel(
+      settings: UITestSettingsStore(), privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { _ in },
+      inspectInstallation: {
+        inspections += 1
+        return .enabled
+      })
+    model.inputMethod = input
+    model.showSettings(.privacy)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640), styleMask: .titled, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { tearDown(window) }
+    let initial = inspections
+    window.contentView = NSHostingView(rootView: SettingsDetailView(model: model))
+    window.orderFront(nil)
+    await settle(window)
+    XCTAssertEqual(inspections, initial)
+    model.showSettings(.inputMethod)
+    await settle(window)
+    XCTAssertGreaterThan(inspections, initial)
+    let afterFirstVisit = inspections
+    model.showSettings(.privacy)
+    await settle(window)
+    model.showSettings(.inputMethod)
+    await settle(window)
+    XCTAssertEqual(inspections, afterFirstVisit)
+    await input.shutdown()
+  }
+
   func testSettingsRequestKeepsContentSelectionAndFocusesSettings() async throws {
     _ = NSApplication.shared
     let harness = makeHarness()
@@ -1411,7 +1444,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     await settle(window)
     let selectedSection = harness.model.selectedSidebarSection
     let responder = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(responder)
+    addProbe(responder, to: window)
     defer { responder.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(responder))
 
@@ -1572,29 +1605,31 @@ final class MainShellFocusIntegrationTests: XCTestCase {
 
   func testSettingsNavigationFocusStaysWithinDisclosureHeader() async throws {
     _ = NSApplication.shared
-    let model = makeHarness().model
-    model.showSettings(.storage)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
-      styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: SettingsView(model: model, pane: .data))
-    window.makeKeyAndOrderFront(nil)
-    defer { tearDown(window) }
-    await settle(window)
+    for section in [SettingsSection.storage, .diagnostics] {
+      let model = makeHarness().model
+      model.showSettings(section)
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
+        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(rootView: SettingsView(model: model, pane: .data))
+      window.makeKeyAndOrderFront(nil)
+      defer { tearDown(window) }
+      await settle(window)
 
-    XCTAssertNil(model.settingsNavigationRequest)
-    let responder = try XCTUnwrap(window.firstResponder as? NSView)
-    XCTAssertGreaterThan(responder.bounds.height, 0)
-    XCTAssertLessThan(
-      responder.bounds.height, 80,
-      "Settings navigation should focus the disclosure header, not its expanded contents.")
-    XCTAssertTrue(window.makeFirstResponder(window))
-    model.showSettings(.storage)
-    await settle(window)
-    XCTAssertNil(model.settingsNavigationRequest)
-    let refocused = try XCTUnwrap(window.firstResponder as? NSView)
-    XCTAssertLessThan(refocused.bounds.height, 80)
+      XCTAssertNil(model.settingsNavigationRequest)
+      let responder = try XCTUnwrap(window.firstResponder as? NSView)
+      XCTAssertGreaterThan(responder.bounds.height, 0)
+      XCTAssertLessThan(
+        responder.bounds.height, 80,
+        "Settings navigation should focus the disclosure header, not its expanded contents.")
+      XCTAssertTrue(window.makeFirstResponder(window))
+      model.showSettings(section)
+      await settle(window)
+      XCTAssertNil(model.settingsNavigationRequest)
+      let refocused = try XCTUnwrap(window.firstResponder as? NSView)
+      XCTAssertLessThan(refocused.bounds.height, 80)
+    }
   }
 
   func testSettingsDisclosureHeaderActivatesAndReleasesKeyboardFocus() async throws {
@@ -1704,7 +1739,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     harness.model.showHistoryEntry(record.id)
     await settle(window)
     let detailFocusProbe = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(detailFocusProbe)
+    addProbe(detailFocusProbe, to: window)
     defer { detailFocusProbe.removeFromSuperview() }
     XCTAssertTrue(window.makeFirstResponder(detailFocusProbe))
 
@@ -1729,7 +1764,7 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     await settle(window)
     let sidebar = try XCTUnwrap(sidebarTable(in: window))
     let departingDetailFocus = FocusProbeView(frame: .zero)
-    window.contentView?.addSubview(departingDetailFocus)
+    addProbe(departingDetailFocus, to: window)
     XCTAssertTrue(window.makeFirstResponder(departingDetailFocus))
 
     let missingEntryID = UUID()
@@ -1759,23 +1794,9 @@ final class MainShellFocusIntegrationTests: XCTestCase {
     )
   }
 
-  private func makeWindow(model: AppModel) -> NSWindow {
-    model.voiceSetupPresentation = .dismissed
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
-      styleMask: [.titled, .closable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: MainShellView(model: model))
-    window.makeKeyAndOrderFront(nil)
-    return window
-  }
-
   private func makeWindow(
     model: AppModel,
-    sidebarFocusTurnWaiter: @escaping @MainActor @Sendable () async -> Void
+    sidebarFocusTurnWaiter: (@MainActor @Sendable () async -> Void)? = nil
   ) -> NSWindow {
     model.voiceSetupPresentation = .dismissed
     let window = NSWindow(
@@ -1785,14 +1806,29 @@ final class MainShellFocusIntegrationTests: XCTestCase {
       defer: false
     )
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(
-      rootView: MainShellView(
-        model: model,
-        sidebarFocusTurnWaiter: sidebarFocusTurnWaiter
-      )
-    )
-    window.makeKeyAndOrderFront(nil)
+    let shell =
+      sidebarFocusTurnWaiter.map { MainShellView(model: model, sidebarFocusTurnWaiter: $0) }
+      ?? MainShellView(model: model)
+    showShell(shell, in: window)
     return window
+  }
+
+  private func showShell(_ shell: MainShellView, in window: NSWindow) {
+    // SwiftUI owns the window toolbar only when its host is the content view.
+    // Give AppKit probes their own view instead of mutating the host's subviews.
+    let container = NSView()
+    container.identifier = NSUserInterfaceItemIdentifier("focus-test-probes")
+    window.contentView = NSHostingView(rootView: shell.background(HostedFocusProbe(probe: container)))
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  private func addProbe(_ view: NSView, to window: NSWindow) {
+    guard
+      let container = descendantView(
+        withIdentifier: NSUserInterfaceItemIdentifier("focus-test-probes"), in: window.contentView
+      )
+    else { return XCTFail("Missing focus probe container") }
+    container.addSubview(view)
   }
 
   private func tearDown(_ window: NSWindow) {
@@ -2002,13 +2038,13 @@ private final class FocusProbeView: NSView {
 }
 
 private struct HostedFocusProbe: NSViewRepresentable {
-  let probe: FocusProbeView
+  let probe: NSView
 
-  func makeNSView(context: Context) -> FocusProbeView {
+  func makeNSView(context: Context) -> NSView {
     probe
   }
 
-  func updateNSView(_ nsView: FocusProbeView, context: Context) {}
+  func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 @MainActor

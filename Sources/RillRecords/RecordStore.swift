@@ -197,6 +197,7 @@ public actor RecordStore {
   private var settlingLeaseIDs: Set<UUID> = []
 
   private let persistence: (any RecordGraphPersistenceStore)?
+  private let correctionHistory: (any HistoryRepository)?
   private let storageLimits: RecordStorageLimits
   private let currentDate: @Sendable () -> Date
   private var dirtyCatalogIDs: [RecordCatalogNode.Kind: Set<UUID>] = [:]
@@ -204,8 +205,7 @@ public actor RecordStore {
     didSet { dirtyCatalogIDs.removeAll(keepingCapacity: true) }
   }
   private var isInitialized = false
-  private var isInitializing = false
-  private var initializationWaiters: [CheckedContinuation<Void, Never>] = []
+  private var initializationTask: Task<Void, Never>?
   private var initializationError: RecordStoreError?
   private var isPersistingGraph = false
   private var graphPersistenceWaiters: [CheckedContinuation<Void, Never>] = []
@@ -218,19 +218,19 @@ public actor RecordStore {
   private var admissionWasLimited = false {
     didSet { catalogSnapshotCache = nil }
   }
-  private var searchCache: [RecordID: RecordSearchDocument] = [:]
-  private var searchCacheOrder: [RecordID] = []
-  private var searchCacheBytes = 0
+  private var searchCache = RecordSearchCache()
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
   public init(
     persistence: (any RecordGraphPersistenceStore)? = nil,
+    correctionHistory: (any HistoryRepository)? = nil,
     collectionEventSink: (any RecordCollectionEventSink)? = nil,
     storageLimits: RecordStorageLimits = .productDefault,
     currentDate: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.persistence = persistence
+    self.correctionHistory = correctionHistory
     self.collectionEventSink = collectionEventSink
     self.storageLimits = storageLimits
     self.currentDate = currentDate
@@ -239,25 +239,32 @@ public actor RecordStore {
 
   private func ensureInitialized(waitForWrites: Bool = true) async throws {
     if !isInitialized {
-      if isInitializing {
-        await withCheckedContinuation { continuation in
-          initializationWaiters.append(continuation)
-        }
-      } else {
-        isInitializing = true
-        await loadPersistedGraph()
-        isInitializing = false
-        isInitialized = true
-        let waiters = initializationWaiters
-        initializationWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
+      if initializationTask == nil {
+        // Recovery belongs to the store. Closing the first observing panel can cancel its read.
+        initializationTask = Task { await initializeFromPersistence() }
       }
+      await initializationTask?.value
+      try Task.checkCancellation()
     }
     if let initializationError { throw initializationError }
     if committedGraphState == nil {
       committedGraphState = graphState
     }
     if waitForWrites { await waitForGraphPersistence() }
+  }
+
+  private func initializeFromPersistence() async {
+    await loadPersistedGraph()
+    if initializationError == nil {
+      if committedGraphState == nil { committedGraphState = graphState }
+      do {
+        try await recoverUncatalogedVoiceFacts()
+      } catch {
+        initializationError = .persistenceUnavailable
+      }
+    }
+    isInitialized = true
+    initializationTask = nil
   }
 
   public func snapshot() async throws -> RecordStoreSnapshot {
@@ -314,6 +321,17 @@ public actor RecordStore {
     return try await projection(for: id)
   }
 
+  /// The utterance written before the catalog transaction. Nil when this run was not spoken audio.
+  public func voiceUtteranceFact(runID: UUID) async throws -> VoiceUtteranceFact? {
+    try await ensureInitialized()
+    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else { return nil }
+    do {
+      return try await catalogStore.loadVoiceUtteranceFact(runID: runID)
+    } catch {
+      throw RecordStoreError.persistenceUnavailable
+    }
+  }
+
   /// A local correction is a new immutable, history-only Record. It neither
   /// changes the original nor emits collection events that could deliver it.
   public func saveTextCorrection(
@@ -325,10 +343,16 @@ public actor RecordStore {
   public func saveTextCorrection(
     subject: RecordTextCorrectionSubject, text: String, operationID: UUID
   ) async throws -> RecordProjection {
-    try await ensureInitialized()
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw RecordStoreError.invalidTextCorrection
     }
+    let history: WorkflowResultRecord?
+    if case .workflowRun(let runID) = subject, let correctionHistory {
+      history = try await correctionHistory.records(matching: HistoryQuery(runID: runID, limit: 1)).first
+    } else {
+      history = nil
+    }
+    try await ensureInitialized()
     let identity = "text-correction/\(operationID.uuidString)"
     if let existing = graphState.recordsByID.values.first(where: {
       $0.provenance.source.identifier == identity
@@ -344,9 +368,10 @@ public actor RecordStore {
       return projection
     }
     let original: RecordHeader?
-    switch subject {
-    case .record(let id): original = graphState.recordsByID[id]
-    case .workflowRun(let workflowRunID):
+    switch (subject, history?.correctionSource?.storedRecordID) {
+    case (.record(let id), _), (.workflowRun, let id?):
+      original = graphState.recordsByID[id]
+    case (.workflowRun(let workflowRunID), nil):
       original = graphState.recordOrder.reversed().compactMap({ graphState.recordsByID[$0] })
         .first(where: {
           $0.kind == .text && $0.provenance.workflowRunID == workflowRunID
@@ -355,6 +380,11 @@ public actor RecordStore {
     }
     guard let original, original.kind == .text else { throw RecordStoreError.recordUnavailable }
     var provenance = original.provenance
+    if let history, history.correctionSource?.storedRecordID != nil {
+      provenance.workflowRunID = history.runID
+      provenance.workflowID = history.workflowID
+      provenance.workflow = history.workflow
+    }
     provenance.source = RecordSourceIdentity(kind: .user, identifier: identity)
     provenance.derivedFrom = original.id
     provenance.supersedes = nil
@@ -367,9 +397,20 @@ public actor RecordStore {
     _ draft: RecordDraft,
     into destinationCollectionIDs: [RecordCollectionID],
     fulfilling bufferEntryID: BufferEntryID? = nil,
-    recognitionText: String? = nil
+    recognitionText: String? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) async throws -> RecordProjection {
     try await ensureInitialized()
+    return try await ingestInitialized(
+      draft, into: destinationCollectionIDs, fulfilling: bufferEntryID, recognitionText: recognitionText,
+      voiceCapture: voiceCapture)
+  }
+
+  private func ingestInitialized(
+    _ draft: RecordDraft, into destinationCollectionIDs: [RecordCollectionID],
+    fulfilling bufferEntryID: BufferEntryID? = nil, recognitionText: String? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil, recoveredFact: VoiceUtteranceFact? = nil
+  ) async throws -> RecordProjection {
     if let bufferEntryID {
       guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
     }
@@ -389,9 +430,22 @@ public actor RecordStore {
       }
     if let textDraft { try validateBufferDraft(textDraft) }
     let digest = contentDigest(of: encoded)
+    let voiceFact =
+      try recoveredFact
+      ?? makeVoiceUtteranceFact(
+        draft: draft, destinations: destinations, capture: voiceCapture)
     if !isDerivedCapture(draft.provenance) {
-      let lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
-      try await ensureInitialized()
+      let lookup: ContentLookup
+      if let existingID = recoveredFact?.existingRecordID {
+        if try await materializedRecord(existingID)?.payload == draft.payload {
+          lookup = ContentLookup(match: existingID, digests: [:])
+        } else {
+          lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+        }
+      } else {
+        lookup = try await lookupExistingRecord(matching: draft.payload, digest: digest)
+      }
+      await waitForGraphPersistence()
       if let bufferEntryID {
         guard bufferEntries[bufferEntryID]?.state == .preparing else { throw BufferOutputError.unavailable }
       }
@@ -403,7 +457,8 @@ public actor RecordStore {
           backfilledDigests: lookup.digests,
           countsAsCopy: draft.provenance.source.kind == .systemClipboard,
           fulfilling: bufferEntryID,
-          textDraft: textDraft
+          textDraft: textDraft,
+          voiceFact: voiceFact
         )
       }
       try prepareNewRecordAdmission(draft, destinations: destinations)
@@ -419,7 +474,7 @@ public actor RecordStore {
         id: $0, recordID: record.id, state: .ready,
         draft: textDraft, enqueuedAt: bufferEntries[$0]?.enqueuedAt ?? currentDate())
     }
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, record.id) })
     guard let projection = try await projection(for: record.id) else {
       throw RecordStoreError.invalidGraph
     }
@@ -493,7 +548,12 @@ public actor RecordStore {
   }
 
   public func deleteRecord(_ recordID: RecordID) async throws {
+    try await deleteRecord(recordID, publishMembershipEvents: true)
+  }
+
+  func deleteRecord(_ recordID: RecordID, publishMembershipEvents: Bool) async throws {
     try await ensureInitialized()
+    try Task.checkCancellation()
     guard graphState.recordsByID[recordID] != nil else { throw RecordStoreError.recordUnavailable }
     guard activeBufferOutput.flatMap({ bufferEntries[$0]?.recordID }) != recordID,
       !reuseLeases.values.contains(where: { $0.record.id == recordID })
@@ -521,7 +581,7 @@ public actor RecordStore {
     graphState.durableBlobReferencesByRecordID.removeValue(forKey: recordID)
     noteMutation()
     try await persistCurrentGraph(removingBufferEntries: removedBufferEntries)
-    if let removedRecord {
+    if publishMembershipEvents, let removedRecord {
       await publishCollectionEvents(
         removedMemberships.map {
           collectionEvent(.recordRemoved, membership: $0, record: removedRecord)
@@ -843,22 +903,22 @@ public actor RecordStore {
     for envelope: RecordCaptureEnvelope
   ) async throws -> [RecordCollectionID] {
     try await ensureInitialized()
-    guard envelope.requestedCollectionIDs.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
+    var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
+    if let optional = envelope.optionalCollectionID, graphState.collectionsByID[optional] == nil {
+      result.removeAll { $0 == optional }
+    }
+    guard result.allSatisfy({ graphState.collectionsByID[$0] != nil }) else {
       throw RecordStoreError.collectionUnavailable
     }
-    var result = RecordGraphRules.stableUnique(envelope.requestedCollectionIDs)
     for rule in graphState.captureRules
     where rule.isEnabled && rule.matcher.matches(envelope.draft.provenance) {
       for collectionID in rule.destinationCollectionIDs where !result.contains(collectionID) {
         result.append(collectionID)
       }
     }
-    if result.isEmpty {
-      result = [
-        envelope.draft.provenance.source.kind == .voiceInput
-          ? RecordCollection.voiceInputID
-          : RecordCollection.inboxID
-      ]
+    if result.isEmpty, envelope.requestedCollectionIDs.isEmpty {
+      let fallback = envelope.draft.provenance.source.kind == .voiceInput ? RecordCollection.voiceInputID : RecordCollection.inboxID
+      if graphState.collectionsByID[fallback] != nil { result.append(fallback) }
     }
     guard result.count <= RecordGraphLimits.maximumRouteCollections else {
       throw RecordStoreError.routeCollectionLimitReached
@@ -885,51 +945,50 @@ public actor RecordStore {
     manualMembershipID: RecordMembershipID? = nil
   ) async throws -> RecordDeliveryLease {
     try await ensureInitialized()
-    for collectionID in sourceCollectionIDs {
-      guard let collection = graphState.collectionsByID[collectionID] else { continue }
-      let membership: RecordMembership?
-      if collection.selectionPolicy == .manual {
-        guard let manualMembershipID else { continue }
-        membership = graphState.membershipsByID[manualMembershipID].flatMap {
-          $0.collectionID == collectionID && $0.state == .active ? $0 : nil
-        }
-      } else {
-        let candidates = graphState.membershipIDsByCollectionID[collectionID, default: []]
-          .compactMap { graphState.membershipsByID[$0] }
-          .filter { $0.state == .active && !leasedMembershipIDs.contains($0.id) }
-        switch collection.selectionPolicy {
-        case .newestFirst: membership = candidates.max { $0.ordinal < $1.ordinal }
-        case .oldestFirst: membership = candidates.min { $0.ordinal < $1.ordinal }
-        case .manual: membership = nil
-        }
+    while let membership = deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) {
+      guard let record = try await materializedRecord(membership.recordID) else {
+        throw RecordStoreError.recordUnavailable
       }
-      guard let membership,
-        !leasedMembershipIDs.contains(membership.id),
-        let record = try await materializedRecord(membership.recordID),
-        graphState.membershipsByID[membership.id] == membership,
-        !leasedMembershipIDs.contains(membership.id)
-      else { continue }
-      let leaseID = UUID()
-      leasesByID[leaseID] = LeaseState(
-        membershipID: membership.id,
-        expectedRevision: membership.revision,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
-      leasedMembershipIDs.insert(membership.id)
-      return RecordDeliveryLease(
-        id: leaseID,
-        record: record,
-        membership: membership,
-        consumptionPolicy: collection.consumptionPolicy,
-        sink: sink
-      )
+      // Loading a cold payload can let another request take the lease or change the route's selection.
+      guard deliveryCandidate(in: sourceCollectionIDs, manualMembershipID: manualMembershipID) == membership else {
+        try Task.checkCancellation()
+        continue
+      }
+      return try reserveDelivery(of: record, membership: membership, sink: sink)
     }
     if manualMembershipID != nil { throw RecordStoreError.membershipUnavailable }
     if sourceCollectionIDs.contains(where: { graphState.collectionsByID[$0]?.selectionPolicy == .manual }) {
       throw RecordStoreError.manualSelectionRequired
     }
     throw RecordStoreError.membershipUnavailable
+  }
+
+  private func deliveryCandidate(
+    in sourceCollectionIDs: [RecordCollectionID],
+    manualMembershipID: RecordMembershipID?
+  ) -> RecordMembership? {
+    func available(_ id: RecordMembershipID) -> Bool {
+      graphState.membershipsByID[id]?.state == .active && !leasedMembershipIDs.contains(id)
+    }
+
+    for collectionID in sourceCollectionIDs {
+      guard let collection = graphState.collectionsByID[collectionID] else { continue }
+      // The collection index is ordered by increasing ordinal, including after a restart.
+      let ids = graphState.membershipIDsByCollectionID[collectionID, default: []]
+      let selected: RecordMembershipID?
+      switch collection.selectionPolicy {
+      case .newestFirst: selected = ids.last(where: available)
+      case .oldestFirst: selected = ids.first(where: available)
+      case .manual:
+        guard let manualMembershipID,
+          graphState.membershipsByID[manualMembershipID]?.collectionID == collectionID,
+          available(manualMembershipID)
+        else { continue }
+        selected = manualMembershipID
+      }
+      if let selected { return graphState.membershipsByID[selected] }
+    }
+    return nil
   }
 
   public func beginDelivery(
@@ -951,6 +1010,15 @@ public actor RecordStore {
     guard !leasedMembershipIDs.contains(membership.id) else {
       throw RecordStoreError.membershipAlreadyInUse
     }
+    return try reserveDelivery(of: record, membership: membership, sink: sink)
+  }
+
+  private func reserveDelivery(
+    of record: Record,
+    membership: RecordMembership,
+    sink: RecordSinkIdentity
+  ) throws -> RecordDeliveryLease {
+    try Task.checkCancellation()
     guard let collection = graphState.collectionsByID[membership.collectionID] else {
       throw RecordStoreError.collectionUnavailable
     }
@@ -1243,10 +1311,85 @@ public actor RecordStore {
     provenance.derivedFrom != nil || provenance.supersedes != nil
   }
 
+  private func makeVoiceUtteranceFact(
+    draft: RecordDraft,
+    destinations: [RecordCollectionID],
+    capture: VoiceUtteranceCapture?
+  ) throws -> VoiceUtteranceFact? {
+    guard persistence != nil, let capture, !isDerivedCapture(draft.provenance) else { return nil }
+    guard case .text(let payloadText) = draft.payload, let runID = draft.provenance.workflowRunID else {
+      throw RecordStoreError.invalidGraph
+    }
+    let audio: Data
+    do {
+      audio = try VoiceUtteranceFact.audioBytes(from: capture.audio)
+    } catch VoiceUtteranceFactError.tooLarge {
+      throw RecordStoreError.payloadLimitReached
+    } catch {
+      throw RecordStoreError.persistenceUnavailable
+    }
+    guard payloadText.utf8.count <= storageLimits.maximumTextUTF8ByteCount,
+      capture.recognitionText.utf8.count <= storageLimits.maximumTextUTF8ByteCount
+    else { throw RecordStoreError.payloadLimitReached }
+    return VoiceUtteranceFact(
+      runID: runID,
+      recognitionText: capture.recognitionText,
+      payloadText: payloadText,
+      audio: audio,
+      format: capture.audio.format,
+      durationSeconds: capture.audio.durationSeconds,
+      createdAt: draft.createdAt,
+      provenance: draft.provenance,
+      collectionIDs: destinations
+    )
+  }
+
+  /// Facts committed before a catalog transaction that never landed become records, once.
+  private func recoverUncatalogedVoiceFacts() async throws {
+    guard let catalogStore = persistence as? any RecordCatalogPersistenceStore else { return }
+    let runIDs = try await catalogStore.pendingVoiceUtteranceRunIDs()
+    guard !runIDs.isEmpty else { return }
+    // Prior schema-15 builds had no catalog link. Preserve exact run ownership when available.
+    let catalogedRuns = graphState.recordOrder.reduce(into: [UUID: RecordID]()) { runs, id in
+      if let runID = graphState.recordsByID[id]?.provenance.workflowRunID { runs[runID] = id }
+    }
+    for runID in runIDs {
+      guard let fact = try await catalogStore.loadVoiceUtteranceFact(runID: runID) else { continue }
+      guard fact.provenance.workflowRunID == fact.runID else { throw RecordStoreError.invalidGraph }
+      if fact.existingRecordID == nil, fact.draftDestination == nil,
+        let id = catalogedRuns[runID], try await materializedRecord(id)?.payload == .text(fact.payloadText)
+      {
+        try await persistCurrentGraph(voiceFact: (fact, id))
+        continue
+      }
+      let destinations = fact.collectionIDs.filter { graphState.collectionsByID[$0] != nil }
+      let draft = RecordDraft(payload: .text(fact.payloadText), provenance: fact.provenance, createdAt: fact.createdAt)
+      do {
+        if let destination = fact.draftDestination {
+          let suggestion = BufferDraftSuggestion(id: runID, text: fact.payloadText, recognitionText: destination.recognitionText)
+          do {
+            let entry = try bufferEntryReceiving(suggestion, for: destination.intent)
+            _ = try await commitBufferDictation(draft, fulfilling: entry, voiceFact: fact)
+            continue
+          } catch BufferDraftError.changed {
+            // The user removed the original draft. Only restore the history.
+          }
+        }
+        _ = try await ingestInitialized(draft, into: destinations, recoveredFact: fact)
+      } catch RecordStoreError.recordLimitReached, RecordStoreError.payloadLimitReached, RecordStoreError.totalPayloadLimitReached,
+        RecordStoreError.membershipLimitReached, BufferDraftError.suggestionLimit
+      {
+        // Keep the pending fact; the catalog must remain accessible so space can be freed.
+        continue
+      }
+    }
+  }
+
   private func insertRecordWithoutPersistence(
-    _ draft: RecordDraft, encoded: Data, digest: Data, destinations: [RecordCollectionID]
+    _ draft: RecordDraft, encoded: Data, digest: Data, destinations: [RecordCollectionID], id: RecordID = RecordID()
   ) throws -> Record {
     let record = Record(
+      id: id,
       payload: draft.payload,
       provenance: draft.provenance,
       createdAt: draft.createdAt
@@ -1273,6 +1416,50 @@ public actor RecordStore {
       _ = try addMembershipWithoutPersistence(recordID: record.id, collectionID: collectionID)
     }
     return record
+  }
+
+  func clipboardHistoryHeader(_ id: RecordID) async throws -> RecordHeader? {
+    try await ensureInitialized()
+    return graphState.recordsByID[id]
+  }
+
+  // Cloud arrivals enter history only. They must not increment a local copy
+  // counter, reactivate a membership, or dispatch a collection automation.
+  func importClipboardHistory(_ remote: Record) async throws -> RecordID? {
+    try await ensureInitialized()
+    guard remote.provenance.source.kind == .systemClipboard, remote.payload.kind != .files
+    else { throw ICloudSyncError.invalidData }
+    if let existing = try await materializedRecord(remote.id) {
+      guard existing.payload == remote.payload, existing.provenance.source.kind == .systemClipboard
+      else { throw ICloudSyncError.conflict }
+      return existing.id
+    }
+    let encoded = try encodedPayload(remote.payload)
+    let digest = contentDigest(of: encoded)
+    let lookup = try await lookupExistingRecord(matching: remote.payload, digest: digest)
+    try await ensureInitialized()
+    try Task.checkCancellation()
+    if let match = lookup.match, let header = graphState.recordsByID[match] {
+      return header.provenance.source.kind == .systemClipboard ? match : nil
+    }
+    if let existing = graphState.recordsByID[remote.id] {
+      guard existing.contentDigest == digest, existing.provenance.source.kind == .systemClipboard
+      else { throw ICloudSyncError.conflict }
+      return existing.id
+    }
+    let draft = RecordDraft(payload: remote.payload, provenance: remote.provenance, createdAt: remote.createdAt)
+    try prepareNewRecordAdmission(draft, destinations: [])
+    storeContentDigests(lookup.digests)
+    _ = try insertRecordWithoutPersistence(draft, encoded: encoded, digest: digest, destinations: [], id: remote.id)
+    graphState.recordOrder.removeFirst()
+    let position =
+      graphState.recordOrder.firstIndex {
+        (graphState.recordsByID[$0]?.createdAt ?? .distantPast) <= remote.createdAt
+      } ?? graphState.recordOrder.endIndex
+    graphState.recordOrder.insert(remote.id, at: position)
+    noteMutation()
+    try await persistCurrentGraph()
+    return remote.id
   }
 
   private func prepareNewRecordAdmission(
@@ -1331,12 +1518,13 @@ public actor RecordStore {
     backfilledDigests: [RecordID: Data],
     countsAsCopy: Bool,
     fulfilling bufferEntryID: BufferEntryID?,
-    textDraft: BufferTextDraft?
+    textDraft: BufferTextDraft?,
+    voiceFact: VoiceUtteranceFact?
   ) async throws -> RecordProjection {
     let plan = try reusePlan(recordID: recordID, destinations: destinations)
     guard
       !plan.creates.isEmpty || !plan.reactivations.isEmpty || !backfilledDigests.isEmpty
-        || countsAsCopy || bufferEntryID != nil
+        || countsAsCopy || bufferEntryID != nil || voiceFact != nil
     else {
       guard let projection = try await projection(for: recordID) else {
         throw RecordStoreError.invalidGraph
@@ -1358,7 +1546,7 @@ public actor RecordStore {
         id: $0, recordID: recordID, state: .ready, draft: textDraft,
         enqueuedAt: bufferEntries[$0]?.enqueuedAt ?? currentDate())
     }
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, recordID) })
     guard let projection = try await projection(for: recordID),
       let record = graphState.recordsByID[recordID]
     else { throw RecordStoreError.invalidGraph }
@@ -1581,9 +1769,9 @@ extension RecordStore {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore,
         let catalog = try await catalogStore.loadRecordCatalog()
       {
-        try installCatalog(catalog)
+        let restoredCollections = try installCatalog(catalog)
         hasCatalogPersistence = true
-        try await installBuffers(from: catalog)
+        try await installBuffers(from: catalog, restoring: restoredCollections)
         return
       }
       switch try await persistence.loadRecordGraph() {
@@ -1752,7 +1940,8 @@ extension RecordStore {
 
   private func persistCurrentGraph(
     fulfilling bufferEntry: BufferEntry? = nil,
-    removingBufferEntries removedBufferEntries: [BufferEntryID] = []
+    removingBufferEntries removedBufferEntries: [BufferEntryID] = [],
+    voiceFact: (fact: VoiceUtteranceFact, recordID: RecordID)? = nil
   ) async throws {
     precondition(!isPersistingGraph, "Record graph writes must be serialized.")
     isPersistingGraph = true
@@ -1770,13 +1959,20 @@ extension RecordStore {
     }
     do {
       if let catalogStore = persistence as? any RecordCatalogPersistenceStore {
-        let prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
+        if let (staged, recordID) = voiceFact {
+          var fact = staged
+          if rollbackState?.recordsByID[recordID] != nil { fact.existingRecordID = recordID }
+          try await catalogStore.commitVoiceUtteranceFact(fact)
+        }
+        var prepared = try prepareCatalogMutation(fulfilling: bufferEntry, removingBufferEntries: removedBufferEntries)
+        prepared.mutation.catalogedUtterance = voiceFact.map { ($0.fact.runID, $0.recordID) }
         graphState.repositoryRevision = try await catalogStore.commitRecordCatalog(prepared.mutation)
         graphState.durableBlobReferencesByRecordID = prepared.references
         hasCatalogPersistence = true
         buffersArePersisted = true
         bufferManifestNeedsUpgrade = false
       } else {
+        if voiceFact != nil { throw RecordStoreError.persistenceUnavailable }
         let prepared = try preparePersistenceWrite()
         graphState.repositoryRevision = try await persistence.replaceRecordGraph(with: prepared.snapshot)
         graphState.durableBlobReferencesByRecordID = prepared.referencesByRecordID
@@ -1792,7 +1988,11 @@ extension RecordStore {
       if let rollbackState {
         restoreCommittedGraphState(rollbackState)
       }
-      throw RecordStoreError.persistenceUnavailable
+      switch error {
+      case RecordStoreError.payloadLimitReached, VoiceUtteranceFactError.tooLarge: throw RecordStoreError.payloadLimitReached
+      case VoiceUtteranceFactError.storageFull: throw VoiceUtteranceFactError.storageFull
+      default: throw RecordStoreError.persistenceUnavailable
+      }
     }
   }
 
@@ -1946,6 +2146,8 @@ private extension RecordStore {
   }
 
   func publishCollectionEvents(_ descriptors: [RecordCollectionEventDescriptor]) async {
+    // Recovery restores the catalog without replaying collection-triggered outputs.
+    guard isInitialized else { return }
     guard let collectionEventSink else { return }
     for descriptor in descriptors {
       _ = await collectionEventSink.submit(descriptor)
@@ -1997,9 +2199,7 @@ private extension RecordStore {
   }
 
   func trimPayloadCache() {
-    searchCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
-    searchCache = searchCache.filter { graphState.recordsByID[$0.key] != nil }
-    searchCacheBytes = searchCache.values.reduce(0) { $0 + $1.byteCount }
+    searchCache.removeAll { graphState.recordsByID[$0] == nil }
     payloadCacheOrder.removeAll { graphState.recordsByID[$0] == nil }
     payloadCache = payloadCache.filter { graphState.recordsByID[$0.key] != nil }
     payloadCacheBytes = payloadCache.keys.reduce(0) { $0 + (graphState.recordsByID[$1]?.byteCount ?? 0) }
@@ -2017,7 +2217,7 @@ private extension RecordStore {
     }
   }
 
-  func installCatalog(_ catalog: RecordCatalogRead) throws {
+  func installCatalog(_ catalog: RecordCatalogRead) throws -> [RecordCatalogNode] {
     func values<T: Decodable>(_ kind: RecordCatalogNode.Kind, _ type: T.Type, id: (T) -> String) throws -> [T] {
       try catalog.nodes.filter { $0.kind == kind }.map { node in
         let value = try decoder.decode(type, from: node.value)
@@ -2040,12 +2240,24 @@ private extension RecordStore {
         header.preview.utf8.count <= 4_096
       else { throw RecordStoreError.invalidGraph }
     }
+    var collections = try values(.collection, RecordCollection.self, id: { $0.id.description })
+    var restoredCollections: [RecordCatalogNode] = []
+    // Older first buffer writes listed the two defaults without writing their nodes.
+    if catalog.manifest.schemaVersion == 4, catalog.manifest.nextMembershipOrdinal == 1,
+      catalog.manifest.collectionOrder == [RecordCollection.inboxID, RecordCollection.voiceInputID],
+      headers.isEmpty, catalog.nodes.allSatisfy({ [.buffer, .bufferEntry, .bufferClock].contains($0.kind) })
+    {
+      collections = [.inbox, .voiceInput]
+      restoredCollections = try collections.map {
+        .init(kind: .collection, id: $0.id.description, value: try encoder.encode($0))
+      }
+    }
     try install(
       InstalledGraph(
         records: headers,
         metadata: try values(.metadata, RecordMetadata.self, id: { $0.recordID.description }),
         activity: try values(.activity, RecordActivity.self, id: { $0.recordID.description }),
-        collections: try values(.collection, RecordCollection.self, id: { $0.id.description }),
+        collections: collections,
         memberships: try values(.membership, RecordMembership.self, id: { $0.id.description }),
         captureRules: try values(.captureRule, CaptureRouteRule.self, id: { $0.id.description }),
         deliveryRules: try values(.deliveryRule, DeliveryRouteRule.self, id: { $0.id.description }),
@@ -2056,12 +2268,24 @@ private extension RecordStore {
     else { throw RecordStoreError.invalidGraph }
     graphState.recordOrder = catalog.manifest.recordOrder
     graphState.collectionOrder = catalog.manifest.collectionOrder
+    if let order = catalog.manifest.captureRuleOrder {
+      let rules = Dictionary(uniqueKeysWithValues: graphState.captureRules.map { ($0.id, $0) })
+      guard order.count == rules.count, Set(order) == Set(rules.keys) else { throw RecordStoreError.invalidGraph }
+      graphState.captureRules = order.compactMap { rules[$0] }
+    }
     graphState.repositoryRevision = catalog.revision
     graphState.durableBlobReferencesByRecordID = references
+    return restoredCollections
   }
 
   private func markCatalogChange<K: RecordIdentifier>(_ kind: RecordCatalogNode.Kind, id: K) {
     dirtyCatalogIDs[kind, default: []].insert(id.rawValue)
+  }
+
+  private var catalogManifest: RecordCatalogManifest {
+    .init(
+      nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder,
+      collectionOrder: graphState.collectionOrder, captureRuleOrder: graphState.captureRules.map(\.id))
   }
 
   func prepareCatalogMutation(
@@ -2131,8 +2355,7 @@ private extension RecordStore {
     removedKeys += removedBufferEntries.map { "bufferEntry/\($0)" }
     let mutation = RecordCatalogMutation(
       expectedRevision: graphState.repositoryRevision,
-      manifest: RecordCatalogManifest(
-        nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder, collectionOrder: graphState.collectionOrder),
+      manifest: catalogManifest,
       upserts: nodes, removedKeys: removedKeys, newPayloadBlobs: blobs, removedPayloadBlobIDs: removedBlobs
     )
     return (mutation, references)
@@ -2165,9 +2388,15 @@ extension RecordStore {
         query.collectionID == nil || item.memberships.contains(where: { $0.collectionID == query.collectionID })
       else { continue }
       if !matcher.keywords.isEmpty {
-        var metadata = RecordSearchDocument(
-          ([item.header.provenance.sourceApplicationName ?? "", item.header.provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags)
-            .joined(separator: " "))
+        let provenance = item.header.provenance
+        let key = ([provenance.sourceApplicationName ?? "", provenance.sourceBundleIdentifier ?? ""] + item.metadata.tags).joined(separator: " ")
+        var metadata: RecordSearchDocument
+        if let cached = preparedMetadata[key] {
+          metadata = cached
+        } else {
+          metadata = RecordSearchDocument(key)
+          preparedMetadata[key] = metadata
+        }
         if !matcher.matchesLiteral("", metadata: metadata.text) {
           var content = try await searchableContent(id, kind: item.header.kind)
           if !matcher.matchesLiteral(content.text, metadata: metadata.text) {
@@ -2176,11 +2405,9 @@ extension RecordStore {
               content = try await content.preparingApproximation()
               cacheSearchContent(content, for: id)
             }
-            if let cached = preparedMetadata[metadata.text] {
-              metadata = cached
-            } else {
+            if metadata.approximation == nil {
               metadata = try await metadata.preparingApproximation()
-              preparedMetadata[metadata.text] = metadata
+              preparedMetadata[key] = metadata
             }
             try Task.checkCancellation()
             guard graphState.revision == expectedRevision else { throw RecordStoreError.membershipChanged }
@@ -2210,24 +2437,8 @@ extension RecordStore {
   }
 
   private func cacheSearchContent(_ content: RecordSearchDocument, for id: RecordID) {
-    if let previous = searchCache.removeValue(forKey: id) {
-      searchCacheBytes -= previous.byteCount
-      if searchCacheOrder.last == id {
-        searchCacheOrder.removeLast()
-      } else {
-        searchCacheOrder.removeAll { $0 == id }
-      }
-    }
-    let bytes = content.byteCount
-    let maximumBytes = 16 * 1_024 * 1_024
-    guard bytes <= maximumBytes, graphState.recordsByID[id] != nil else { return }
-    while searchCacheBytes + bytes > maximumBytes, !searchCacheOrder.isEmpty {
-      let evicted = searchCacheOrder.removeFirst()
-      searchCacheBytes -= searchCache.removeValue(forKey: evicted)?.byteCount ?? 0
-    }
-    searchCache[id] = content
-    searchCacheOrder.append(id)
-    searchCacheBytes += bytes
+    guard graphState.recordsByID[id] != nil else { return }
+    searchCache.insert(content, for: id)
   }
 
   public func prepareCleanup(olderThan cutoff: Date = .distantFuture) async throws -> RecordCleanupPlan {
@@ -2697,20 +2908,23 @@ private extension RecordStore {
     defer { finishGraphPersistence() }
     if let persistence {
       guard let catalog = persistence as? any RecordCatalogPersistenceStore else { throw RecordStoreError.persistenceUnavailable }
-      let manifest = RecordCatalogManifest(
-        nextMembershipOrdinal: graphState.nextMembershipOrdinal, recordOrder: graphState.recordOrder, collectionOrder: graphState.collectionOrder)
+      let manifest = catalogManifest
       var upserts = nodes
+      let initial = try hasCatalogPersistence ? nil : prepareCatalogMutation()
       if !buffersArePersisted {
         let changed = Set(nodes.map(\.key))
-        upserts += try bufferCatalogNodes().filter { !changed.contains($0.key) }
+        let initialNodes = try initial?.mutation.upserts ?? bufferCatalogNodes()
+        upserts += initialNodes.filter { !changed.contains($0.key) }
       }
       do {
         graphState.repositoryRevision = try await catalog.commitRecordCatalog(
           .init(
             expectedRevision: graphState.repositoryRevision, manifest: manifest, upserts: upserts,
-            removedKeys: removed.map { "bufferEntry/\($0)" }, newPayloadBlobs: [], removedPayloadBlobIDs: [],
+            removedKeys: removed.map { "bufferEntry/\($0)" }, newPayloadBlobs: initial?.mutation.newPayloadBlobs ?? [], removedPayloadBlobIDs: [],
             preservesManifest: buffersArePersisted && !bufferManifestNeedsUpgrade))
       } catch { throw RecordStoreError.persistenceUnavailable }
+      if let initial { graphState.durableBlobReferencesByRecordID = initial.references }
+      hasCatalogPersistence = true
       buffersArePersisted = true
       bufferManifestNeedsUpgrade = false
     }
@@ -2719,8 +2933,8 @@ private extension RecordStore {
     committedGraphState?.repositoryRevision = graphState.repositoryRevision
   }
 
-  func installBuffers(from catalog: RecordCatalogRead) async throws {
-    bufferManifestNeedsUpgrade = catalog.manifest.schemaVersion < 4
+  func installBuffers(from catalog: RecordCatalogRead, restoring collectionNodes: [RecordCatalogNode]) async throws {
+    bufferManifestNeedsUpgrade = catalog.manifest.schemaVersion < 4 || !collectionNodes.isEmpty
     if catalog.manifest.schemaVersion == 2 {
       migrateLegacyBuffers()
       try await commitBufferChanges()
@@ -2759,7 +2973,7 @@ private extension RecordStore {
       throw RecordStoreError.invalidGraph
     }
     var removed: [BufferEntryID] = []
-    var changed: [RecordCatalogNode] = []
+    var changed = collectionNodes
     let upgradeDate = currentDate()
     for var entry in entries {
       if entry.state == .preparing {
@@ -2829,9 +3043,6 @@ extension RecordStore {
   @discardableResult
   public func createBufferDraft(text: String = "", in bufferID: RecordBufferID = RecordBuffer.speechID) async throws -> BufferEntryID {
     try await awaitObservedBufferInputs()
-    // An empty user draft can precede the first Record. Its catalog must
-    // already contain the default collections before a restart can read it.
-    if persistence != nil, !hasCatalogPersistence { try await persistCurrentGraph() }
     guard buffersByID[bufferID] != nil else { throw BufferOutputError.unavailable }
     guard bufferEntries.count < RecordGraphLimits.maximumMemberships else { throw RecordStoreError.membershipLimitReached }
     let sequence = max(nextInputSequence, nextAllocatedInputSequence)
@@ -2979,7 +3190,10 @@ extension RecordStore {
 
   /// ASR history and its bound draft update commit together, without capture routing.
   public func ingestBufferDictation(
-    _ capture: RecordDraft, recognitionText: String, for intent: BufferDraftInputIntent
+    _ capture: RecordDraft,
+    recognitionText: String,
+    for intent: BufferDraftInputIntent,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) async throws -> RecordProjection {
     try await ensureInitialized()
     guard let runID = capture.provenance.workflowRunID, let text = capture.payload.textValue,
@@ -2993,13 +3207,21 @@ extension RecordStore {
     }
     let suggestion = BufferDraftSuggestion(id: runID, text: text, recognitionText: recognitionText)
     let entry = try bufferEntryReceiving(suggestion, for: intent)
+    var voiceFact = try makeVoiceUtteranceFact(draft: capture, destinations: [], capture: voiceCapture)
+    voiceFact?.draftDestination = .init(intent: intent, recognitionText: recognitionText)
+    return try await commitBufferDictation(capture, fulfilling: entry, voiceFact: voiceFact)
+  }
+
+  private func commitBufferDictation(
+    _ capture: RecordDraft, fulfilling entry: BufferEntry, voiceFact: VoiceUtteranceFact?
+  ) async throws -> RecordProjection {
     try prepareNewRecordAdmission(capture, destinations: [])
     let encoded = try encodedPayload(capture.payload)
     let record = try insertRecordWithoutPersistence(
       capture, encoded: encoded,
       digest: contentDigest(of: encoded), destinations: [])
     noteMutation()
-    try await persistCurrentGraph(fulfilling: entry)
+    try await persistCurrentGraph(fulfilling: entry, voiceFact: voiceFact.map { ($0, record.id) })
     guard let projection = try await projection(for: record.id) else { throw RecordStoreError.invalidGraph }
     return projection
   }

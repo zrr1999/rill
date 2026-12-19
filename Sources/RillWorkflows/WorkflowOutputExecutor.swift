@@ -13,7 +13,8 @@ struct WorkflowOutputExecutor: Sendable {
     finalText: String,
     recognition: RecognitionResult,
     in session: WorkflowRunSession,
-    bufferEntryID: BufferEntryID? = nil
+    bufferEntryID: BufferEntryID? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) async throws -> DeliveryExecutionSummary {
     var actionContext = ActionContext(
       runID: session.runID,
@@ -34,6 +35,7 @@ struct WorkflowOutputExecutor: Sendable {
         throw SessionCoordinator.SessionError.missingAction(reference.id)
       }
       actionContext.actionConfiguration = session.resolvedPlan.outputConfigurations[actionIndex]
+      actionContext.capturedAudio = reference.id == RecordActionID.store ? capturedAudio : nil
       actionContext.bufferEntryID = reference.configuration.buffer == "speech" ? bufferEntryID : nil
       let result: ActionResult
       do {
@@ -77,6 +79,7 @@ struct WorkflowOutputExecutor: Sendable {
       switch result {
       case .injected, .copiedToClipboard, .storedRecord, .externalOutput:
         summary.successfulActionCount += 1
+        summary.storedRecordID = summary.storedRecordID ?? result.storedRecordID
       case .skipped:
         summary.skippedActionCount += 1
       case .failed(let message):
@@ -193,7 +196,8 @@ struct WorkflowOutputExecutor: Sendable {
       runID: runID,
       actionIndex: actionIndex,
       result: WorkflowActionResultCode(result),
-      receiptIsActive: receiptIsActive
+      receiptIsActive: receiptIsActive,
+      storedRecordID: result.storedRecordID
     )
     await runDiagnostics.recordAction(
       runID: runID,
@@ -210,6 +214,7 @@ struct WorkflowOutputExecutor: Sendable {
     actionIndex: Int,
     result: WorkflowActionResultCode,
     receiptIsActive: Bool,
+    storedRecordID: RecordID? = nil,
     failureDisposition: OutputFailureDisposition? = nil
   ) async {
     guard receiptIsActive, let runReceiptRecorder else { return }
@@ -218,6 +223,7 @@ struct WorkflowOutputExecutor: Sendable {
         runID: runID,
         actionIndex: actionIndex,
         result: result,
+        storedRecordID: storedRecordID,
         failureDisposition: failureDisposition
       )
     } catch {
@@ -250,6 +256,7 @@ struct WorkflowOutputExecutor: Sendable {
 struct DeliveryExecutionSummary: Sendable, Equatable {
   var successfulActionCount = 0
   var skippedActionCount = 0
+  var storedRecordID: RecordID?
 
   var terminalReceipt: WorkflowRunTermination {
     if successfulActionCount == 0, skippedActionCount > 0 {

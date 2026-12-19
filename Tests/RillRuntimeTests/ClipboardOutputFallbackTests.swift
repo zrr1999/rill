@@ -6,17 +6,27 @@ import XCTest
 final class ClipboardOutputFallbackTests: XCTestCase {
   @MainActor
   func testFocusedApplicationOutputTypesTextWithoutReplacingUnpreservableClipboard() async throws {
+    for budget in [1, 4, 32] {
+      for prefixLength in [0, 19, 20, 39] {
+        let text = String(repeating: "字", count: prefixLength) + "👋 next line\n中文"
+        try await assertFallback(text: text, preservationBudget: budget)
+      }
+    }
+  }
+
+  @MainActor
+  private func assertFallback(text: String, preservationBudget: Int) async throws {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let type = NSPasteboard.PasteboardType("com.example.over-budget")
-    let original = Data([0x01, 0x02])
+    let original = Data(repeating: 0x41, count: preservationBudget + 1)
     let item = NSPasteboardItem()
     XCTAssertTrue(item.setData(original, forType: type))
     pasteboard.clearContents()
     XCTAssertTrue(pasteboard.writeObjects([item]))
     let changeCount = pasteboard.changeCount
     var limits = SystemClipboardPort.TemporaryPreservationLimits.productDefault
-    limits.maximumRepresentationByteCount = 1
+    limits.maximumRepresentationByteCount = preservationBudget
     let focus = FocusSnapshot(
       applicationName: "Editor", bundleIdentifier: "com.example.editor", processIdentifier: 42,
       focusedRole: "AXTextArea", selectedText: "", secureInput: false)
@@ -37,7 +47,6 @@ final class ClipboardOutputFallbackTests: XCTestCase {
       },
       keyboardChunkSender: { await output.type($0) })
     let action = FocusedApplicationInsertAction(engine: engine)
-    let text = String(repeating: "字", count: 19) + "👋 next line\n中文"
     let context = ActionContext(
       runID: UUID(),
       workflow: .init(

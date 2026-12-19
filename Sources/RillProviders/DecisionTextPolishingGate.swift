@@ -39,8 +39,10 @@ public struct DecisionTextPolishingGate: TextPolishingGate {
       let prompt = step.prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       prompt.utf8.count <= 4_000
     else { return false }
-    // Classification cannot evaluate references it has not seen; leave contextual correction to the LLM.
-    if context.correctionRequest?.hasCorrectionReferences == true {
+    // The transcript-only classifier sees neither the references nor the long-form editing instructions.
+    if context.correctionRequest?.hasCorrectionReferences == true || step.usesLongFormCleanup(for: text)
+      || step.dictationSegments(in: context) != nil
+    {
       return false
     }
     let request = DecisionScoreClient.Request(
