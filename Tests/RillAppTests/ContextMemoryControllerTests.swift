@@ -10,10 +10,86 @@ import RillProviders
 import RillWorkflows
 import RillRecords
 import RillKnowledge
-import RillUI
+@testable import RillUI
 
 @MainActor
 struct ContextMemoryControllerTests {
+  enum Startup: CaseIterable {
+    case matching, changedCredential, changedModel, missingCredential, missingPrivacy, revoked, unknownFocus, otherWorkflow, shutdown
+  }
+
+  @Test(arguments: Startup.allCases)
+  func restoresOnlyCurrentConsentWhenContextLoadsBeforeCredentials(_ scenario: Startup) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rill-context-startup-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let protector = try AESGCMDataProtector(key: Data(repeating: 0x42, count: AESGCMDataProtector.keyByteCount))
+    let store = try SQLitePersistenceStore(databaseURL: directory.appendingPathComponent("rill.sqlite"), localDataProtector: protector)
+    let workflow = try #require(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.titleKey == .smartCleanup })
+    var saved = ContextFeatureSettings()
+    saved.screenContextEnabled = true
+    saved.memoryEnabled = true
+    saved.vocabularyCorrectionEnabled = true
+    saved.authorizedWorkflowIDs = [scenario == .otherWorkflow ? UUID() : workflow.id]
+    saved.providerFingerprint = ContextProviderIdentity.fingerprint(
+      .init(
+        apiKey: scenario == .changedCredential ? "previous" : "fixture",
+        baseURL: LLMTextProcessing.deepSeekBaseURL, model: scenario == .changedModel ? "deepseek-v4-pro" : LLMTextProcessing.deepSeekModel))
+    let encoded = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+    try await store.setStringsAtomically([
+      .contextFeatureSettings: encoded, .openAIBaseURL: LLMTextProcessing.deepSeekBaseURL, .openAIModel: LLMTextProcessing.deepSeekModel,
+    ])
+    let credentials = DeferredCredentialStore(value: scenario == .missingCredential ? nil : "fixture")
+    let model = makeModel(store: store, credentials: credentials)
+    let source = model.languageModelSettingsSource
+    let capture = try StartupScreenCapture()
+    let controller = ContextMemoryController(
+      repository: store, history: store, settingsStore: store,
+      providerSettings: { try source.currentSettings() },
+      privacySettings: .init(initialSettings: scenario == .missingPrivacy ? nil : .init()), capture: capture)
+    controller.attach(model)
+    let memory = try #require(model.contextMemory)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while memory.settings != saved && ContinuousClock.now < deadline { await Task.yield() }
+    #expect(memory.settings == saved)
+    #expect(model.settings.isLoading)
+    #expect(!memory.isAuthorized)
+    if scenario == .shutdown {
+      async let stopping: Void = controller.shutdown()
+      await model.stopSettingsReadTasksForApplicationShutdown()
+      await stopping
+      #expect(!memory.isAuthorized)
+      #expect(try await store.string(forKey: .contextFeatureSettings) == encoded)
+      return
+    }
+    if scenario == .revoked { memory.invalidateAuthorization() }
+    credentials.release()
+    await model.waitForInitialVoiceConfiguration()
+    while memory.isLoading && ContinuousClock.now < deadline { await Task.yield() }
+    #expect(!memory.isLoading)
+    #expect(memory.isAuthorized == [.matching, .unknownFocus, .otherWorkflow].contains(scenario))
+    #expect(memory.error == nil)
+    let runID = UUID()
+    var context = ContextSnapshot.empty
+    if scenario != .unknownFocus { context.focus.bundleIdentifier = "test.editor" }
+    let preparation = try await controller.prepare(
+      runID: runID, workflow: workflow, context: context, recognitionOptions: .init(),
+      audioLifetime: AudioCaptureLifetime(runID: runID),
+      vocabularyCandidates: [.init(id: UUID(), term: "Rill", priority: 0)],
+      modelSnapshot: .init(languageModel: try source.currentSettings()))
+    #expect((preparation != nil) == (scenario == .matching))
+    #expect(await capture.calls == (scenario == .matching ? 1 : 0))
+    if let preparation {
+      let frozen = try preparation.freeze(transcript: "打开应用")
+      #expect(frozen.request.vocabularyReference?.terms == ["Rill"])
+      #expect(frozen.request.referenceImage == capture.image)
+      #expect(frozen.receipt.image == .ready)
+      #expect(frozen.receipt.memorySummary == .pending)
+    }
+    await controller.shutdown()
+    await model.stopSettingsReadTasksForApplicationShutdown()
+    if scenario != .revoked { #expect(try await store.string(forKey: .contextFeatureSettings) == encoded) }
+  }
+
   @Test func vocabularyOnlyUsesFrozenCandidatesWithoutAwaitingProviderAndRevokes() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rill-vocabulary-controller-\(UUID())")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -145,7 +221,7 @@ struct ContextMemoryControllerTests {
     #expect(try await store.memoryMaintenanceStatus(now: Date()).foregroundRequestsToday == 0)
   }
 
-  private func makeModel() -> AppModel {
+  private func makeModel(store: (any SettingsStore)? = nil, credentials: (any SecureCredentialStore)? = nil) -> AppModel {
     let bus = EventBus()
     let resolver = CandidateResolver(eventBus: bus)
     let actions = OutputActionRegistry(actions: [])
@@ -155,12 +231,39 @@ struct ContextMemoryControllerTests {
       candidateResolver: resolver, eventBus: bus)
     return makeAppModelForTesting(
       workflows: [], eventBus: bus, sessionCoordinator: coordinator,
-      outputActionRegistry: actions, candidateResolver: resolver, loadsPersistentSettingsOnInitialization: false,
+      outputActionRegistry: actions, candidateResolver: resolver, settingsStore: store, credentialStore: credentials,
+      loadsPersistentSettingsOnInitialization: store != nil,
       writeClipboardTextAction: { _ in }, deliverNextRecordAction: {},
       permissionSnapshot: .init(accessibility: .granted, microphone: .granted),
       refreshPermissionsAction: {}, requestAccessibilityAction: {}, requestMicrophoneAction: {},
       openAccessibilitySettingsAction: {}, openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {},
       workflowLibraryChangedAction: {})
+  }
+}
+
+private struct DeferredCredentialStore: SecureCredentialStore {
+  private let gate = AsyncStream<Void>.makeStream()
+  let value: String?
+  func release() { gate.continuation.finish() }
+  func credential(for key: SecureCredentialKey) async throws -> String? {
+    for await _ in gate.stream {}
+    try Task.checkCancellation()
+    return value
+  }
+  func setCredential(_ value: String, for key: SecureCredentialKey) async throws { Issue.record("Unexpected credential write") }
+  func removeCredential(for key: SecureCredentialKey) async throws { Issue.record("Unexpected credential removal") }
+}
+
+private actor StartupScreenCapture: ScreenContextCapturing {
+  let image: CorrectionReferenceImage
+  private(set) var calls = 0
+  init() throws {
+    image = try CorrectionReferenceImage(jpeg: Data([0xff, 0xd8, 0xff, 0xd9]), width: 1, height: 1)
+  }
+
+  func capture(focus: FocusSnapshot, excludingApplications: Set<String>) async throws -> CorrectionReferenceImage {
+    calls += 1
+    return image
   }
 }
 
