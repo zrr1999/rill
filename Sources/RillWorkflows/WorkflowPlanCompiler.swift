@@ -98,10 +98,9 @@ public struct WorkflowPlanCompiler: Sendable {
     workflow: WorkflowDefinition,
     collections: [VocabularyCollection],
     context: VocabularyRuleContext,
-    input inputOverride: WorkflowInputKind? = nil,
-    allowEmptyOutput: Bool = false
+    input inputOverride: WorkflowInputKind? = nil
   ) throws -> ResolvedWorkflowPlan {
-    let input = try validate(workflow: workflow, input: inputOverride, allowEmptyOutput: allowEmptyOutput)
+    let input = try validate(workflow: workflow, input: inputOverride)
     let recognizer =
       input == .audio
       ? workflow.plan.setup.speechRoute.flatMap { recognizerRegistry.recognizer(for: $0.recognizerID) }
@@ -122,7 +121,7 @@ public struct WorkflowPlanCompiler: Sendable {
       }
     }
     for binding in workflow.plan.setup.vocabularyBindings
-    where !collectionIDs.contains(binding.collectionID) {
+    where !binding.optional && !collectionIDs.contains(binding.collectionID) {
       throw WorkflowPlanCompilationError.missingVocabularyCollection(binding.collectionID)
     }
 
@@ -156,8 +155,7 @@ public struct WorkflowPlanCompiler: Sendable {
   }
   func validate(
     workflow: WorkflowDefinition,
-    input inputOverride: WorkflowInputKind? = nil,
-    allowEmptyOutput: Bool = false
+    input inputOverride: WorkflowInputKind? = nil
   ) throws -> WorkflowInputKind {
     try recognizerRegistry.validate()
     try transformerRegistry.validate()
@@ -166,7 +164,7 @@ public struct WorkflowPlanCompiler: Sendable {
     let plan =
       inputOverride == .text && workflow.inputKind == .audio
       ? workflow.plan.acceptingTextInput() : workflow.plan
-    do { try WorkflowPlanValidator.validate(plan, input: input, requireOutput: !allowEmptyOutput) } catch {
+    do { try WorkflowPlanValidator.validate(plan, input: input) } catch {
       throw WorkflowPlanCompilationError.invalidPlan(error.localizedDescription)
     }
     if input == .audio, let route = plan.setup.speechRoute,

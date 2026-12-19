@@ -1,7 +1,7 @@
 # Performance benchmarks
 
 Quality evaluation corpora and manual CE belong to [Evals](../Evals/README.md).
-Paired ASR performance reports use `just bench-performance asr --target METRIC`;
+Paired ASR performance reports use `mise exec -- uv run --locked --project tools rill-bench-asr --target METRIC`;
 see the [ASR run contract](../docs/asr-evaluation.md).
 
 The suite runs production Record code with synthetic, offline data. It does not
@@ -27,13 +27,13 @@ memory logs are diagnostics, not evidence of a regression or improvement.
 Build and validate the Record CPU and storage workloads on macOS:
 
 ```sh
-just validate-performance-workloads
+mise exec -- scripts/build_benchmarks.sh
 ```
 
 Build and measure the portable preview workloads on Linux:
 
 ```sh
-bash scripts/build_benchmarks.sh --codspeed --preview-only
+mise exec -- scripts/build_benchmarks.sh --codspeed --preview-only
 codspeed run --mode simulation -- .artifacts/benchmarks/record-text
 ```
 
@@ -43,21 +43,24 @@ still depends on macOS APIs. The macOS-only `renderedMarkdown` attributed-text
 API is excluded on Linux; both platforms run the same production `previewText`
 implementation and validate the same expected outputs.
 
-`--codspeed` downloads the official `instrument-hooks` C library at commit
-`4c76dbb5b99fc4927289281c7b7ca71cc46e6836`, verifies the archive SHA-256, and links
-it only into the benchmark binary. The archive includes its
-[MIT and Apache-2.0 licenses](https://github.com/CodSpeedHQ/instrument-hooks/tree/4c76dbb5b99fc4927289281c7b7ca71cc46e6836).
+`--codspeed` verifies the SHA-256 of the [pinned archive](../scripts/build_benchmarks.sh)
+and links [instrument-hooks](https://github.com/CodSpeedHQ/instrument-hooks) only
+into the benchmark binary. The archive includes its MIT and Apache-2.0 licenses.
+The build compiles a separate copy of the generated C so the logger prints
+preformatted lines as data and the overflow helpers receive `uint64_t` storage.
+When updating the pin, check both Linux and macOS and drop each adaptation
+once the original source compiles cleanly.
+
 The custom harness follows CodSpeed's supported C interface. Preview hooks
 surround one batch after one warmup; URI construction, aggregate validation and
 logging stay outside the window. Each preview checks its result inside the
 workload. No walltime samples or walltime result JSON are emitted by this suite.
 
-`just validate-performance-workloads` needs neither the download nor a CodSpeed login. `just ci` includes
-fast preview validation and tests buffer behavior through the Runtime tests.
+`mise exec -- scripts/build_benchmarks.sh` needs neither the download nor a CodSpeed login. GitHub Actions runs the preview separately; `mise run test` exercises buffer behavior through the Runtime tests.
 
 ## Native panel measurement
 
-`RILL_RECORD_STRESS=1 just ci` checks the initial panel presentation and two
+`mise run test --evidence` sets `RILL_RECORD_STRESS=1` and checks the initial panel presentation and two
 reopenings with 10,000 summaries. Each visit must expose 50 results and give the
 search field its internal text responder. The two-second readiness timeout is a
 liveness guard. The build does not apply a percentile latency budget to
@@ -66,7 +69,7 @@ shared-runner samples.
 On an otherwise idle Mac with an unlocked desktop, run:
 
 ```sh
-just bench-performance panel
+mise exec -- scripts/build_benchmarks.sh panel
 ```
 
 This explicitly runs an optimized Release test after 10 warmup visits and records

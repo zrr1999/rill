@@ -76,6 +76,8 @@ public enum SpeechWorkerTaskPriority: Int, Codable, Sendable, Equatable, Compara
 }
 
 public struct SpeechWorkerStreamStart: Codable, Sendable, Equatable {
+  /// Optional binding to a later offline request. Preview text is never a final result.
+  public var recognitionRunID: UUID?
   public var modelID: String
   public var language: String?
   public var keyterms: [String]
@@ -93,8 +95,10 @@ public struct SpeechWorkerStreamStart: Codable, Sendable, Equatable {
     profile: SpeechWorkerStreamingProfile,
     priority: SpeechWorkerTaskPriority,
     audioFormat: AudioFormat = SpeechWorkerStreamingProtocol.requiredAudioFormat,
-    downloadIfNeeded: Bool = false
+    downloadIfNeeded: Bool = false,
+    recognitionRunID: UUID? = nil
   ) {
+    self.recognitionRunID = recognitionRunID
     self.modelID = modelID
     self.language = language
     self.keyterms = keyterms
@@ -218,7 +222,6 @@ public enum SpeechWorkerStreamingProtocol {
   public static let maximumAudioPayloadByteCount =
     maximumSamplesPerFrame * MemoryLayout<Float>.size
   public static let maximumTranscriptByteCount = 64 * 1_024
-  public static let maximumStreamEventCount = 100_000
 }
 
 public enum MLXSileroVADConstants {
@@ -261,16 +264,6 @@ public enum SpeechWorkerFrameCodec {
     return frame
   }
 
-  public static func isStreamingFrame(_ data: Data) -> Bool {
-    guard let frame = try? decode(data) else { return false }
-    switch frame.body {
-    case .command, .event:
-      return true
-    case .request, .response:
-      return false
-    }
-  }
-
   private static func validateBase(_ frame: SpeechWorkerFrame) throws {
     guard frame.protocolVersion == SpeechWorkerProtocol.version,
       frame.generation > 0
@@ -308,6 +301,7 @@ public enum SpeechWorkerFrameCodec {
       }
     case .start(let payload):
       guard frame.sequence == 0,
+        payload.recognitionRunID == nil || (payload.mode == .vadAndTranscription && payload.profile == .realtime),
         payload.audioFormat == SpeechWorkerStreamingProtocol.requiredAudioFormat,
         !payload.modelID.isEmpty,
         payload.modelID.utf8.count <= 256,

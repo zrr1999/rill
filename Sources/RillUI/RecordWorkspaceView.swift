@@ -60,6 +60,7 @@ public struct RecordWorkspaceView: View {
   @State private var replacementText = ""
   @State private var replacesInAllCollections = false
   private let copySelection: (@MainActor (RecordReuseSubject) async -> RecordReuseOutcome)?
+  private let correctSelection: (@MainActor (RecordCorrectionRequest) -> Void)?
   @State private var showsCollectionSettings = false
   @State private var showsRules = false
   @State private var copyFeedback: QuickRecordText?
@@ -67,6 +68,7 @@ public struct RecordWorkspaceView: View {
   @FocusState private var detailFocused: Bool
   @AccessibilityFocusState private var detailAccessibilityFocused: Bool
   @State private var showsCompactList = false
+  @State private var recordTable = RecordTableReference()
   @State private var selectedRecordDetail: RecordProjection?
 
   public init(
@@ -74,13 +76,15 @@ public struct RecordWorkspaceView: View {
     language: AppLanguage,
     deliverSelection: (@MainActor @Sendable (RecordDeliverySubject) -> Void)? = nil,
     sourceAppContext: RecordRouteContext? = nil,
-    copySelection: (@MainActor (RecordReuseSubject) async -> RecordReuseOutcome)? = nil
+    copySelection: (@MainActor (RecordReuseSubject) async -> RecordReuseOutcome)? = nil,
+    correctSelection: (@MainActor (RecordCorrectionRequest) -> Void)? = nil
   ) {
     self.workspace = workspace
     self.language = language
     self.deliverSelection = deliverSelection
     self.sourceAppContext = sourceAppContext
     self.copySelection = copySelection
+    self.correctSelection = correctSelection
   }
 
   public var body: some View {
@@ -251,7 +255,7 @@ public struct RecordWorkspaceView: View {
             systemImage: RillSystemSymbol.chevronLeft.rawValue
           )
         }
-        .buttonStyle(RecordWorkspaceHoverButtonStyle())
+        .buttonStyle(RillHoverButtonStyle(kind: .tint))
         .accessibilityIdentifier("records.back")
         Spacer(minLength: 0)
       }
@@ -342,14 +346,6 @@ public struct RecordWorkspaceView: View {
     workspace.showsPinnedOnly || workspace.sourceAppFilterBundleIdentifier != nil || workspace.payloadKindFilter != nil
   }
 
-  private var recordSources: [(id: String, name: String)] {
-    let names = workspace.snapshot.records.reduce(into: [String: String]()) { names, record in
-      guard let id = record.header.provenance.sourceBundleIdentifier else { return }
-      names[id] = record.header.provenance.sourceApplicationName ?? id
-    }
-    return names.map { (id: $0.key, name: $0.value) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-  }
-
   private var recordList: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
@@ -378,7 +374,7 @@ public struct RecordWorkspaceView: View {
             selection: Binding(get: { workspace.sourceAppFilterBundleIdentifier }, set: { workspace.setSourceAppFilter($0) })
           ) {
             Text(L10n.workspace(.allSources, language: language)).tag(Optional<String>.none)
-            ForEach(recordSources, id: \.id) { source in
+            ForEach(workspace.recordSources, id: \.id) { source in
               Text(source.name).tag(Optional(source.id))
             }
           }.labelsHidden()
@@ -394,58 +390,57 @@ public struct RecordWorkspaceView: View {
       if workspace.isLoading && workspace.snapshot.revision == 0 {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if workspace.visibleRecords.isEmpty {
-        ContentUnavailableView(
-          hasRecordFilters
-            ? L10n.presentation(.noMatchingRecords, language: language)
-            : L10n.recordText(.noRecordsTitle, language: language),
-          systemImage: RillSystemSymbol.tray.rawValue,
-          description: Text(
+        ContentUnavailableView {
+          Label(
+            hasRecordFilters
+              ? L10n.presentation(.noMatchingRecords, language: language)
+              : L10n.recordText(.noRecordsTitle, language: language),
+            systemImage: RillSystemSymbol.tray.rawValue)
+        } description: {
+          Text(
             hasRecordFilters
               ? L10n.presentation(.noMatchingRecordsDetail, language: language)
               : L10n.recordText(.noRecordsDescription, language: language))
-        )
-        if hasRecordFilters {
-          Button(L10n.presentation(.clearFilters, language: language)) {
-            workspace.clearFilters()
-          }
-          .buttonStyle(.borderless)
-          .padding(.bottom, RillSpacing.panel)
-        }
-      } else {
-        ScrollViewReader { proxy in
-          List(
-            selection: Binding(
-              get: { workspace.selectedRecordID },
-              set: {
-                workspace.selectedRecordID = $0
-                showsCompactList = false
-              }
-            )
-          ) {
-            ForEach(Array(workspace.visibleRecords.enumerated()), id: \.element.id) { index, projection in
-              recordRow(projection, index: index)
-                .onTapGesture {
-                  workspace.selectedRecordID = projection.id
-                  showsCompactList = false
-                }
-                .accessibilityAction {
-                  workspace.selectedRecordID = projection.id
-                  showsCompactList = false
-                }
-                .tag(projection.id)
-                .id(projection.id)
+        } actions: {
+          if hasRecordFilters {
+            Button(L10n.presentation(.clearFilters, language: language)) {
+              workspace.clearFilters()
             }
           }
-          .listStyle(.inset(alternatesRowBackgrounds: false))
-          .onChange(of: workspace.navigationGeneration) { _, _ in
-            if let id = workspace.selectedRecordID { proxy.scrollTo(id) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        Table(
+          workspace.visibleRecords,
+          selection: Binding(
+            get: { workspace.selectedRecordID },
+            set: {
+              workspace.selectedRecordID = $0
+              showsCompactList = false
+            }
+          )
+        ) {
+          TableColumn(L10n.workspace(.allRecords, language: language)) { projection in
+            recordRow(projection)
+              .background(RecordTableAnchor(reference: recordTable))
+              .onTapGesture {
+                workspace.selectedRecordID = projection.id
+                showsCompactList = false
+              }
+              .accessibilityAction {
+                workspace.selectedRecordID = projection.id
+                showsCompactList = false
+              }
           }
-          .onChange(of: workspace.selectedRecordID) { _, id in
-            if let id, workspace.revealedRecordID == id { proxy.scrollTo(id) }
-          }
-          .onAppear {
-            if let id = workspace.selectedRecordID { proxy.scrollTo(id) }
-          }
+        }
+        .tableColumnHeaders(.hidden)
+        .tableStyle(.inset(alternatesRowBackgrounds: false))
+        .task(
+          id: RecordScrollRequest(
+            generation: workspace.navigationGeneration,
+            selection: workspace.selectedRecordID)
+        ) {
+          await scrollToSelection()
         }
       }
     }
@@ -456,9 +451,22 @@ public struct RecordWorkspaceView: View {
     )
   }
 
-  private func recordRow(_ projection: RecordSummary, index: Int? = nil) -> some View {
+  private func scrollToSelection() async {
+    guard let id = workspace.selectedRecordID else { return }
+    // Unseen rows have estimated heights. Use the native row index to reach
+    // unmaterialized IDs, then correct for multiline cells after layout.
+    for _ in 0..<3 {
+      await waitForMainRunLoopDefaultMode()
+      guard !Task.isCancelled, workspace.selectedRecordID == id, let row = workspace.visibleIndex(of: id) else { return }
+      guard let table = recordTable.table, row < table.numberOfRows else { continue }
+      if table.visibleRect.contains(table.rect(ofRow: row)) { return }
+      table.scrollRowToVisible(row)
+    }
+  }
+
+  private func recordRow(_ projection: RecordSummary) -> some View {
     HStack(alignment: .top, spacing: RillSpacing.row) {
-      if deliverSelection != nil, let index, index < 9 {
+      if deliverSelection != nil, let index = workspace.visibleRecords.prefix(9).firstIndex(where: { $0.id == projection.id }) {
         digitBadge(index + 1).frame(width: 20)
       }
       Image(
@@ -473,13 +481,10 @@ public struct RecordWorkspaceView: View {
       VStack(alignment: .leading, spacing: 5) {
         Text(projection.header.kind == .image ? L10n.recordText(.imagePayload, language: language) : projection.header.preview)
           .lineLimit(2)
-        HStack(spacing: 5) {
+        HStack(spacing: RillSpacing.row) {
           if projection.metadata.isPinned {
             Image(systemName: RillSystemSymbol.pinFill.rawValue).foregroundStyle(Color.accentColor)
           }
-
-        }
-        HStack(spacing: RillSpacing.row) {
           Text(sourceName(projection.header.provenance)).lineLimit(1)
           Text(projection.header.createdAt, style: .relative).monospacedDigit()
         }
@@ -533,6 +538,18 @@ public struct RecordWorkspaceView: View {
       Text(sourceName(record.record.provenance)).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1)
       Spacer()
+      if let correctSelection,
+        let request = RecordCorrectionRequest(record: record.record)
+      {
+        Button {
+          correctSelection(request)
+        } label: {
+          Label(L10n.string(.vocabularyCorrectionAction, language: language), systemImage: RillSystemSymbol.pencil.rawValue)
+        }
+        .buttonStyle(.glass)
+        .disabled(workspace.isMutating)
+        .accessibilityIdentifier("records.correct")
+      }
       if let copySelection {
         Button {
           guard !isCopying else { return }
@@ -819,18 +836,6 @@ public struct RecordWorkspaceView: View {
     }
   }
 
-  private func payloadTitle(_ payload: RecordPayload) -> String {
-    switch payload {
-    case .text(let value):
-      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? L10n.recordText(.emptyTextPayload, language: language) : trimmed
-    case .image:
-      return L10n.recordText(.imagePayload, language: language)
-    case .files(let urls):
-      return urls.map(\.lastPathComponent).joined(separator: ", ")
-    }
-  }
-
   private func payloadPreview(_ record: Record) -> some View {
     RecordContentPreview(record: record, language: language)
   }
@@ -906,17 +911,35 @@ public struct RecordWorkspaceView: View {
   }
 }
 
-/// Plain label buttons still need a pointer acknowledgement; this style tints
-/// the label on hover and follows RillCardButtonStyle's Reduce Motion rule.
-private struct RecordWorkspaceHoverButtonStyle: ButtonStyle {
-  @State private var isHovering = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct RecordScrollRequest: Equatable {
+  let generation: Int
+  let selection: RecordID?
+}
 
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .foregroundStyle(isHovering ? Color.accentColor : Color.primary)
-      .opacity(configuration.isPressed ? 0.7 : 1)
-      .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isHovering)
-      .onHover { isHovering = $0 }
+@MainActor
+private final class RecordTableReference {
+  weak var table: NSTableView?
+}
+
+private struct RecordTableAnchor: NSViewRepresentable {
+  let reference: RecordTableReference
+
+  func makeNSView(context: Context) -> Anchor {
+    let anchor = Anchor()
+    anchor.reference = reference
+    return anchor
+  }
+
+  func updateNSView(_ nsView: Anchor, context: Context) {}
+
+  final class Anchor: NSView {
+    weak var reference: RecordTableReference?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let table = enclosingScrollView?.documentView as? NSTableView {
+        reference?.table = table
+      }
+    }
   }
 }

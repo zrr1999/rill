@@ -15,6 +15,17 @@ public struct PreparedRecognitionContext: Sendable {
     self.plan = plan
     self.hotwordPreparation = hotwordPreparation
   }
+
+  /// The preview and the queued final pass must use the same unbiased input.
+  func preparingDictation(with hints: RecognitionHints) -> Self {
+    var options = options
+    var plan = plan
+    options.allowsPauseSegmentation = true
+    options.hints = hints
+    plan.recognitionHints = hints
+    if hints.keyterms.isEmpty { hotwordPreparation?.cancel() }
+    return Self(options: options, plan: plan, hotwordPreparation: hints.keyterms.isEmpty ? nil : hotwordPreparation)
+  }
 }
 
 public struct LiveRecognitionContextResolver: Sendable {
@@ -45,9 +56,8 @@ public struct LiveRecognitionContextResolver: Sendable {
       ?? (workflow.plan.setup.vocabularyBindings.isEmpty ? [] : collections())
     let scope = VocabularyRuleContext(
       contextSnapshot: context,
-      recordCollectionID: workflow.legacyTargetRecordCollectionID,
-      locale: options.language ?? workflow.plan.setup.speechRoute?.language
-        ?? workflow.metadata[WorkflowMetadataKey.languageOverride])
+      recordCollectionID: workflow.targetRecordCollectionIDs.first?.rawValue,
+      locale: options.language ?? workflow.plan.setup.speechRoute?.language)
     var plan = try compiler.compile(workflow: workflow, collections: vocabulary, context: scope)
     let candidates = plan.recognitionCandidates
     var frozenOptions = options

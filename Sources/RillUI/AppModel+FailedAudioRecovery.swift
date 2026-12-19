@@ -3,7 +3,6 @@ import RillCore
 import RillWorkflows
 import RillRecords
 import RillKnowledge
-import RillSpeech
 
 public extension AppModel {
   func failedAudioRecoveryReceipt(
@@ -50,6 +49,7 @@ public extension AppModel {
         )
         await MainActor.run {
           self?.voice.failedAudioRecoveryEnabled = isEnabled
+          self?.voice.failedAudioRecoverySettingWarningResource = nil
         }
         do {
           try await refreshAction(isEnabled)

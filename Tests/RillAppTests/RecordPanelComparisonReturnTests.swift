@@ -12,6 +12,31 @@ import RillWorkflows
 @MainActor
 final class RecordPanelComparisonReturnTests: XCTestCase {
   func testSettingsReturnPresentsRebuiltComparisonInTheMountedPanelWithoutSending() async throws {
+    try await assertSettingsReturnPresentsRebuiltComparison(reduceMotion: true)
+  }
+
+  func testImmediateSettingsReturnWaitsForAnimatedDismissalWithoutSending() async throws {
+    try await assertSettingsReturnPresentsRebuiltComparison(reduceMotion: false)
+  }
+
+  func testSettingsReturnAfterReducingMotionDuringDismissalWithoutSending() async throws {
+    try await assertSettingsReturnPresentsRebuiltComparison(
+      reduceMotion: false, interruption: .reduceMotion)
+  }
+
+  func testShutdownCancelsComparisonReturnWaitingForDismissal() async throws {
+    try await assertSettingsReturnPresentsRebuiltComparison(
+      reduceMotion: false, interruption: .shutdown)
+  }
+
+  func testLateReuseFailureDoesNotReopenTheSessionWaitingForComparisonReturn() async throws {
+    try await assertSettingsReturnPresentsRebuiltComparison(
+      reduceMotion: true, interruption: .reuseFailure)
+  }
+
+  private func assertSettingsReturnPresentsRebuiltComparison(
+    reduceMotion: Bool, interruption: ComparisonReturnInterruption? = nil
+  ) async throws {
     _ = NSApplication.shared
     // XCTest drives the run loop without NSApplication.run().
     if NSApp.activationPolicy() == .prohibited {
@@ -50,10 +75,10 @@ final class RecordPanelComparisonReturnTests: XCTestCase {
       refreshPermissionsAction: {}, requestAccessibilityAction: {}, requestMicrophoneAction: {},
       openAccessibilitySettingsAction: {}, openMicrophoneSettingsAction: {},
       requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {})
+    let sheetEvents = ComparisonReturnSheetEvents(reduceMotion: reduceMotion)
     let controller = RecordPanelController(
       pasteTargetProvider: { nil }, pasteTargetRestorer: { _ in false },
-      reduceMotionProvider: { true },
-      pointerLocationProvider: { NSPoint(x: -100_000, y: -100_000) })
+      reduceMotionProvider: { sheetEvents.reduceMotion })
     addTeardownBlock {
       await controller.shutdown()
       await workspace.shutdown()
@@ -63,6 +88,12 @@ final class RecordPanelComparisonReturnTests: XCTestCase {
       NSApp.windows.first {
         $0.identifier?.rawValue == "record-panel.page" && $0.isVisible
       })
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSWindow.didEndSheetNotification, object: page, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated { sheetEvents.endedCount += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
     addTeardownBlock { @MainActor in
       let sheet = page.attachedSheet
       controller.quickPanelModel?.jev?.invalidate()
@@ -79,56 +110,127 @@ final class RecordPanelComparisonReturnTests: XCTestCase {
     try await waitUntil { original.canCompareWithJev }
     original.select(record.id)
     original.compareWithJev()
-    try await waitUntil { original.jev?.state == .review }
+    try await waitUntil { original.jev?.state == .review && page.attachedSheet?.isVisible == true }
     let oldReview = try XCTUnwrap(original.jev?.review)
+    let originalEndedSheetCount = sheetEvents.endedCount
     controller.prepareForSettings(model: model) { context in
       controller.show(
         model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {}, restoring: context)
     }
-    XCTAssertFalse(controller.isVisible)
+    if reduceMotion { XCTAssertFalse(controller.isVisible) }
     XCTAssertNil(original.jev?.review)
     XCTAssertNotNil(model.comparisonReturn)
     workspace.jevSettings?.setKey("unit-test-key")
+    if interruption == .reduceMotion {
+      sheetEvents.reduceMotion = true
+      controller.dismiss()
+    }
+    if interruption == .reuseFailure {
+      controller.handleReuseOutcome(.failed, session: original)
+      XCTAssertFalse(controller.isVisible, "A late failure must not reopen the panel while Settings offers a return")
+    }
     model.resumeComparison()
+    if interruption == .reuseFailure {
+      XCTAssertFalse(controller.isVisible)
+      XCTAssertTrue(controller.quickPanelModel === original)
+      XCTAssertNotNil(page.attachedSheet, "Deliver the late outcome while the old comparison sheet is still attached")
+      controller.handleReuseOutcome(.failed, session: original)
+      XCTAssertFalse(controller.isVisible, "A late failure must not reopen the panel while its return is pending")
+    }
+    if interruption == .shutdown {
+      await controller.shutdown()
+      try await waitUntil { page.attachedSheet == nil }
+      XCTAssertFalse(controller.isVisible)
+      XCTAssertTrue(controller.quickPanelModel === original)
+      let calls = await provider.calls
+      XCTAssertEqual(calls, 0)
+      return
+    }
+    try await waitUntil(diagnostics: {
+      "waitingForNewSession reduceMotion=\(reduceMotion) pageVisible=\(page.isVisible) "
+        + "sheetVisible=\(page.attachedSheet?.isVisible == true)"
+    }) {
+      return controller.quickPanelModel !== original
+    }
     let restored = try XCTUnwrap(controller.quickPanelModel)
     XCTAssertFalse(restored === original)
-    try await waitUntil { restored.jev?.state == .review }
+    try await waitUntil(diagnostics: {
+      "initialReturn state=\(String(describing: restored.jev?.state)) "
+        + "endedSheets=\(sheetEvents.endedCount - originalEndedSheetCount) "
+        + "pageVisible=\(page.isVisible) sheetVisible=\(page.attachedSheet?.isVisible == true)"
+    }) {
+      sheetEvents.endedCount > originalEndedSheetCount
+        && restored.jev?.state == .review && page.attachedSheet?.isVisible == true
+    }
     XCTAssertEqual(restored.selectedID, record.id)
     XCTAssertEqual(restored.searchText, "git")
     XCTAssertEqual(restored.kind, .text)
     XCTAssertNotEqual(restored.jev?.review?.id, oldReview.id)
     XCTAssertEqual(restored.jev?.review?.candidates.map(\.id), [record.id])
-    try await waitUntil { page.attachedSheet?.isVisible == true }
     let sheet = try XCTUnwrap(page.attachedSheet)
     XCTAssertNotNil(sheet.contentView)
     let calls = await provider.calls
     XCTAssertEqual(calls, 0)
-    controller.prepareForSettings(model: model) { context in
-      controller.show(
-        model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {}, restoring: context)
+    for visit in 1...3 {
+      let previous = try XCTUnwrap(controller.quickPanelModel)
+      let previousEndedSheetCount = sheetEvents.endedCount
+      controller.prepareForSettings(model: model) { context in
+        controller.show(
+          model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {}, restoring: context)
+      }
+      try await waitUntil { !controller.isVisible && model.comparisonReturn != nil }
+      XCTAssertNil(previous.jev?.review)
+      model.resumeComparison()
+      try await waitUntil(diagnostics: {
+        let session = controller.quickPanelModel
+        let sheet = page.attachedSheet
+        return [
+          "visit=\(visit)", "model=\(session.map { String(describing: ObjectIdentifier($0)) } ?? "nil")",
+          "state=\(String(describing: session?.jev?.state))", "presented=\(session?.jev?.isPresented == true)",
+          "searching=\(session?.isSearching == true)", "pageVisible=\(page.isVisible)", "pageKey=\(page.isKeyWindow)",
+          "endedSheets=\(sheetEvents.endedCount - previousEndedSheetCount)",
+          "sheet=\(sheet.map { String(describing: ObjectIdentifier($0)) } ?? "nil")",
+          "sheetVisible=\(sheet?.isVisible == true)", "sheetKey=\(sheet?.isKeyWindow == true)",
+        ].joined(separator: " ")
+      }) {
+        sheetEvents.endedCount > previousEndedSheetCount
+          && controller.quickPanelModel?.jev?.state == .review && page.attachedSheet?.isVisible == true
+      }
+      XCTAssertNotNil(page.attachedSheet?.contentView)
+      XCTAssertEqual(controller.quickPanelModel?.selectedID, record.id)
     }
-    try await waitUntil { !controller.isVisible && model.comparisonReturn != nil }
-    XCTAssertNil(restored.jev?.review)
-    model.resumeComparison()
-    try await waitUntil { controller.quickPanelModel?.jev?.state == .review && page.attachedSheet?.isVisible == true }
-    XCTAssertNotNil(page.attachedSheet?.contentView)
-    XCTAssertEqual(controller.quickPanelModel?.selectedID, record.id)
     let callsAfterReturn = await provider.calls
     XCTAssertEqual(callsAfterReturn, 0)
   }
 
   private func waitUntil(
-    file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool
+    file: StaticString = #filePath, line: UInt = #line,
+    diagnostics: () -> String = { "" }, _ condition: () -> Bool
   ) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while !condition(), ContinuousClock.now < deadline { await waitForMainRunLoopDefaultMode() }
-    XCTAssertTrue(condition(), file: file, line: line)
+    var states: [String] = []
+    while !condition(), ContinuousClock.now < deadline {
+      let state = diagnostics()
+      if states.last != state { states.append(state) }
+      await waitForMainRunLoopDefaultMode()
+    }
+    XCTAssertTrue(condition(), states.joined(separator: "\n"), file: file, line: line)
     if !condition() { throw ComparisonReturnTestError.timedOut }
   }
 
 }
 
 private enum ComparisonReturnTestError: Error { case timedOut }
+
+private enum ComparisonReturnInterruption { case reduceMotion, shutdown, reuseFailure }
+
+@MainActor
+private final class ComparisonReturnSheetEvents {
+  var reduceMotion: Bool
+  var endedCount = 0
+
+  init(reduceMotion: Bool) { self.reduceMotion = reduceMotion }
+}
 
 private actor ComparisonReturnProvider: RecordRankingProvider {
   private(set) var calls = 0

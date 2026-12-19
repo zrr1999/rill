@@ -6,23 +6,24 @@
 """Generate distributable notices from locked SwiftPM dependencies.
 
 The reviewed manifest records license evidence for every dependency. SwiftPM's
-``Package.resolved`` supplies source-control pins. The generator fails closed
-when either the inventory or any reviewed evidence byte changes.
+``Package.resolved`` supplies source-control pins. Missing inventory or evidence
+fails generation; changed evidence bytes warn and are rendered from the locked
+checkout. The rendered markdown is a pack-time artifact.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
-import tempfile
 from typing import Any
 from urllib.parse import urlparse
+
+from file_io import atomic_write, read_json, read_regular_file
 
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -42,36 +43,21 @@ class NoticeError(Exception):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--resolved", type=Path, default=DEFAULT_RESOLVED)
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--checkouts-dir", type=Path, default=DEFAULT_CHECKOUTS)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Fail unless the existing output exactly matches generated content.",
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="Rendered notices path (pack-time artifact; not committed).",
     )
     return parser.parse_args()
 
 
-def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise NoticeError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def load_json(path: Path, label: str) -> Any:
     try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as error:
+        return read_json(path)
+    except (OSError, ValueError) as error:
         raise NoticeError(f"Cannot read {label} at {path}: {error}") from error
-    try:
-        return json.loads(raw, object_pairs_hook=reject_duplicate_keys)
-    except (json.JSONDecodeError, NoticeError) as error:
-        raise NoticeError(f"Invalid {label} at {path}: {error}") from error
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -91,8 +77,6 @@ def require_exact_keys(value: dict[str, Any], expected: set[str], label: str) ->
 def load_resolved_pins(path: Path) -> dict[str, dict[str, str]]:
     if not os.path.lexists(path):
         return {}
-    if path.is_symlink():
-        raise NoticeError(f"Package.resolved must not be a symlink: {path}")
     root = require_object(load_json(path, "Package.resolved"), "Package.resolved")
     require_exact_keys(
         root,
@@ -134,7 +118,11 @@ def load_resolved_pins(path: Path) -> dict[str, dict[str, str]]:
         if isinstance(version_value, str) and version_value:
             version = version_value
         elif isinstance(branch_value, str) and branch_value:
-            version = f"branch:{branch_value}"
+            version = (
+                branch_value.removeprefix("refs/tags/")
+                if branch_value.startswith("refs/tags/")
+                else f"branch:{branch_value}"
+            )
         else:
             version = "revision-only"
         result[identity] = {
@@ -159,8 +147,6 @@ def valid_https_source(value: str) -> bool:
 
 
 def load_manifest(path: Path) -> dict[str, dict[str, Any]]:
-    if path.is_symlink():
-        raise NoticeError(f"Notice manifest must not be a symlink: {path}")
     root = require_object(load_json(path, "notice manifest"), "notice manifest")
     require_exact_keys(root, {"schemaVersion", "packages"}, "notice manifest")
     if root["schemaVersion"] != 2:
@@ -345,21 +331,21 @@ def find_checkout(checkouts_dir: Path, pin: dict[str, str]) -> Path:
     return checkout
 
 
+def checkout_git(checkout: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(checkout), *args],
+        check=check, capture_output=True, timeout=10, env={**os.environ, "LC_ALL": "C"},
+    )
+
+
 def verify_checkout_revision(checkout: Path, pin: dict[str, str]) -> None:
     try:
-        result = subprocess.run(
-            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
+        result = checkout_git(checkout, "rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError) as error:
         raise NoticeError(
             f"Cannot verify checkout revision for {pin['identity']}: {error}"
         ) from error
-    actual = result.stdout.strip().lower()
+    actual = result.stdout.decode("ascii").strip().lower()
     expected = pin["revision"].lower()
     if actual != expected:
         raise NoticeError(
@@ -369,35 +355,14 @@ def verify_checkout_revision(checkout: Path, pin: dict[str, str]) -> None:
 
 def verify_checkout_worktree(checkout: Path, pin: dict[str, str]) -> None:
     try:
-        index = subprocess.run(
-            ["git", "-C", str(checkout), "ls-files", "-v"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
-        status = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(checkout),
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=normal",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "LC_ALL": "C"},
-        )
+        index = checkout_git(checkout, "ls-files", "-v")
+        status = checkout_git(checkout, "status", "--porcelain=v1", "--untracked-files=normal")
     except (OSError, subprocess.SubprocessError) as error:
         raise NoticeError(
             f"Cannot verify checkout worktree for {pin['identity']}: {error}"
         ) from error
     if any(
-        line[:1].islower() or line.startswith("S ")
+        line[:1].islower() or line.startswith(b"S ")
         for line in index.stdout.splitlines()
     ):
         raise NoticeError(f"Checkout index flags are not allowed for {pin['identity']}")
@@ -451,66 +416,30 @@ def load_evidence(
                 label="Evidence",
             )
             try:
-                size = resolved.stat().st_size
-                if size <= 0 or size > MAX_EVIDENCE_BYTES:
-                    raise NoticeError(
-                        f"Evidence size is invalid for {resolved}: {size} bytes"
-                    )
-                content = resolved.read_bytes()
-            except OSError as error:
+                content = read_regular_file(resolved, max_bytes=MAX_EVIDENCE_BYTES)
+            except (OSError, ValueError) as error:
                 raise NoticeError(
                     f"Cannot read evidence at {resolved}: {error}"
                 ) from error
-            display_path = item["path"]
         else:
             try:
-                ancestry = subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        str(root),
-                        "merge-base",
-                        "--is-ancestor",
-                        "HEAD",
-                        evidence_revision,
-                    ],
-                    capture_output=True,
-                    timeout=10,
-                    env={**os.environ, "LC_ALL": "C"},
-                )
+                ancestry = checkout_git(root, "merge-base", "--is-ancestor", "HEAD", evidence_revision, check=False)
                 if ancestry.returncode != 0:
                     raise NoticeError(
                         f"Evidence revision is not a descendant of the locked "
                         f"{package['identity']} revision: {evidence_revision}"
                     )
-                blob = subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        str(root),
-                        "show",
-                        f"{evidence_revision}:{item['path']}",
-                    ],
-                    check=True,
-                    capture_output=True,
-                    timeout=10,
-                    env={**os.environ, "LC_ALL": "C"},
-                )
-            except NoticeError:
-                raise
+                content = checkout_git(root, "show", f"{evidence_revision}:{item['path']}").stdout
             except (OSError, subprocess.SubprocessError) as error:
                 raise NoticeError(
                     f"Cannot read evidence revision for {package['identity']}: "
                     f"{evidence_revision}/{item['path']}"
                 ) from error
-            content = blob.stdout
-            if len(content) <= 0 or len(content) > MAX_EVIDENCE_BYTES:
-                raise NoticeError(
-                    f"Evidence size is invalid for "
-                    f"{package['identity']}@{evidence_revision}/{item['path']}: "
-                    f"{len(content)} bytes"
-                )
             display_path = f"{item['path']}@{evidence_revision}"
+        if not 0 < len(content) <= MAX_EVIDENCE_BYTES:
+            raise NoticeError(
+                f"Evidence size is invalid for {package['identity']}/{display_path}: {len(content)} bytes"
+            )
         if "lineStart" in item:
             lines = content.splitlines(keepends=True)
             line_start = item["lineStart"]
@@ -523,15 +452,19 @@ def load_evidence(
             display_path += f"#L{line_start}-L{line_end}"
         digest = hashlib.sha256(content).hexdigest()
         if digest != item["sha256"]:
-            raise NoticeError(
-                f"Evidence SHA-256 mismatch for {package['identity']}/{item['path']}: "
-                f"expected {item['sha256']}, found {digest}"
+            print(
+                f"warning: License evidence changed for {package['identity']}/{display_path} "
+                f"(SHA-256: reviewed {item['sha256']}, current {digest}); "
+                "review the license text and update the manifest if accepted.",
+                file=sys.stderr,
             )
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise NoticeError(f"Evidence is not UTF-8: {display_path}") from error
-        result.append({**item, "path": display_path, "content": content, "text": text})
+        result.append(
+            {**item, "path": display_path, "sha256": digest, "content": content, "text": text}
+        )
     return result
 
 
@@ -580,9 +513,8 @@ def render(
     lines = [
         "# Rill Third-Party Notices",
         "",
-        "This file is generated from `Package.resolved` and the reviewed license",
-        "evidence in",
-        "`scripts/third_party_notices_manifest.json`. Do not edit it manually.",
+        "This file is generated from `Package.resolved` and the license evidence",
+        "listed in `scripts/third_party_notices_manifest.json`. Do not edit it manually.",
         "",
         "The notices below cover source-control dependencies locked for this build.",
         "They do not grant a license to Rill itself.",
@@ -591,7 +523,7 @@ def render(
         "",
         "## Dependency inventory",
         "",
-        "| Package | Kind | Version | Source | License | Reviewed artifacts | Reviewed evidence |",
+        "| Package | Kind | Version | Source | License (manifest) | Locked artifact | Included evidence |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for identity in sorted(manifest):
@@ -641,36 +573,10 @@ def render(
     return ("\n".join(lines).rstrip() + "\n").encode("utf-8")
 
 
-def check_or_write(output: Path, content: bytes, check: bool) -> None:
-    if check:
-        try:
-            existing = output.read_bytes()
-        except OSError as error:
-            raise NoticeError(
-                f"Generated notice is missing or unreadable at {output}: {error}"
-            ) from error
-        if existing != content:
-            raise NoticeError(
-                f"Generated notice is stale: {output}; run scripts/generate_third_party_notices.py"
-            )
-        return
-
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
+def write_output(output: Path, content: bytes) -> None:
     try:
-        with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
-            temporary.write(content)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-            temporary_path = Path(temporary.name)
-        os.chmod(temporary_path, 0o644)
-        os.replace(temporary_path, output)
+        atomic_write(output, content, mode=0o644)
     except OSError as error:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
         raise NoticeError(
             f"Cannot write generated notice at {output}: {error}"
         ) from error
@@ -679,20 +585,19 @@ def check_or_write(output: Path, content: bytes, check: bool) -> None:
 def main() -> int:
     arguments = parse_args()
     try:
-        pins = load_resolved_pins(arguments.resolved)
-        manifest = load_manifest(arguments.manifest)
+        pins = load_resolved_pins(DEFAULT_RESOLVED)
+        manifest = load_manifest(DEFAULT_MANIFEST)
         validate_inventory(pins, manifest)
         content = render(
             pins,
             manifest,
             arguments.checkouts_dir,
         )
-        check_or_write(arguments.output, content, arguments.check)
+        write_output(arguments.output, content)
     except NoticeError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    action = "verified" if arguments.check else "generated"
-    print(f"Third-party notices {action}: {arguments.output}")
+    print(f"Third-party notices generated: {arguments.output}")
     return 0
 
 

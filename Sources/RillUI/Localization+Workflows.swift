@@ -6,39 +6,12 @@ extension L10n {
     catalogString("workflow.\(key.rawValue)", language: language)
   }
 
-  static func workflowOpenAIModelHint(_ model: String, language: AppLanguage) -> String {
-    String(format: workflowText(.workflowOpenAIModelHintFormat, language: language), model)
-  }
-
   static func workflowUnsupportedStepError(_ stepKind: String, language: AppLanguage) -> String {
     String(format: workflowText(.workflowUnsupportedStepFormat, language: language), stepKind)
   }
 
-  static func workflowVocabularySummary(
-    hotwordCount: Int,
-    replacementCount: Int,
-    language: AppLanguage
-  ) -> String {
-    String(
-      format: workflowText(.workflowVocabularySummaryFormat, language: language),
-      hotwordCount,
-      replacementCount
-    )
-  }
-
   static func workflowVocabularyEntryCount(_ count: Int, language: AppLanguage) -> String {
     pluralString("workflow.workflowVocabularyEntryCountFormat", language: language, count)
-  }
-
-  static func workflowPhaseTitle(_ phase: WorkflowPhaseKind, language: AppLanguage) -> String {
-    switch phase {
-    case .setup:
-      workflowText(.workflowPhaseSetup, language: language)
-    case .process:
-      workflowText(.workflowPhaseProcess, language: language)
-    case .output:
-      workflowText(.workflowPhaseOutput, language: language)
-    }
   }
 
   static func workflowWakePhraseValidationError(
@@ -91,16 +64,10 @@ enum WorkflowTextKey: String, CaseIterable, Sendable {
   case workflowNoVocabularyCollections
   case workflowNotEditableError
   case workflowOnDeviceBadge
-  case workflowOpenAIModelHintFormat
   case workflowOpenFolder
   case workflowOrderedActionsHint
   case workflowOutputPhaseSubtitle
-  case workflowPhaseOutput
-  case workflowPhaseProcess
-  case workflowPhaseSetup
   case workflowPhrasePlaceholder
-  case workflowPrivacyShortAutomatic
-  case workflowPrivacyShortLocal
   case workflowPreviewCursor
   case workflowPreviewLocationLabel
   case workflowPreviewOverlay
@@ -142,7 +109,6 @@ enum WorkflowTextKey: String, CaseIterable, Sendable {
   case workflowVocabularyCollectionsLabel
   case workflowVocabularyEntryCountFormat
   case workflowVocabularyLibraryHint
-  case workflowVocabularySummaryFormat
   case workflowVoiceLabel
   case workflowWakePhraseInvalid
   case workflowWakePhrasesHint

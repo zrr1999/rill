@@ -6,10 +6,6 @@ import XCTest
 
 @testable import RillCore
 
-private struct TimeoutTestContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private actor HangingRecognitionProbe {
   private var invocationCount = 0
   private var firstCallStarted = false
@@ -369,7 +365,8 @@ final class RecognitionTimeoutExecutorTests: XCTestCase {
     XCTAssertEqual(events.filter(\.isRunFailure).count, 1)
     XCTAssertFalse(events.contains(where: \.isRecognitionCompletion))
     XCTAssertFalse(events.contains(where: \.isRunCompletion))
-    XCTAssertFalse(events.contains(where: \.isActionExecution))
+    let actionsAfterLateResult = await actionProbe.snapshot()
+    XCTAssertTrue(actionsAfterLateResult.isEmpty)
     let timeoutDiagnostic = await diagnostics.snapshot().first {
       $0.event == "session.recognition.timeout"
     }
@@ -484,10 +481,12 @@ final class RecognitionTimeoutExecutorTests: XCTestCase {
   ) -> WorkflowDefinition {
     WorkflowDefinition(
       name: name,
-      pipeline: PipelineDeclaration(
-        recognizerID: recognizerID,
-        outputActions: outputActions
-      ),
+      plan: WorkflowPlan(
+        setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: recognizerID)),
+        process: WorkflowProcessPhase(steps: [
+          WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+          WorkflowProcessStep(kind: .applyVocabulary),
+        ]), output: WorkflowOutputPhase(actions: outputActions, deliveryPolicy: .init(strategy: .immediate))),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
   }
@@ -587,11 +586,6 @@ final class RecognitionTimeoutExecutorTests: XCTestCase {
 extension RillEvent {
   fileprivate var isRecognitionCompletion: Bool {
     if case .recognitionCompleted = self { return true }
-    return false
-  }
-
-  fileprivate var isActionExecution: Bool {
-    if case .actionExecuted = self { return true }
     return false
   }
 

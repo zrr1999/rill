@@ -7,13 +7,6 @@ public enum WorkflowRecognizerResolution: Sendable, Equatable {
   case unresolved
 }
 
-public enum WorkflowOutputResolution: Sendable, Equatable {
-  case declared
-  case builtinPasteIntoApplication
-  case builtinSaveToVoiceGroup
-  case unresolved
-}
-
 public struct WorkflowResolvedExecutionPlan: Sendable, Equatable {
   fileprivate var workflow: WorkflowDefinition
   fileprivate var initiatedBy: TriggerBinding
@@ -37,8 +30,7 @@ public enum WorkflowExecutionPlanResolver {
   public static func resolve(
     _ workflow: WorkflowDefinition,
     initiatedBy trigger: TriggerBinding,
-    recognizer: WorkflowRecognizerResolution,
-    output: WorkflowOutputResolution
+    recognizer: WorkflowRecognizerResolution
   ) -> WorkflowExecutionPlanResolution {
     if WorkflowExecutionPolicy.issue(for: workflow) != nil {
       return .blocked(
@@ -60,35 +52,6 @@ public enum WorkflowExecutionPlanResolver {
     case (true, .declared),
       (true, .unresolved):
       unresolvedComponents.append(.recognizer)
-    }
-
-    let outputDependsOnSettings = workflow.usesBuiltinPushToTalkOutputRouting(
-      initiatedBy: trigger
-    )
-    switch (outputDependsOnSettings, output) {
-    case (true, .builtinPasteIntoApplication):
-      resolvedWorkflow.metadata.removeValue(forKey: WorkflowMetadataKey.collectSpeech)
-      resolvedWorkflow.plan.output.actions = [
-        OutputActionReference(id: "record.store"),
-        OutputActionReference(id: "focused-application.insert"),
-      ]
-      resolvedWorkflow.plan.output.deliveryPolicy = .init(strategy: .immediate)
-      resolvedWorkflow.metadata[WorkflowMetadataKey.targetRecordCollectionIDs] =
-        RecordCollection.voiceInputID.rawValue.uuidString
-      resolvedWorkflow.metadata.removeValue(forKey: WorkflowMetadataKey.legacyTargetRecordCollectionID)
-    case (true, .builtinSaveToVoiceGroup):
-      resolvedWorkflow.metadata[WorkflowMetadataKey.collectSpeech] = "true"
-      resolvedWorkflow.metadata[WorkflowMetadataKey.livePreviewPlacement] = LivePreviewPlacement.overlay.rawValue
-      resolvedWorkflow.plan.output.actions = [OutputActionReference(id: "record.store")]
-      resolvedWorkflow.plan.output.deliveryPolicy = .init(strategy: .collectionFirst)
-      resolvedWorkflow.metadata[WorkflowMetadataKey.targetRecordCollectionIDs] =
-        RecordCollection.voiceInputID.rawValue.uuidString
-      resolvedWorkflow.metadata.removeValue(forKey: WorkflowMetadataKey.legacyTargetRecordCollectionID)
-    case (false, _):
-      break
-    case (true, .declared),
-      (true, .unresolved):
-      unresolvedComponents.append(.outputAction)
     }
 
     guard unresolvedComponents.isEmpty else {
@@ -180,57 +143,6 @@ public enum WorkflowExecutionPlanResolver {
   }
 }
 
-public enum WorkflowOutputSourceItemReplacementCapability: String, Sendable, Equatable {
-  case unsupported
-  case replacesSourceItem
-}
-
-public struct WorkflowClosedTransformCapability: Sendable, Equatable {
-  public var kind: WorkflowExplanationTransformKind
-  public var processingDestination: WorkflowExplanationProcessingDestination
-
-  public init(
-    kind: WorkflowExplanationTransformKind,
-    processingDestination: WorkflowExplanationProcessingDestination
-  ) {
-    self.kind = kind
-    self.processingDestination = processingDestination
-  }
-}
-
-public struct WorkflowClosedOutputEffectCapability: Sendable, Equatable {
-  public var effect: WorkflowExplanationOutputEffect
-  public var processingDestination: WorkflowExplanationProcessingDestination
-
-  public init(
-    effect: WorkflowExplanationOutputEffect,
-    processingDestination: WorkflowExplanationProcessingDestination
-  ) {
-    self.effect = effect
-    self.processingDestination = processingDestination
-  }
-}
-
-/// A privacy-safe projection of a shipped output profile.
-///
-/// The projection contains no component identifier or configuration value. It
-/// is safe for a pure planner to retain or serialize through its own closed DTO.
-public struct WorkflowClosedOutputCapability: Sendable, Equatable {
-  public var effects: [WorkflowClosedOutputEffectCapability]
-  public var configurationState: WorkflowExplanationConfigurationState
-  public var sourceItemReplacement: WorkflowOutputSourceItemReplacementCapability
-
-  public init(
-    effects: [WorkflowClosedOutputEffectCapability],
-    configurationState: WorkflowExplanationConfigurationState,
-    sourceItemReplacement: WorkflowOutputSourceItemReplacementCapability
-  ) {
-    self.effects = effects
-    self.configurationState = configurationState
-    self.sourceItemReplacement = sourceItemReplacement
-  }
-}
-
 public struct WorkflowComponentProfileRegistry: Sendable {
   fileprivate struct InputProfile: Sendable {
     var category: WorkflowExplanationInputCategory
@@ -258,7 +170,6 @@ public struct WorkflowComponentProfileRegistry: Sendable {
   fileprivate struct OutputProfile: Sendable {
     var effects: [OutputEffectProfile]
     var configurationRequirement: ConfigurationRequirement
-    var sourceItemReplacement: WorkflowOutputSourceItemReplacementCapability = .unsupported
   }
 
   private let recognizers: [String: RecognizerProfile]
@@ -406,38 +317,6 @@ public struct WorkflowComponentProfileRegistry: Sendable {
 
   fileprivate func output(for id: String) -> OutputProfile? {
     outputs[id]
-  }
-
-  /// Returns only the closed transform semantics shipped by Rill. Unknown
-  /// steps remain unavailable rather than being guessed to be local.
-  public func closedTransformCapability(
-    for kind: PostProcessStepKind
-  ) -> WorkflowClosedTransformCapability? {
-    guard let profile = transformer(for: kind) else { return nil }
-    return WorkflowClosedTransformCapability(
-      kind: profile.kind,
-      processingDestination: profile.destination
-    )
-  }
-
-  /// Resolves an output reference into closed effects and a closed
-  /// configuration state without returning its identifier or configuration.
-  public func closedOutputCapability(
-    for reference: OutputActionReference
-  ) -> WorkflowClosedOutputCapability? {
-    guard let profile = output(for: reference.id) else { return nil }
-    return WorkflowClosedOutputCapability(
-      effects: profile.effects.map {
-        WorkflowClosedOutputEffectCapability(
-          effect: $0.effect,
-          processingDestination: $0.destination
-        )
-      },
-      configurationState: profile.configurationRequirement.state(
-        of: reference.configuration, stage: .declaration
-      ),
-      sourceItemReplacement: profile.sourceItemReplacement
-    )
   }
 
 }
@@ -841,7 +720,4 @@ public struct WorkflowExplainService: Sendable {
     return result
   }
 
-  private func trimmed(_ value: String?) -> String {
-    value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-  }
 }

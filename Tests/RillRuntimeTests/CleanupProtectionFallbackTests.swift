@@ -1,3 +1,4 @@
+import RillPlatform
 import Foundation
 import RillCore
 import RillDomainTestSupport
@@ -11,13 +12,14 @@ struct CleanupProtectionFallbackTests {
   func failedCleanupIsSkippedAndDeliversOriginalOnce(contextual: Bool, failureMode: CleanupFailureMode) async throws {
     let settings = OpenAISettings(apiKey: "synthetic-test-key")
     let client = RejectedCleanupClient()
-    let transformer = OpenAITextRewriteTransformer(
-      settingsProvider: { _, _ in settings }, clientFactory: { client }, rewriteTimeout: failureMode == .timeout ? .zero : .seconds(5))
     let bus = EventBus()
     let diagnostics = DiagnosticsRecorder(eventBus: bus)
+    let transformer = OpenAITextRewriteTransformer(
+      settingsProvider: { _ in settings }, clientFactory: { client }, rewriteTimeout: failureMode == .timeout ? .zero : .seconds(5),
+      diagnosticReporter: { await diagnostics.record($0) })
     let receipts = InMemoryWorkflowRunReceiptRepository()
     let output = CleanupFallbackOutput()
-    var workflow = try #require(BuiltinWorkflowCatalog().manifest().workflows.first { $0.isCanonicalSmartCleanup })
+    var workflow = try #require(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.preservesTranscriptContent })
     workflow.plan.output.actions = [.init(id: output.id)]
     let coordinator = makeTestSessionCoordinator(
       recognizerRegistry: .init(recognizers: [CleanupFallbackRecognizer()]),
@@ -56,6 +58,8 @@ struct CleanupProtectionFallbackTests {
     #expect(rewriteReceipt.result == .skipped)
     #expect(receipt.actionDetails.count == 1)
     let events = await diagnostics.snapshot()
+    let failure = try #require(events.first { $0.event == "provider.openai.rewrite.failed" })
+    #expect(failure.metadata["outcome"] == (failureMode == .timeout ? "timed-out" : "content-rejected"))
     #expect(
       events.contains {
         $0.event == "session.transform.fallback" && $0.metadata["stepKind"] == "llmRewrite" && $0.metadata["outcome"] == "preserved"

@@ -370,7 +370,6 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: { _ in },
       localSpeechCaptureSource: source
     )
-    XCTAssertEqual(source.prepareCount, 0)
     XCTAssertEqual(source.startCount, 0)
     await service.shutdown()
     XCTAssertEqual(source.shutdownCount, 1)
@@ -429,7 +428,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -517,7 +516,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: { _ in },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -591,7 +590,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: { _ in },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -661,7 +660,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: liveUpdateHandler,
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -726,7 +725,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: liveUpdateHandler,
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -1048,10 +1047,12 @@ private func makeWorkflow(recognizerID: String) -> WorkflowDefinition {
   WorkflowDefinition(
     name: "Capture Workflow",
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(
-      recognizerID: recognizerID,
-      outputActions: []
-    ),
+    plan: WorkflowPlan(
+      setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: recognizerID)),
+      process: WorkflowProcessPhase(steps: [
+        WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+        WorkflowProcessStep(kind: .applyVocabulary),
+      ]), output: WorkflowOutputPhase(actions: [], deliveryPolicy: .init(strategy: .immediate))),
     ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "teal")
   )
 }

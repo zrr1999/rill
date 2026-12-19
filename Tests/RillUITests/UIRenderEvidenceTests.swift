@@ -1,4 +1,6 @@
 import AppKit
+import RillDomainTestSupport
+import RillInputMethodIPC
 import SwiftUI
 import XCTest
 @testable import RillCore
@@ -10,6 +12,329 @@ import XCTest
 /// Opt-in rendered evidence with ephemeral services, never the user's settings or clipboard.
 @MainActor
 final class UIRenderEvidenceTests: XCTestCase {
+  func testRenderUpdateSettings() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    for channel in UpdateChannel.allCases {
+      let updates = UpdateSettings(
+        channel: channel, automaticallyDownloads: true, changeChannel: { _ in },
+        changeDownloads: { _ in }, checkForUpdates: {})
+      for language in AppLanguage.allCases {
+        model.setInterfaceLanguage(language)
+        try await render(
+          SettingsView(model: model).environment(updates), size: NSSize(width: 620, height: 510),
+          dark: channel == .nightly, language: language,
+          to: output.appendingPathComponent("updates-\(language.rawValue)-\(channel.rawValue).png"))
+      }
+    }
+  }
+
+  func testRenderStartupCloudConfirmation() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let request = CloudTextConfirmation(
+      workflow: .init(fallbackName: "Smart Cleanup", titleKey: .smartCleanup), serviceHost: "api.openai.com",
+      authorization: .init(workflowID: UUID(), workflowName: "Smart Cleanup", scopeFingerprint: "fixture"))
+    for language in AppLanguage.allCases {
+      let prompt = StartupCloudConfirmationView(request: request, language: language, resolve: { _ in })
+      let size = NSHostingView(rootView: prompt).fittingSize
+      for dark in [false, true] {
+        try await render(
+          prompt.ignoresSafeArea(), size: size, dark: dark, language: language,
+          to: output.appendingPathComponent("cloud-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+      }
+    }
+  }
+
+  func testRenderVoiceSetup() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let setup = makeHarness(
+      permissionSnapshot: .init(accessibility: .denied, microphone: .unknown),
+      globalInputCapability: .permissionRequired
+    ).model
+    let ready = makeHarness(permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    await setup.waitForInitialVoiceConfiguration()
+    await ready.waitForInitialVoiceConfiguration()
+    ready.prepareLocalSpeechModel(enablingSelection: true)
+    await ready.voice.waitForLocalSpeechPreparation()
+    XCTAssertTrue(ready.voiceSetupReadiness.isComplete)
+    for language in AppLanguage.allCases {
+      setup.setInterfaceLanguage(language)
+      ready.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let appearance = dark ? "dark" : "light"
+        if let appPath = ProcessInfo.processInfo.environment["RILL_UI_APP_PATH"] {
+          try await render(
+            VoiceSetupPermissionInstructions(pane: .inputMonitoring, language: language, applicationURL: URL(filePath: appPath)),
+            size: NSSize(width: 256, height: 205), dark: dark, language: language,
+            to: output.appendingPathComponent("permission-guide-\(language.rawValue)-\(appearance).png"))
+        }
+        for (name, model) in [("permissions", setup), ("practice", ready), ("result", ready)] {
+          ready.voiceSetupPractice.phase =
+            name == "result"
+            ? .result(language == .simplifiedChinese ? "周五下午一起去散步。" : "Let's go for a walk on Friday afternoon.") : .ready
+          try await render(
+            VoiceSetupView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity),
+            size: NSSize(width: 470, height: name == "permissions" ? 410 : 320),
+            dark: dark, language: language,
+            to: output.appendingPathComponent("\(name)-\(language.rawValue)-\(appearance).png"))
+        }
+      }
+    }
+  }
+
+  func testRenderClipboardVault() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        let suffix = "\(language.rawValue)-\(dark ? "dark" : "light").png"
+        for mode in SystemClipboardSecretHandling.allCases {
+          let content = Form {
+            SystemClipboardSecretSettingsView(
+              language: language, selection: .constant(mode), disabled: false, vaultAvailable: true, openVault: {})
+          }.formStyle(.grouped)
+          try await render(
+            content, size: NSSize(width: 480, height: 156), dark: dark, language: language,
+            to: output.appendingPathComponent("secrets-\(mode.rawValue)-\(suffix)"))
+        }
+        let items = ["TextEdit", "Safari", "Terminal"].enumerated().map { index, title in
+          SystemClipboardVaultEntry(
+            capturedAt: Date(timeIntervalSince1970: 1_797_020_000 - Double(index * 350)), applicationName: title)
+        }
+        for allowed in [true, false] {
+          let session = SystemClipboardVaultSession(
+            store: TestClipboardVault(items), authenticate: { _ in allowed }, copyText: { _ in false })
+          await session.unlock(reason: "Test")
+          try await render(
+            SystemClipboardVaultSheet(session: session, language: language),
+            size: NSSize(width: 480, height: 350), dark: dark, language: language,
+            to: output.appendingPathComponent("vault-\(allowed ? "open" : "locked")-\(suffix)"))
+        }
+      }
+    }
+  }
+
+  func testRenderICloudSettings() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let settings = UITestSettingsStore()
+    let app = makeHarness(settingsStore: settings).model
+    await app.waitForInitialVoiceConfiguration()
+    for signed in [false, true] {
+      let model = ICloudSyncModel(settings: settings, transport: signed ? TestICloudTransport() : nil, replicas: [.vocabulary: app.vocabulary])
+      model.start()
+      if signed {
+        while model.isChanging { await Task.yield() }
+        model.set(.vocabulary, enabled: true)
+        while model.isChanging || model.isSyncing { await Task.yield() }
+        XCTAssertEqual(model.status, .updated)
+      }
+      for language in AppLanguage.allCases {
+        let content = Form {
+          ICloudSyncSettingsView(model: model, language: language)
+        }.formStyle(.grouped)
+        try await render(
+          content, size: NSSize(width: 530, height: 270), dark: !signed,
+          language: language, to: output.appendingPathComponent("icloud-\(language.rawValue)-\(signed ? "enabled-light" : "unavailable-dark").png"))
+      }
+      await model.stop()
+    }
+  }
+
+  func testRenderInputMethodUpdate() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
+    // Model an unavailable dictionary replica without using the system input source.
+    let sync = ICloudSyncModel(settings: settings, transport: TestICloudTransport(), replicas: [:])
+    model.iCloudSync = sync
+    sync.start()
+    while sync.isChanging { await Task.yield() }
+    sync.set(.rime, enabled: true)
+    while sync.isChanging || sync.isSyncing { await Task.yield() }
+    XCTAssertEqual(sync.failed, [.rime])
+    for language in AppLanguage.allCases {
+      model.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        let input = InputMethodFeatureModel(
+          settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+          install: { _ in XCTFail("Rendering must not install an input method") },
+          inspectInstallation: { .updateAvailable(installed: 3, bundled: 5) })
+        model.inputMethod = input
+        model.dismissSettings()
+        let size = NSSize(width: dark ? 760 : 960, height: dark ? 640 : 720)
+        try await render(
+          MainShellView(model: model), size: size, dark: dark, language: language, expectsSheet: true,
+          to: output.appendingPathComponent("ime-update-prompt-\(variant).png"))
+        input.remindOnNextLaunch()
+        for section: SettingsSection? in [nil, .inputMethod, .storage] {
+          if let section { model.showSettings(section) } else { model.dismissSettings() }
+          let destination = section?.rawValue ?? "sidebar"
+          try await render(
+            MainShellView(model: model), size: size,
+            dark: dark, language: language,
+            to: output.appendingPathComponent("ime-update-\(destination)-\(variant).png"))
+        }
+        await input.shutdown()
+      }
+    }
+    await sync.stop()
+    await model.recordWorkspace.shutdown()
+  }
+
+  func testRenderInputMethodAppearance() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    let model = InputMethodAppearanceModel(
+      store: InputMethodAppearanceStore(file: temporary.appendingPathComponent("appearance.json")))
+    model.loadIfNeeded()
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        for large in [false, true] {
+          model.draft.fontSize = large ? 48 : 20
+          model.draft.numberFormat = large ? "({n})" : "{n}."
+          model.draft.fontName = large ? "STSongti-SC-Regular" : nil
+          let content = Form {
+            Section(L10n.inputMethod(.sectionTitle, language: language)) {
+              InputMethodAppearanceSettingsView(model: model, language: language, isExpanded: true)
+            }
+          }.formStyle(.grouped)
+          let name = "candidate-settings-\(language.rawValue)-\(dark ? "dark" : "light")-\(large ? "large" : "default")"
+          try await render(
+            content, size: NSSize(width: 520, height: 660), dark: dark, language: language,
+            to: output.appendingPathComponent(name + ".png"))
+        }
+      }
+    }
+  }
+
+  func testRenderCollectionCorrection() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let store = RecordStore()
+    let record = try await store.ingest(
+      .init(
+        payload: .text("明天去背景开会，记得带上新的设计稿。"),
+        provenance: .init(source: .init(kind: .voiceInput), sourceBundleIdentifier: "com.example.editor")),
+      into: [RecordCollection.voiceInputID])
+    let workspace = RecordWorkspaceModel(store: store)
+    await workspace.refresh()
+    workspace.selectCollection(RecordCollection.voiceInputID)
+    workspace.selectedRecordID = record.id
+    let model = makeHarness(recordWorkspace: workspace).model
+    let request = try XCTUnwrap(RecordCorrectionRequest(record: record.record))
+    for language in AppLanguage.allCases {
+      model.setInterfaceLanguage(language)
+      for dark in [false, true] {
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        try await render(
+          RecordWorkspaceView(workspace: workspace, language: language, copySelection: model.copyRecord, correctSelection: { _ in }),
+          size: NSSize(width: 850, height: 640), dark: dark, language: language,
+          to: output.appendingPathComponent("collection-correction-entry-\(variant).png"))
+        try await render(
+          VocabularyCorrectionSheet(model: model, source: request.source, recordID: request.id),
+          size: NSSize(width: 620, height: 600), dark: dark, language: language,
+          to: output.appendingPathComponent("collection-correction-editor-\(variant).png"))
+      }
+    }
+    await workspace.shutdown()
+  }
+
+  func testRenderMemoryDetailsAndCurrentReferences() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let fixture = try await MemoryPresentationFixture.make()
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        try await render(
+          MemoryManagementView(model: fixture.model, workflows: [fixture.workflow], language: language, openSource: { _ in })
+            .environment(\.locale, language.formattingLocale),
+          size: NSSize(width: 820, height: 1_000), dark: dark, language: language,
+          to: output.appendingPathComponent("memory-management-\(variant).png"))
+        try await render(
+          CorrectionReferenceView(
+            receipt: fixture.receipt, memories: fixture.model.memories, workflows: [fixture.workflow],
+            previewMode: .full, language: language, manageMemories: {}, isExpanded: true
+          ).padding(20).environment(\.locale, language.formattingLocale),
+          size: NSSize(width: 760, height: 720), dark: dark, language: language,
+          to: output.appendingPathComponent("memory-references-\(variant).png"))
+      }
+    }
+    await fixture.shutdown()
+  }
+
+  func testRenderWorkflowDiscoveryAndDiagnostics() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        let fixture = await WorkflowDocumentPresentationFixture.make()
+        let model = fixture.harness.model
+        model.setInterfaceLanguage(language)
+        let variant = "\(language.rawValue)-\(dark ? "dark" : "light")"
+        try await render(
+          WorkflowDocumentLibraryView(model: model), size: NSSize(width: 500, height: 700), dark: dark, language: language, focusWindow: true,
+          to: output.appendingPathComponent("workflow-diagnostics-\(variant).png"))
+        model.showWorkflow(fixture.workflow.id)
+        try await render(
+          WorkflowDocumentLibraryView(model: model), size: NSSize(width: 500, height: 600), dark: dark, language: language, focusWindow: true,
+          to: output.appendingPathComponent("workflow-detail-\(variant).png"))
+        model.showWorkflow(fixture.workflow.id)
+        try await render(
+          MainShellView(model: model), size: NSSize(width: 960, height: 720), dark: dark, language: language, focusWindow: true,
+          to: output.appendingPathComponent("workflow-window-\(variant).png"))
+        model.workflowLibrary.explainWorkflowBeforeRun(fixture.workflow)
+        await model.workflowLibrary.waitForWorkflowExplanationTasks()
+        try await render(
+          WorkflowExplanationSheet(model: model, workflowID: fixture.workflow.id), size: NSSize(width: 520, height: 600), dark: dark, language: language,
+          focusWindow: true,
+          to: output.appendingPathComponent("workflow-explanation-\(variant).png"))
+        await fixture.shutdown()
+      }
+    }
+  }
+
   func testRenderUnifiedRecordPanel() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
@@ -59,7 +384,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           }
           for size in [NSSize(width: 620, height: 320), NSSize(width: 668, height: 468), NSSize(width: 820, height: 560)] {
             try await render(
-              view, size: size, dark: dark, floating: true,
+              view, size: size, dark: dark, language: language, floating: true,
               to: output.appendingPathComponent("unified-\(mode.rawValue)-\(variant)-\(Int(size.width)).png"))
           }
           let scene = ZStack {
@@ -69,26 +394,21 @@ final class UIRenderEvidenceTests: XCTestCase {
                 : [Color(red: 0.77, green: 0.85, blue: 0.91), Color(red: 0.89, green: 0.83, blue: 0.83)],
               startPoint: .topTrailing, endPoint: .bottomLeading)
             VStack(spacing: 14) {
-              RecordPanelCapsuleView(model: model, onExpand: {}, onClose: {})
               view.frame(width: 668, height: 468)
                 .shadow(color: .black.opacity(0.15), radius: 18, y: 10)
             }
           }
           try await render(
-            scene, size: NSSize(width: 760, height: 610), dark: dark,
+            scene, size: NSSize(width: 760, height: 610), dark: dark, language: language,
             focusWindow: true, floating: true,
             to: output.appendingPathComponent("floating-scene-\(mode.rawValue)-\(variant).png"))
         }
         try await render(
-          RecordPanelCapsuleView(model: model, onExpand: {}, onClose: {}),
-          size: NSSize(width: 260, height: 48), dark: dark, floating: true,
-          to: output.appendingPathComponent("pending-capsule-\(variant).png"))
-        try await render(
-          VoiceSetupView(model: model), size: NSSize(width: 500, height: 360), dark: dark,
+          VoiceSetupView(model: model), size: NSSize(width: 500, height: 360), dark: dark, language: language,
           to: output.appendingPathComponent("setup-\(variant).png"))
         model.voiceSetupPresentation = .presented
         try await render(
-          MainShellView(model: model), size: NSSize(width: 960, height: 720), dark: dark,
+          MainShellView(model: model), size: NSSize(width: 960, height: 720), dark: dark, language: language,
           to: output.appendingPathComponent("setup-window-\(variant).png"))
         model.voiceSetupPresentation = .dismissed
       }
@@ -130,7 +450,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           editor.showsChanges = width > 580
           try await render(
             RecordBufferDraftView(model: model),
-            size: NSSize(width: width, height: 520), dark: dark,
+            size: NSSize(width: width, height: 520), dark: dark, language: language,
             to: output.appendingPathComponent("drafts-\(language.rawValue)-\(dark ? "dark" : "light")-\(Int(width)).png"))
         }
       }
@@ -150,7 +470,7 @@ final class UIRenderEvidenceTests: XCTestCase {
     model.applyLanguage(.simplifiedChinese)
     try await render(
       RecordBufferDraftView(model: model),
-      size: NSSize(width: 580, height: 520), dark: false,
+      size: NSSize(width: 580, height: 520), dark: false, language: .simplifiedChinese,
       to: output.appendingPathComponent("drafts-suggestion-compact.png"))
     await editor.shutdown()
   }
@@ -163,6 +483,15 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     for language in AppLanguage.allCases {
       for dark in [false, true] {
+        for reason in [RecordingStartFailure.missingAPIKey, .inaccessibleAPIKey, .microphonePermissionRequired] {
+          let snapshot = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: reason)
+          try await render(
+            LiveSubtitleOverlay(snapshot: snapshot, language: language, includesShadow: false),
+            size: NSSize(
+              width: LiveSubtitleOverlayMetrics.expandedSurfaceWidth, height: LiveSubtitleOverlayMetrics.expandedSurfaceHeight),
+            dark: dark, language: language, floating: true,
+            to: output.appendingPathComponent("recording-\(reason.rawValue)-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+        }
         let snapshots = [8.0, 360_000, 52, 58].map { elapsed in
           LiveSubtitleSnapshot(
             runID: UUID(), phase: .recording,
@@ -192,7 +521,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           height: LiveSubtitleOverlayMetrics.expandedSurfaceHeight * 4 + 80
         )
         try await render(
-          content, size: size, dark: dark,
+          content, size: size, dark: dark, language: language,
           to: output.appendingPathComponent("subtitle-controls-\(language.rawValue)-\(dark ? "dark" : "light").png"))
         for expanded in [false, true] {
           let overlay = LiveSubtitleOverlay(
@@ -203,7 +532,7 @@ final class UIRenderEvidenceTests: XCTestCase {
             size: NSSize(
               width: expanded ? LiveSubtitleOverlayMetrics.expandedSurfaceWidth : LiveSubtitleOverlayMetrics.compactSurfaceWidth,
               height: expanded ? LiveSubtitleOverlayMetrics.expandedSurfaceHeight : LiveSubtitleOverlayMetrics.compactSurfaceHeight),
-            dark: dark, floating: true,
+            dark: dark, language: language, floating: true,
             to: output.appendingPathComponent("subtitle-\(expanded ? "expanded" : "compact")-\(language.rawValue)-\(dark ? "dark" : "light").png"))
         }
       }
@@ -245,7 +574,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           for section in [SidebarSection.records, .stream, .workflows] {
             model.selectSidebarSection(section)
             try await render(
-              MainShellView(model: model), size: NSSize(width: width, height: 720), dark: dark,
+              MainShellView(model: model), size: NSSize(width: width, height: 720), dark: dark, language: language,
               to: output.appendingPathComponent("\(section.rawValue)-\(variant)-\(width).png"))
           }
         }
@@ -253,7 +582,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           model.selectedSettingsPane = pane
           model.presentSettings()
           try await render(
-            MainShellView(model: model), size: NSSize(width: 960, height: 720), dark: dark,
+            MainShellView(model: model), size: NSSize(width: 960, height: 720), dark: dark, language: language,
             to: output.appendingPathComponent("settings-\(pane.rawValue)-\(variant).png"))
         }
         model.dismissSettings()
@@ -261,18 +590,18 @@ final class UIRenderEvidenceTests: XCTestCase {
           await workspace.revealRecord(id)
           try await render(
             RecordWorkspaceView(workspace: workspace, language: language, copySelection: { _ in .copied }),
-            size: NSSize(width: 980, height: 660), dark: dark,
+            size: NSSize(width: 980, height: 660), dark: dark, language: language,
             to: output.appendingPathComponent("payload-\(name)-\(variant).png"))
         }
         try await render(
           RecordWorkspaceView(workspace: workspace, language: language, copySelection: { _ in .storageUnavailable }),
-          size: NSSize(width: 620, height: 660), dark: dark,
+          size: NSSize(width: 620, height: 660), dark: dark, language: language,
           to: output.appendingPathComponent("records-compact-\(variant).png"))
         workspace.setPayloadKindFilter(.image)
         workspace.setShowsPinnedOnly(true)
         try await render(
           RecordWorkspaceView(workspace: workspace, language: language),
-          size: NSSize(width: 720, height: 560), dark: dark,
+          size: NSSize(width: 720, height: 560), dark: dark, language: language,
           to: output.appendingPathComponent("records-no-results-\(variant).png"))
         workspace.setPayloadKindFilter(nil)
         workspace.setShowsPinnedOnly(false)
@@ -282,7 +611,7 @@ final class UIRenderEvidenceTests: XCTestCase {
             historySearchState: .failed, recordSearchState: .failed, historyFailureActionTitle: "Retry", language: language,
             focusRequest: 0, onMoveSelection: { _ in }, onSubmit: {}, onCancel: {},
             onHistorySearchFailureAction: {}, onHighlight: { _ in }, onSelect: { _ in }),
-          size: NSSize(width: 620, height: 420), dark: dark,
+          size: NSSize(width: 620, height: 420), dark: dark, language: language,
           to: output.appendingPathComponent("search-failure-\(variant).png"))
       }
     }
@@ -351,7 +680,7 @@ final class UIRenderEvidenceTests: XCTestCase {
     await workspace.shutdown()
   }
 
-  func testRenderAPIProviderSettings() async throws {
+  func testRenderModelServiceSettings() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
     }
@@ -359,14 +688,25 @@ final class UIRenderEvidenceTests: XCTestCase {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let fixture = JevPanelFixture()
     let workspace = RecordWorkspaceModel(store: fixture.store, cloudRanking: fixture.service)
+    try XCTUnwrap(workspace.jevSettings).selectModel(.clef2)
     let model = makeHarness(recordWorkspace: workspace).model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
     for language in AppLanguage.allCases {
       model.setInterfaceLanguage(language)
       for dark in [false, true] {
-        model.showSettings(.providers)
-        try await render(
-          SettingsView(model: model, pane: .voice), size: NSSize(width: 760, height: 1100),
-          dark: dark, to: output.appendingPathComponent("api-providers-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+        for size in [NSSize(width: 960, height: 720), NSSize(width: 760, height: 640)] {
+          for section in [nil, SettingsSection.speech, .decision, .llm, .tts] {
+            model.selectedSettingsPane = .models
+            model.presentSettings()
+            if let section { model.showSettings(section) }
+            let name = section?.rawValue ?? "overview"
+            try await render(
+              MainShellView(model: model), size: size,
+              dark: dark, language: language,
+              to: output.appendingPathComponent("model-services-\(name)-\(Int(size.width))-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+          }
+        }
       }
     }
     await workspace.shutdown()
@@ -385,7 +725,7 @@ final class UIRenderEvidenceTests: XCTestCase {
           source: RecognitionCorrectionSource(preMappingText: "请保留原始文本，不要重复发送。", context: VocabularyRuleContext()),
           workflowRunID: UUID())
         try await render(
-          sheet, size: NSSize(width: 620, height: 600), dark: dark,
+          sheet, size: NSSize(width: 620, height: 600), dark: dark, language: language,
           to: URL(fileURLWithPath: directory).appendingPathComponent("correction-\(language.rawValue)-\(dark ? "dark" : "light").png"))
       }
     }
@@ -428,8 +768,8 @@ final class UIRenderEvidenceTests: XCTestCase {
   }
 
   private func render<Content: View>(
-    _ content: Content, size: NSSize, dark: Bool, focusWindow: Bool = false,
-    floating: Bool = false, to url: URL
+    _ content: Content, size: NSSize, dark: Bool, language: AppLanguage, focusWindow: Bool = false,
+    floating: Bool = false, expectsSheet: Bool = false, to url: URL
   ) async throws {
     if let match = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_MATCH"],
       !url.lastPathComponent.contains(match)
@@ -437,7 +777,8 @@ final class UIRenderEvidenceTests: XCTestCase {
       return
     }
     let originalAppearance = NSApplication.shared.appearance
-    let highContrast = ProcessInfo.processInfo.environment["RILL_UI_HIGH_CONTRAST"] == "1"
+    let environment = ProcessInfo.processInfo.environment
+    let highContrast = environment["RILL_UI_HIGH_CONTRAST"] == "1"
     let appearance = NSAppearance(
       named: highContrast
         ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
@@ -447,6 +788,7 @@ final class UIRenderEvidenceTests: XCTestCase {
     // Match SwiftUI scenes: the native titlebar overlaps full-size content.
     let view = NSHostingView(
       rootView: content.environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.locale, language.formattingLocale)
         .background(floating ? Color.clear : (dark ? Color(white: 0.12) : Color(white: 0.98))))
     view.sizingOptions = []
     let window: NSWindow =
@@ -458,16 +800,35 @@ final class UIRenderEvidenceTests: XCTestCase {
       window.backgroundColor = .clear
     }
     window.appearance = appearance
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
+      window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
     window.isReleasedWhenClosed = false
     window.contentView = view
     view.autoresizingMask = [.width, .height]
-    if focusWindow { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) }
+    if environment["RILL_UI_SNAPSHOT_FOCUS"] == "1" {
+      NSApplication.shared.setActivationPolicy(.regular)
+      NSApplication.shared.activate()
+      window.makeKeyAndOrderFront(nil)
+    } else if focusWindow {
+      window.makeKeyAndOrderFront(nil)
+    } else {
+      window.orderFront(nil)
+    }
     defer {
       window.orderOut(nil)
       window.contentView = nil
       window.close()
     }
     for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
+    if expectsSheet {
+      try await Task.sleep(for: .milliseconds(450))
+      XCTAssertNotNil(window.attachedSheet)
+    } else if floating && environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+      // Let the borderless panel register with WindowServer and finish its
+      // glass entrance before asking ScreenCaptureKit for that window.
+      try await Task.sleep(for: .milliseconds(450))
+    }
     window.layoutIfNeeded()
     view.layoutSubtreeIfNeeded()
     if ProcessInfo.processInfo.environment["RILL_UI_LAYOUT_DIAGNOSTICS"] == "1" {
@@ -480,7 +841,7 @@ final class UIRenderEvidenceTests: XCTestCase {
       let rows = ["window=\(window.frame) content=\(window.contentLayoutRect) mask=\(window.styleMask.rawValue)"] + describe(view)
       try rows.joined(separator: "\n").write(to: url.deletingPathExtension().appendingPathExtension("layout.txt"), atomically: true, encoding: .utf8)
     }
-    if ProcessInfo.processInfo.environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" {
+    if environment["RILL_UI_COMPOSITOR_CAPTURE"] == "1" || expectsSheet {
       try await captureNativeWindow(window, to: url)
       return
     }

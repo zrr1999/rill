@@ -66,17 +66,6 @@ final class SelectionCaptureRecognizerTests: XCTestCase {
   }
 }
 
-private func makeWorkflow() -> WorkflowDefinition {
-  WorkflowDefinition(
-    name: "Capture",
-    pipeline: PipelineDeclaration(
-      recognizerID: "context.selection",
-      outputActions: [OutputActionReference(id: "system-clipboard.copy")]
-    ),
-    ui: WorkflowUIConfig(symbolName: "doc.on.clipboard", accentColorName: "blue")
-  )
-}
-
 private func makeContext(selectedText: String, clipboard: SystemClipboardSnapshot) -> ContextSnapshot {
   ContextSnapshot(
     focus: FocusSnapshot(

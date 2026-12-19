@@ -56,8 +56,10 @@ extension L10n {
       switch section {
       case .permissions: .settingsSummaryPermissions
       case .speech: .settingsSummarySpeech
-      case .providers: .settingsSummaryProviders
-      case .input: .settingsSummaryInput
+      case .decision: .settingsSummaryDecision
+      case .llm: .settingsSummaryLLM
+      case .tts: .settingsSummaryTTS
+      case .input, .inputMethod: .settingsSummaryInput
       case .voiceAssistant: .settingsSummaryVoiceAssistant
       case .recordPanel: .settingsSummaryRecordPanel
       case .vocabulary: .settingsSummaryVocabulary
@@ -198,7 +200,7 @@ extension L10n {
   static func llmModelLabel(_ selection: LLMModelSelection, language: AppLanguage) -> String {
     switch selection {
     case .deepSeek:
-      "DeepSeek V4.1 Flash"
+      "DeepSeek Flash"
     case .luna:
       settingsText(.settingsOpenAIModelLuna, language: language)
     case .terra:
@@ -241,6 +243,13 @@ extension L10n {
 }
 
 enum SettingsTextKey: String, CaseIterable, Sendable {
+  case settingsUpdateChannel
+  case settingsUpdateCheck
+  case settingsUpdateDescription
+  case settingsUpdateDownload
+  case settingsUpdateNightly
+  case settingsUpdateStable
+  case settingsUpdates
   case settingsAssistantSetupIncomplete
   case settingsAssistantSetupReady
   case settingsConfigureVerifyLLM
@@ -250,7 +259,6 @@ enum SettingsTextKey: String, CaseIterable, Sendable {
   case settingsGroupAdvanced
   case settingsGroupFeaturesAndPersonalization
   case settingsGroupPrivacyAndData
-  case settingsGroupVoiceAndModels
   case settingsHotkeyKeyClear
   case settingsHotkeyKeyDelete
   case settingsHotkeyKeyDown
@@ -333,7 +341,9 @@ enum SettingsTextKey: String, CaseIterable, Sendable {
   case settingsSummaryPrivacy
   case settingsSummaryRecordPanel
   case settingsSummarySpeech
-  case settingsSummaryProviders
+  case settingsSummaryDecision
+  case settingsSummaryLLM
+  case settingsSummaryTTS
   case settingsSummaryStorage
   case settingsSummaryVocabulary
   case settingsSummaryVoiceAssistant

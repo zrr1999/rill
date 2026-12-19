@@ -1,6 +1,8 @@
 name: "CE - Quality"
 
 on:
+  schedule:
+    - cron: "30 1 * * 1" # Monday 09:30 Asia/Shanghai (UTC+8)
   workflow_dispatch:
     inputs:
       suite:
@@ -14,6 +16,10 @@ on:
           - vocabulary-correction
           - context-correction
 
+env:
+  UV_CACHE_DIR: ${{ github.workspace }}/.artifacts/uv-cache
+  PREK_HOME: ${{ github.workspace }}/.artifacts/prek-cache
+
 permissions:
   contents: read
 
@@ -25,14 +31,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["text-rewrite","vocabulary-correction","context-correction"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON((github.event_name == 'schedule' || inputs.suite == 'all') && '["text-rewrite","vocabulary-correction","context-correction"]' || format('["{0}"]', inputs.suite)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - name: Install locked development tools
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "0.12.17"
+          version: "2026.12.7"
+
+      - name: Restore Python and hook caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .artifacts/uv-cache
+            .artifacts/prek-cache
+          key: python-hooks-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('mise.lock', 'prek.toml', '**/uv.lock', 'scripts/**/*.py.lock') }}
+
       - name: Run the selected quality evaluation
         env:
           EVALUATION_SUITE: ${{ matrix.suite }}
@@ -40,10 +56,10 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
-        run: uv run --no-build --locked --script scripts/eval_quality.py "$EVALUATION_SUITE"
+        run: uv run --no-build --locked --project tools rill-eval-quality "$EVALUATION_SUITE"
       - name: Save content-free quality and performance summaries
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-${{ matrix.suite }}-${{ github.sha }}
           path: .artifacts/evals/**/summaries/*-report.json

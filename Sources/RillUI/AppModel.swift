@@ -4,31 +4,23 @@ import RillCore
 import RillWorkflows
 import RillRecords
 import RillKnowledge
-import RillSpeech
 
 @MainActor
 @Observable
 public final class AppModel {
   public var inputMethod: InputMethodFeatureModel?
+  public var iCloudSync: ICloudSyncModel?
   static let vocabularyRulesSettingKey = AppSettingsCodec.vocabularyRulesSettingKey
-  static let vocabularyLibrarySettingKey = AppSettingsCodec.vocabularyLibrarySettingKey
   static let workflowLibrarySettingKey = AppSettingsCodec.workflowLibrarySettingKey
-
-  static let settingsLoadKeys = AppSettingsCodec.settingsLoadKeys
 
   static let debouncedStringSettingKeys: Set<AppSettingKey> = [
     .localSpeechModel,
     .ttsModel,
     .openAIAPIKey,
     .openAIBaseURL,
-    .openAIModel, .intelligentAPIKey, .intelligentBaseURL, .intelligentModel,
+    .openAIModel,
   ]
 
-  static let recognizerIDsRequiringCapturedAudio: Set<String> = [
-    localSpeechRecognizerID,
-    sherpaOnnxRecognizerID,
-    sherpaStreamingRecognizerID,
-  ]
   static let productionPostProcessStepKinds: Set<PostProcessStepKind> = [
     .llmRewrite,
     .llmAnswer,
@@ -46,12 +38,26 @@ public final class AppModel {
   public let history: RunHistoryModel
   public internal(set) var settingsNavigationRequest: SettingsNavigationRequest?
   public var selectedSettingsPane: SettingsPane = .general
-  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting
+  public var voiceSetupPresentation: VoiceSetupPresentation = .waiting {
+    didSet {
+      if voiceSetupPresentation != .presented {
+        voiceSetupPractice = VoiceSetupPractice()
+        initialMicrophoneRequestPending = false
+      }
+    }
+  }
+  var didFinishVoiceSetup = false
+  var initialMicrophoneRequestPending = false
+  var voiceSetupPractice = VoiceSetupPractice()
+  @ObservationIgnored public var makeCloudTextConfirmation: (WorkflowDefinition) -> CloudTextConfirmation? = { _ in nil }
+  @ObservationIgnored var didConsiderStartupCloudConfirmation = false
+  var startupCloudConfirmation: CloudTextConfirmation?
   /// Settings replaces the main sidebar until the user returns or navigates elsewhere.
   public internal(set) var isShowingSettings = false
   /// Bumped only by `dismissSettings()`. Content navigation leaves settings without
   /// asking the shell to reclaim the sidebar; typed destinations own that focus.
   public internal(set) var settingsSidebarFocusRestoreGeneration: UInt64 = 0
+  package let launcher: LauncherModel
   let recordInteractions: RecordInteractionServices
   internal var workflowEditorNavigationRequest: WorkflowEditorNavigationRequest?
 
@@ -76,10 +82,6 @@ public final class AppModel {
   public var recordCount: Int {
     recordWorkspace.snapshot.records.count
   }
-  public var recordPreview: String? {
-    guard let projection = recordWorkspace.snapshot.records.first else { return nil }
-    return projection.header.kind == .text ? projection.header.preview : nil
-  }
   public internal(set) var systemClipboardCaptureControlSnapshot =
     SystemClipboardCaptureControlSnapshot(
       revision: 0,
@@ -90,9 +92,6 @@ public final class AppModel {
   }
   public var isIgnoringNextExternalClipboardChange: Bool {
     systemClipboardCaptureControlSnapshot.state.isIgnoringNextExternalChange
-  }
-  public var isSystemClipboardCaptureControlTransitioning: Bool {
-    systemClipboardCaptureControlSnapshot.state.isTransitioning
   }
   var lastFailureResource: LocalizedStringResource?
   public var lastFailure: String? { lastFailureResource?.string(for: settings.language) }
@@ -109,11 +108,7 @@ public final class AppModel {
   public var localSpeechTestWorkflow: WorkflowDefinition? {
     guard
       var workflow = self.workflowLibrary.workflows.first(where: { workflow in
-        workflow.trigger == .hotkey
-          && workflow.metadata[WorkflowMetadataKey.catalog]
-            == BuiltinWorkflowRoutingValue.catalog
-          && workflow.metadata[WorkflowMetadataKey.builtinKind]
-            == Self.builtinPushToTalkKindValue
+        workflow.trigger == .hotkey && workflow.plan.process.allSteps.contains { $0.kind == .recognizeSpeech }
       })
     else {
       return nil
@@ -130,14 +125,8 @@ public final class AppModel {
       actions: [OutputActionReference(id: "record.store")],
       deliveryPolicy: DeliveryPolicy(strategy: .collectionFirst)
     )
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.catalog)
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.triggerGesture)
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.builtinKind)
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.exclusiveGroup)
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.recognizerSelectionMode)
-    workflow.metadata[WorkflowMetadataKey.targetRecordCollectionIDs] =
-      RecordCollection.voiceInputID.rawValue.uuidString
-    workflow.metadata.removeValue(forKey: WorkflowMetadataKey.legacyTargetRecordCollectionID)
+    workflow.properties = WorkflowProperties()
+    workflow.plan.output.actions[0].configuration.collections = [RecordCollection.voiceInputID.rawValue]
     return workflow
   }
   public var enabledTextStyleWorkflows: [WorkflowDefinition] {
@@ -145,9 +134,6 @@ public final class AppModel {
       isWorkflowEnabled(workflow) && requiresCapturedAudioForInteractiveRun(workflow)
         && VoiceTextStyle.infer(from: workflow) != .custom
     }
-  }
-  public var canRunAnyManualWorkflow: Bool {
-    enabledManualWorkflows.contains(where: canTriggerWorkflow)
   }
   public var canDeliverNextRecord: Bool {
     recordCount > 0 && permissionSnapshot.accessibility == .granted
@@ -186,7 +172,6 @@ public final class AppModel {
   let outputActionRegistry: OutputActionRegistry
   let candidateResolver: CandidateResolver
   let historyRepository: (any HistoryRepository)?
-  let runHistoryBrowser: (any RunHistoryBrowsing)?
   let runReceiptRepository: (any WorkflowRunReceiptRepository)?
   let localHistoryMaintenance: (any LocalHistoryMaintaining)?
   let diagnosticRepository: (any DiagnosticRepository)?
@@ -217,6 +202,7 @@ public final class AppModel {
     @Sendable (
       WorkflowDefinition
     ) async throws -> AuthorizedWorkflowRunContext
+  let readClipboardTextAction: @MainActor () async -> String?
   let writeClipboardTextAction: @MainActor (String) -> Void
   let deliverNextRecordAction: () -> Void
   let refreshPermissionsAction: () -> Void
@@ -301,7 +287,7 @@ public final class AppModel {
       @escaping @Sendable (WorkflowDefinition, TriggerBinding, BufferDraftInputIntent?) async throws -> Void,
     finishWorkflowAudioRunAction: @escaping @Sendable () async throws -> Void,
     verifyOpenAIConfigurationAction:
-      @escaping @Sendable (OpenAISettings, LanguageModelRole) async throws -> Void,
+      @escaping @Sendable (OpenAISettings) async throws -> Void,
     retryFailedAudioRecoveryAction:
       @escaping @Sendable (
         UUID,
@@ -324,6 +310,7 @@ public final class AppModel {
       @escaping @Sendable (
         WorkflowResolvedExecutionPlan
       ) async throws -> WorkflowExplanationReceipt,
+    readClipboardTextAction: @escaping @MainActor () async -> String? = { nil },
     writeClipboardTextAction: @escaping @MainActor (String) -> Void,
     deliverNextRecordAction: @escaping () -> Void,
     permissionSnapshot: PermissionSnapshot,
@@ -337,6 +324,7 @@ public final class AppModel {
     retryGlobalInputAction: @escaping () -> Void,
     workflowLibraryChangedAction: @escaping @MainActor () -> Void,
     voiceResourceServices: VoiceResourceServices,
+    launcher: LauncherModel,
     recordInteractionServices: RecordInteractionServices
   ) {
     self.requestGlobalInputAction = requestGlobalInputAction
@@ -401,10 +389,10 @@ public final class AppModel {
     self.sessionCoordinator = sessionCoordinator
     self.outputActionRegistry = outputActionRegistry
     self.recordWorkspace = recordWorkspace
+    self.launcher = launcher
     self.recordInteractions = recordInteractionServices
     self.candidateResolver = candidateResolver
     self.historyRepository = historyRepository
-    self.runHistoryBrowser = runHistoryBrowser
     self.history = RunHistoryModel(browser: runHistoryBrowser, workflows: self.workflowLibrary, maintenanceSleep: historyMaintenanceSleep)
     self.voice = VoiceRunModel(
       settings: settings, resources: voiceResourceServices,
@@ -413,23 +401,17 @@ public final class AppModel {
       resourceAvailabilityChanged: workflowLibraryChangedAction,
       prepareLocalSpeech: prepareLocalSpeechAction,
       releaseLocalSpeech: releaseLocalSpeechRuntimeAction,
-      stopLocalSpeech: stopLocalSpeechRuntimeAction,
-      appendEvent: { [history] in history.append($0) })
+      stopLocalSpeech: stopLocalSpeechRuntimeAction)
     self.runReceiptRepository = runReceiptRepository
     self.localHistoryMaintenance = localHistoryMaintenance
     self.diagnosticRepository = diagnosticRepository
     self.settingsStore = settingsStore
     self.vocabulary = VocabularyLibraryModel(
       settings: settings, source: vocabularyRuleSource,
-      didChange: { [workflowLibrary] bindings in
+      didChange: { [workflowLibrary] _ in
         workflowLibrary.cancelWorkflowExplanation()
-        workflowLibrary.rebuild(defaultVocabularyBindings: bindings)
+        workflowLibrary.rebuild()
         workflowLibraryChangedAction()
-      },
-      saveFailed: { [history] in
-        history.append(
-          EventFeedEntry(
-            L10n.resource("run.settingsSaveFailedRetry")))
       })
     self.workflowFileStore = workflowFileStore
     self.credentialStore = credentialStore
@@ -464,6 +446,7 @@ public final class AppModel {
       reader: corpusArchiveReader, exporter: corpusExporter,
       refresh: refreshCorpusRecordingArchiveAction, clear: clearCorpusRecordingArchiveAction)
     self.authorizeWorkflowRunAction = authorizeWorkflowRunAction
+    self.readClipboardTextAction = readClipboardTextAction
     self.writeClipboardTextAction = writeClipboardTextAction
     self.deliverNextRecordAction = deliverNextRecordAction
     self.refreshPermissionsAction = refreshPermissionsAction
@@ -479,8 +462,8 @@ public final class AppModel {
       loadSettings()
     } else {
       self.settings.isLoading = false
-      for role in LanguageModelRole.allCases {
-        self.settings.setCredentialAvailability(.inaccessible, for: role)
+      do {
+        self.settings.setCredentialAvailability(.inaccessible)
       }
       if settingsStore == nil {
         self.settings.unavailableScalarSettingKeys.formUnion(
@@ -502,43 +485,10 @@ extension AppModel {
   nonisolated static let localSpeechRecognizerID = AppSettingsCodec.localSpeechRecognizerID
   nonisolated static let sherpaOnnxRecognizerID = AppSettingsCodec.sherpaOnnxRecognizerID
   nonisolated static let sherpaStreamingRecognizerID = AppSettingsCodec.sherpaStreamingRecognizerID
-  nonisolated static let workflowOriginMetadataKey = AppSettingsCodec.workflowOriginMetadataKey
-  nonisolated static let userWorkflowOriginMetadataValue = AppSettingsCodec
-    .userWorkflowOriginMetadataValue
-  nonisolated static let workflowCatalogMetadataKey = WorkflowMetadataKey.catalog
-  nonisolated static let builtinWorkflowCatalogValue = BuiltinWorkflowRoutingValue.catalog
-  nonisolated static let triggerGestureMetadataKey = WorkflowMetadataKey.triggerGesture
-  nonisolated static let fnHoldGestureValue = BuiltinWorkflowRoutingValue.pushToTalkGesture
   nonisolated static let defaultHotkeyGesture = "control-option-shift-space"
-  nonisolated static let builtinPushToTalkOutputModeMetadataKey = WorkflowMetadataKey
-    .settingsExposeOutputMode
-  nonisolated static let builtinPushToTalkKindValue = "push-to-talk.dictation"
-  nonisolated static let builtinPushToTalkPolishKindValue = "push-to-talk.polish"
   nonisolated static let localSpeechTestWorkflowID = UUID(
     uuidString: "95DA4DD0-38BF-4AE6-AF6E-493FA77E748B"
   )!
-}
-
-extension ActionResult {
-  func localizedDescription(language: AppLanguage) -> String {
-    switch self {
-    case .injected:
-      return L10n.runText(.runActionInjected, language: language)
-    case .copiedToClipboard:
-      return L10n.runText(.runActionCopiedToClipboard, language: language)
-    case .storedRecord:
-      return L10n.runText(.runActionStoredRecord, language: language)
-    case .externalOutput(let destination):
-      return String(
-        format: L10n.runText(.runActionExternalOutputFormat, language: language),
-        destination
-      )
-    case .skipped(let reason):
-      return String(format: L10n.runText(.runActionSkippedFormat, language: language), reason)
-    case .failed(let reason):
-      return String(format: L10n.runText(.runActionFailedFormat, language: language), reason)
-    }
-  }
 }
 
 extension AppModel {
@@ -570,12 +520,6 @@ extension AppModel {
     let oldValue = self.settings.preferredSpeechEngine
     self.settings.preferredSpeechEngine = newValue
     handlePreferredSpeechEngineChange(from: oldValue)
-  }
-
-  func applyBuiltinPushToTalkOutputMode(_ newValue: BuiltinPushToTalkOutputMode) {
-    let oldValue = self.settings.builtinPushToTalkOutputMode
-    self.settings.builtinPushToTalkOutputMode = newValue
-    handleBuiltinPushToTalkOutputModeChange(from: oldValue)
   }
 
   func applyLongRecordingModeEnabled(_ newValue: Bool) {
@@ -620,9 +564,9 @@ extension AppModel {
     handleResidentSpeechBudgetConfirmationChange(from: oldValue)
   }
 
-  func applyOpenAIAPIKey(_ value: String) { applyLanguageModelAPIKey(value, for: .fast) }
-  func applyOpenAIBaseURL(_ value: String) { applyLanguageModelBaseURL(value, for: .fast) }
-  func applyOpenAIModel(_ value: String) { applyLanguageModelIdentifier(value, for: .fast) }
+  func applyOpenAIAPIKey(_ value: String) { applyLanguageModelAPIKey(value) }
+  func applyOpenAIBaseURL(_ value: String) { applyLanguageModelBaseURL(value) }
+  func applyOpenAIModel(_ value: String) { applyLanguageModelIdentifier(value) }
 
   func applyTTSModelIdentifier(_ newValue: String) {
     let oldValue = self.settings.ttsModelIdentifier
@@ -659,6 +603,8 @@ extension AppModel {
     guard hasBegunApplicationShutdown, !oldValue else { return }
     history.hasBegunApplicationShutdown = true
     corpusArchive.beginShutdown()
+    iCloudSync?.beginShutdown()
+    launcher.shutdown()
     settings.beginShutdown()
     voice.stopResourcePreparationForApplicationShutdown()
     workflowLibrary.cancelWorkflowExplanation()

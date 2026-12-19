@@ -34,7 +34,7 @@ final class SettingsPersistenceModelTests: XCTestCase {
     var changes = 0
     let model = SettingsPersistenceModel(
       store: nil, language: .english,
-      verifyOpenAIConfiguration: { _, _ in
+      verifyOpenAIConfiguration: { _ in
         await withTaskCancellationHandler {
           await gate.suspend()
         } onCancel: {
@@ -64,13 +64,13 @@ final class SettingsPersistenceModelTests: XCTestCase {
 
   func testFailedTransactionRetriesWithoutOverwritingNewerUserEdit() async throws {
     let store = UITestSettingsStore()
-    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _, _ in }, configurationChanged: {})
+    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _ in }, configurationChanged: {})
     await store.rejectNextAtomicWrite()
     model.submitAtomically(
       [
         .workflowLibrary: .init(category: .workflows) { "migrated-workflows" },
         .vocabularyLibrary: .init(category: .vocabulary) { "migrated-vocabulary" },
-      ], onFailure: {})
+      ])
     await model.writes.flush()
     XCTAssertTrue(model.hasUnsavedWrites)
     let failed = await store.activitySnapshot()
@@ -78,9 +78,8 @@ final class SettingsPersistenceModelTests: XCTestCase {
 
     model.submit(
       key: .workflowLibrary, category: .workflows, debounce: .zero,
-      operation: { try await $0.setString("user-edit", forKey: .workflowLibrary) },
-      onFailure: { XCTFail("The user edit should succeed") })
-    model.retry(onFailure: { XCTFail("The remaining migration should retry") })
+      operation: { try await $0.setString("user-edit", forKey: .workflowLibrary) })
+    model.retry()
     await model.writes.flush()
     let saved = await store.activitySnapshot()
     XCTAssertEqual(saved.storage[.workflowLibrary], "user-edit")
@@ -90,15 +89,15 @@ final class SettingsPersistenceModelTests: XCTestCase {
 
   func testFailedTransactionRetriesAllKeysInOneWrite() async throws {
     let store = UITestSettingsStore()
-    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _, _ in }, configurationChanged: {})
+    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _ in }, configurationChanged: {})
     await store.rejectNextAtomicWrite()
     model.submitAtomically(
       [
         .workflowLibrary: .init(category: .workflows) { "workflows" },
         .vocabularyLibrary: .init(category: .vocabulary) { "vocabulary" },
-      ], onFailure: {})
+      ])
     await model.writes.flush()
-    model.retry(onFailure: { XCTFail("Retry should succeed") })
+    model.retry()
     await model.writes.flush()
     let saved = await store.activitySnapshot()
     XCTAssertEqual(
@@ -113,21 +112,20 @@ final class SettingsPersistenceModelTests: XCTestCase {
 
   func testRetryCannotReplaceNewerInFlightWriteWithOldFailedSnapshot() async throws {
     let store = UITestSettingsStore()
-    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _, _ in }, configurationChanged: {})
+    let model = SettingsPersistenceModel(store: store, language: .english, verifyOpenAIConfiguration: { _ in }, configurationChanged: {})
     let gate = SettingsWriteGate()
     model.submit(
       key: .interfaceLanguage, category: .interface, debounce: .zero,
-      operation: { _ in throw UITestSettingsStoreError.requestedFailure }, onFailure: {})
+      operation: { _ in throw UITestSettingsStoreError.requestedFailure })
     await model.writes.flush()
     model.submit(
       key: .interfaceLanguage, category: .interface, debounce: .zero,
       operation: { store in
         await gate.suspend()
         try await store.setString("newest", forKey: .interfaceLanguage)
-      }, onFailure: { XCTFail("The replacement write should succeed") })
+      })
     await gate.waitUntilEntered()
-    model.retry(onFailure: { XCTFail("The failed snapshot must not be retried over a newer write") }
-    )
+    model.retry()
     await gate.resume()
     await model.writes.flush()
     let stored = try await store.string(forKey: .interfaceLanguage)

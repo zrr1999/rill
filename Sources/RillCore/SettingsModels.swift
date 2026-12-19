@@ -1,9 +1,14 @@
 import Foundation
 
 public enum AppSettingKey: String, Codable, Sendable, Equatable {
+  case iCloudSyncSettings = "icloud.sync.settings"
+  case iCloudClipboardCheckpoint = "icloud.sync.clipboard"
+  case iCloudVocabularyCheckpoint = "icloud.sync.vocabulary"
+  case iCloudRimeCheckpoint = "icloud.sync.rime"
   case inputMethodLearning = "input-method.learning"
   case contextFeatureSettings = "context.feature-settings"
   case interfaceLanguage = "ui.language"
+  case voiceSetupCompleted = "ui.voice-setup-completed"
   case selectedWorkflowID = "workflow.selected-id"
   case customWorkflows = "workflow.custom-library"
   case workflowLibrary = "workflow.library"
@@ -39,6 +44,7 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case openAIAPIKey = "provider.openai.api-key"
   case openAIBaseURL = "provider.openai.base-url"
   case openAIModel = "provider.openai.model"
+  // Retired connection identities are retained as opaque stored data; no service reads them.
   case intelligentAPIKey = "provider.intelligent.api-key"
   case intelligentBaseURL = "provider.intelligent.base-url"
   case intelligentModel = "provider.intelligent.model"
@@ -50,13 +56,16 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case privacyCloudProcessingAuthorizations = "privacy.cloud-processing-authorizations"
   case privacyHistoryPreviewMode = "privacy.history-preview-mode"
   case privacySecureInputConservativeMode = "privacy.secure-input-conservative-mode"
+  case privacyClipboardSecretHandling = "privacy.clipboard-secret-handling"
   case recordRetentionPeriod = "record.history-retention-period"
   case legacyClipboardHistoryRetentionPeriod = "clipboard.history-retention-period"
   case runHistoryRetentionPeriod = "history.run-retention-period"
   case localHistoryMaintenanceState = "history.local-maintenance-state"
   case failedAudioRecoveryEnabled = "audio.failed-recovery-enabled"
   case corpusRecordingArchiveEnabled = "audio.benchmark-archive-enabled"
+  // Retired output preference; workflow companion files own output choices.
   case builtinPushToTalkOutputMode = "workflow.builtin-push-to-talk.output-mode"
+  case launcherShortcutEnabled = "launcher.shortcut-enabled"
   case longRecordingModeEnabled = "recording.long-mode-enabled"
   case recordingDurationLimit = "recording.duration-limit"
   case legacyClipboardGlobalMode = "clipboard.global-mode"
@@ -112,39 +121,6 @@ public enum LocalSpeechAvailability: String, Sendable, Equatable {
 
   public var isAvailable: Bool {
     self == .available
-  }
-}
-
-public enum LegacyWhisperModelOption: String, Codable, CaseIterable, Identifiable, Sendable,
-  Equatable
-{
-  case automatic = ""
-  case tiny = "openai_whisper-tiny"
-  case distilLargeV3Compact = "distil-whisper_distil-large-v3_594MB"
-  case largeV320240930Compact = "openai_whisper-large-v3-v20240930_626MB"
-  case custom = "__custom__"
-
-  public var id: String { rawValue }
-
-  public var modelIdentifier: String? {
-    switch self {
-    case .automatic:
-      return nil
-    case .custom:
-      return nil
-    default:
-      return rawValue
-    }
-  }
-
-  public init(storedModelValue: String?) {
-    let trimmed = storedModelValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    switch trimmed.lowercased() {
-    case "":
-      self = .automatic
-    default:
-      self = Self(rawValue: trimmed) ?? .custom
-    }
   }
 }
 
@@ -221,15 +197,6 @@ public struct LocalSpeechModelDescriptor: Identifiable, Equatable, Sendable {
     self.approximateDownloadByteCount = approximateDownloadByteCount
     self.conservativeRuntimePeakByteCount = conservativeRuntimePeakByteCount
   }
-}
-
-public enum BuiltinPushToTalkOutputMode: String, Codable, CaseIterable, Identifiable, Sendable,
-  Equatable
-{
-  case pasteIntoApp = "inject"
-  case saveToVoiceGroup = "voice-group"
-
-  public var id: String { rawValue }
 }
 
 public struct LocalSpeechSettings: Codable, Sendable, Equatable {

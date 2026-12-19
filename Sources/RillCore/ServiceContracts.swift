@@ -225,10 +225,6 @@ public extension AudioCaptureService {
   }
 }
 
-public protocol ContextProvider: Sendable {
-  func captureContext() async -> ContextSnapshot
-}
-
 public protocol TriggerSource: Sendable {
   var id: String { get }
   var binding: TriggerBinding { get }
@@ -274,14 +270,6 @@ public protocol TracedTextTransformer: TextTransformer {
 /// transformer failure is recoverable.
 public protocol SpeechTextFallbackEligibleError: Error {
   var allowsSpeechTextFallback: Bool { get }
-}
-
-public protocol WorkflowCatalog: Sendable {
-  func manifest() -> WorkflowManifest
-}
-
-public protocol WorkflowManifestLoader: Sendable {
-  func loadManifest() throws -> WorkflowManifest
 }
 
 public protocol RunHistoryGenerationSource: Sendable {

@@ -1,3 +1,4 @@
+import RillPlatform
 @testable import RillSpeechContracts
 @testable import RillSpeech
 import Darwin
@@ -12,6 +13,54 @@ private let speechWorkerTestRequestID = UUID(
 )!
 
 final class SpeechWorkerSupervisorTests: XCTestCase {
+  func testPauseAwarePreviewBindsOnlyAnActiveAdmittedDictation() throws {
+    var workflow = try XCTUnwrap(try BuiltinWorkflowCatalog().manifest().workflows.first { $0.preservesTranscriptContent })
+    workflow.id = UUID()
+    workflow.titleKey = nil
+    let encoded = try XDGWorkflowFileStore.encode(workflow: workflow, isEnabled: true)
+    let document = try XDGWorkflowFileStore.decode(String(decoding: encoded, as: UTF8.self))
+    let id = UUID()
+    let lifetime = AudioCaptureLifetime(runID: id)
+    let model = MLXAudioModelID.qwen3ASR06BInt8.rawValue
+    var request = AudioCaptureRequest(
+      runID: id, workflow: document.workflow, options: .init(modelID: model, hints: .init(keyterms: [" Swift ", "Swift", "x,y"])),
+      audioLifetime: lifetime)
+    func start(_ request: AudioCaptureRequest) throws -> SpeechWorkerStreamStart {
+      try XCTUnwrap(SpeechWorkerStreamingPreviewService.streamStart(for: request, settings: .init(enabledModelIDs: [model])))
+    }
+    XCTAssertNil(try start(request).recognitionRunID)
+    request.options.allowsPauseSegmentation = true
+    let bound = try start(request)
+    XCTAssertEqual(bound.recognitionRunID, id)
+    XCTAssertEqual(bound.profile, .realtime)
+    XCTAssertEqual(bound.keyterms, ["Swift"])
+    var other = request
+    other.runID = UUID()
+    XCTAssertNil(try start(other).recognitionRunID)
+    for profile in ["realtime", nil] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertEqual(try start(other).recognitionRunID, id)
+    }
+    for profile in ["agent", "subtitle"] {
+      other = request
+      other.configuration.streamingProfile = profile
+      XCTAssertNil(try start(other).recognitionRunID)
+      XCTAssertTrue(try start(other).keyterms.isEmpty)
+    }
+    other = request
+    other.triggerEvent = WorkflowTriggerEvent(binding: .wakeWord, workflowID: workflow.id, sourceID: "wake-word.qwen-asr")
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.audioLifetime = nil
+    XCTAssertNil(try start(other).recognitionRunID)
+    other = request
+    other.configuration.livePreviewEnabled = false
+    XCTAssertNil(SpeechWorkerStreamingPreviewService.streamStart(for: other, settings: .init(enabledModelIDs: [model])))
+    _ = lifetime.revoke(.captureCancelled)
+    XCTAssertNil(try start(request).recognitionRunID)
+  }
+
   func testFrozenHotwordRunKeepsModelAndAutomaticLanguageDespiteNewSettings() async throws {
     let frozenModel = MLXAudioModelID.qwen3ASR06BInt8.rawValue
     let changedModel = MLXAudioModelID.qwen3ASR17BInt8.rawValue
@@ -403,7 +452,7 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
       fileURL: audioURL,
       fileOwnership: .managedTemporary
     )
-    let workflows = BuiltinWorkflowCatalog().manifest().workflows
+    let workflows = try BuiltinWorkflowCatalog().manifest().workflows
     do {
       for workflow in workflows {
         let result = try await recognizer.recognize(
@@ -707,6 +756,191 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     XCTAssertNil(activePIDAfterRelease)
   }
 
+  func testIdleRetirementDrainsQueuedRequestsAndRestartsOnDemand() async throws {
+    let gate = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: gate) }
+    let script = """
+      while IFS= read -r frame; do
+        while [ ! -f "$1" ]; do sleep 0.01; done
+        case "$frame" in
+          *'"generation":1'*) printf '%s' "$2" ;;
+          *) printf '%s' "$3" ;;
+        esac
+      done
+      """
+    let supervisor = SpeechWorkerSupervisor(
+      configuration: .init(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: [
+          "-c", script, "rill-fake", gate.path,
+          makeSuccessResponse(requestID: speechWorkerTestRequestID, generation: 1),
+          makeSuccessResponse(requestID: speechWorkerTestRequestID, generation: 3),
+        ]),
+      requestIDGenerator: { speechWorkerTestRequestID }
+    )
+    let payload = makePayload()
+    async let first = supervisor.recognize(payload, timeout: .seconds(4))
+    async let second = supervisor.recognize(payload, timeout: .seconds(4))
+    await waitUntil { await supervisor.queuedRequestCountForTesting() == 1 }
+    let queued = await supervisor.queuedRequestCountForTesting()
+    XCTAssertEqual(queued, 1)
+    let pid = try await waitForPID(supervisor)
+    try await supervisor.retireWhenIdle { true }
+    try Data().write(to: gate)
+    let completed = try await [first, second]
+    XCTAssertEqual(completed.map(\.bestText), ["worker result", "worker result"])
+    let exited = await waitUntilPIDIsGone(pid)
+    XCTAssertTrue(exited)
+    let result = try await supervisor.recognize(payload, timeout: .seconds(2))
+    XCTAssertEqual(result.bestText, "worker result")
+    let replacement = try await waitForPID(supervisor)
+    XCTAssertNotEqual(replacement, pid)
+    try await supervisor.shutdown()
+  }
+
+  func testRequestArrivingDuringIdleTerminationUsesReplacementWorker() async throws {
+    let signal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: signal) }
+    let script = """
+      IFS= read -r frame || exit 0
+      if [ -f "$1" ]; then
+        printf '%s' "$3"
+        while IFS= read -r frame; do :; done
+      else
+        trap ': > "$1"' TERM
+        printf '%s' "$2"
+        while :; do :; done
+      fi
+      """
+    let supervisor = SpeechWorkerSupervisor(
+      configuration: .init(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: [
+          "-c", script, "rill-fake", signal.path,
+          makeSuccessResponse(requestID: speechWorkerTestRequestID, generation: 1),
+          makeSuccessResponse(requestID: speechWorkerTestRequestID, generation: 3),
+        ]),
+      requestIDGenerator: { speechWorkerTestRequestID }
+    )
+    let payload = makePayload()
+    _ = try await supervisor.recognize(payload, timeout: .seconds(2))
+    async let retirement: Void = supervisor.retireWhenIdle { true }
+    await waitUntil { FileManager.default.fileExists(atPath: signal.path) }
+    let result = try await supervisor.recognize(payload, timeout: .seconds(2))
+    XCTAssertEqual(result.bestText, "worker result")
+    try await retirement
+    try await supervisor.shutdown()
+  }
+
+  func testPreviewRestartDoesNotRaceCancellationOrProcessExit() async throws {
+    for acknowledged in [false, true] {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      // Hold the old process at either side of its cancellation reply. A second
+      // start sent to that process cannot complete the replacement stream.
+      let supervisor = makeSupervisor(
+        script: """
+          IFS= read -r frame || exit 0
+          if [ -e "$1/started" ]; then
+            IFS= read -r frame || exit 0
+            cat "$1/completed"
+            while IFS= read -r frame; do :; done
+            exit 0
+          fi
+          trap ': > "$1/retiring"' TERM
+          : > "$1/started"
+          IFS= read -r frame || exit 0
+          if [ -e "$1/cancelled" ]; then cat "$1/cancelled"; fi
+          while :; do :; done
+          """,
+        response: folder.path)
+      let start = SpeechWorkerStreamStart(
+        modelID: MLXAudioModelID.qwen3ASR06BInt8.rawValue, language: nil, keyterms: [],
+        mode: .vadAndTranscription, profile: .realtime, priority: .interactive)
+      do {
+        let original = try await supervisor.startStreaming(start)
+        let oldPID = try await waitForPID(supervisor)
+        let started = folder.appendingPathComponent("started").path
+        await waitUntil { FileManager.default.fileExists(atPath: started) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        if acknowledged {
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 1, sessionID: original.id, sequence: 0,
+            body: .event(.failure(.cancelled)))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("cancelled"))
+        }
+        try original.cancel()
+        if acknowledged {
+          let retiring = folder.appendingPathComponent("retiring").path
+          await waitUntil { FileManager.default.fileExists(atPath: retiring) }
+          XCTAssertTrue(FileManager.default.fileExists(atPath: retiring))
+        }
+        let next = try await supervisor.startStreaming(start)
+        let newPID = try await waitForPID(supervisor)
+        XCTAssertNotEqual(newPID, oldPID)
+        if newPID != oldPID {
+          XCTAssertEqual(Darwin.kill(oldPID, 0), -1)
+          let reply = SpeechWorkerFrame(
+            requestID: speechWorkerTestRequestID, generation: 3, sessionID: next.id, sequence: 0,
+            body: .event(.completed(previewText: "next")))
+          try SpeechWorkerFrameCodec.encodeEventLine(reply).write(to: folder.appendingPathComponent("completed"))
+          try next.finish()
+          var events = [SpeechWorkerStreamEvent]()
+          for try await event in next.events { events.append(event) }
+          XCTAssertEqual(events, [.completed(previewText: "next")])
+        }
+      } catch {
+        try? await supervisor.shutdown()
+        throw error
+      }
+      try await supervisor.shutdown()
+    }
+  }
+
+  func testIdleRetirementRechecksResidencyAfterStreamFinishes() async throws {
+    let terminal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: terminal) }
+    let supervisor = makeSupervisor(
+      script: """
+        while IFS= read -r frame; do
+          case "$frame" in *finish*) cat "$1" ;; esac
+        done
+        """,
+      response: terminal.path
+    )
+    let source = LocalSpeechSettingsSource(initialSettings: .init(residentModelIDs: []))
+    let modelID = MLXAudioModelID.qwen3ASR06BInt8.rawValue
+    for repinned in [true, false] {
+      let stream = try await supervisor.startStreaming(
+        .init(
+          modelID: modelID, language: nil, keyterms: [], mode: .vadOnly,
+          profile: .agent, priority: .voiceActivity))
+      let pid = try await waitForPID(supervisor)
+      source.update(.init(residentModelIDs: []))
+      try await supervisor.retireWhenIdle {
+        (try? source.currentSettings().residentModelIDs.isEmpty) == true
+      }
+      if repinned { source.update(.init(residentModelIDs: [modelID])) }
+      let event = SpeechWorkerFrame(
+        requestID: speechWorkerTestRequestID, generation: 1, sessionID: stream.id, sequence: 0,
+        body: .event(.completed(previewText: "")))
+      try SpeechWorkerFrameCodec.encodeEventLine(event).write(to: terminal)
+      try stream.finish()
+      var events = [SpeechWorkerStreamEvent]()
+      for try await event in stream.events { events.append(event) }
+      XCTAssertEqual(events, [.completed(previewText: "")])
+      if repinned {
+        let activePID = await supervisor.activeProcessIdentifier()
+        XCTAssertEqual(activePID, pid)
+      } else {
+        let exited = await waitUntilPIDIsGone(pid)
+        XCTAssertTrue(exited)
+      }
+    }
+    try await supervisor.shutdown()
+  }
+
   func testShutdownJoinsInFlightReleaseAndBlocksReplacementWorker() async throws {
     let response = makeSuccessResponse(requestID: speechWorkerTestRequestID, generation: 1)
     let script = """
@@ -884,17 +1118,6 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
       throw CocoaError(.fileWriteUnknown)
     }
     return url
-  }
-
-  private func makeWorkflow() -> WorkflowDefinition {
-    WorkflowDefinition(
-      name: "Worker Adapter Test",
-      pipeline: PipelineDeclaration(
-        recognizerID: "local-speech",
-        outputActions: []
-      ),
-      ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "accent")
-    )
   }
 
   private func waitForPID(

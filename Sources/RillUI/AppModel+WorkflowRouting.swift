@@ -4,14 +4,9 @@ import RillCore
 import RillWorkflows
 import RillRecords
 import RillKnowledge
-import RillSpeech
 
 extension AppModel {
   func synchronizeWorkflowEnabledStates() { workflowLibrary.synchronizeWorkflowEnabledStates() }
-  func normalizeExclusiveWorkflowSelections() {
-    workflowLibrary.normalizeExclusiveWorkflowSelections()
-  }
-  func updateWorkflowTriggerConflicts() { workflowLibrary.updateWorkflowTriggerConflicts() }
   func triggerRequiresExclusiveBinding(_ trigger: TriggerBinding) -> Bool {
     workflowLibrary.triggerRequiresExclusiveBinding(trigger)
   }
@@ -26,19 +21,12 @@ extension AppModel {
     trigger: TriggerBinding
   ) -> WorkflowDefinition? {
     let recognizerResolution = WorkflowRecognizerResolution.localSpeech
-    let outputResolution: WorkflowOutputResolution
-    switch self.settings.builtinPushToTalkOutputMode {
-    case .pasteIntoApp:
-      outputResolution = .builtinPasteIntoApplication
-    case .saveToVoiceGroup:
-      outputResolution = .builtinSaveToVoiceGroup
-    }
+    guard let workflow = try? workflowApplyingOutputState(workflow) else { return nil }
 
     switch WorkflowExecutionPlanResolver.resolve(
       workflow,
       initiatedBy: trigger,
-      recognizer: recognizerResolution,
-      output: outputResolution
+      recognizer: recognizerResolution
     ) {
     case .resolved(let plan):
       return plan.executionWorkflow

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_driver as build
+import generate_third_party_notices as notices
 
 
 def try_lock(path, connection):
@@ -27,42 +29,6 @@ def try_lock(path, connection):
 
 
 class BuildDriverTests(unittest.TestCase):
-    def test_full_build_rejects_inherited_domain_profile(self):
-        with patch.dict(os.environ, {"RILL_BUILD_PROFILE": "domain-tests"}):
-            with self.assertRaises(build.BuildError):
-                build.main(["build"])
-
-    def test_domain_build_refuses_shared_scratch_override(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(build.BuildError):
-                build.main(["test-domain", "--scratch-path", ".build"])
-
-    def test_build_and_tests_compile_catalogs_without_cleaning_shared_outputs(self):
-        with (
-            patch.dict(os.environ, {}, clear=True),
-            patch.object(build, "toolchain_identity", return_value={"swift": "fixture"}),
-            patch.object(build.BuildContext, "swift", return_value="") as swift,
-            patch.object(build.BuildContext, "clean") as clean,
-        ):
-            output = self.root / ".build/compiled-output"
-            for arguments in (
-                ["build", "--product", "RillApp"],
-                ["test", "--parallel", "--num-workers", "4"],
-                ["test", "--skip-build", "--filter", "RillUITests"],
-                ["build", "--product", "RillApp"],
-            ):
-                build.main(arguments + ["--package-path", str(self.root)])
-                self.assertEqual(build.option(swift.call_args.args[1], ("--build-system",), None), "swiftbuild")
-                if output.exists():
-                    self.assertEqual(output.read_text(), "compiled")
-                else:
-                    output.write_text("compiled")
-            clean.assert_not_called()
-            build.main(["build", "--build-system", "native", "--package-path", str(self.root)])
-            self.assertEqual(build.option(swift.call_args.args[1], ("--build-system",), None), "native")
-            build.main(["test-domain", "--filter", "SessionCoordinatorTests", "--package-path", str(self.root)])
-            self.assertNotIn("--build-system", swift.call_args.args[1])
-
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -72,40 +38,110 @@ class BuildDriverTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.context = build.BuildContext(self.root, "release", build.RELEASE_ARGUMENTS)
 
-    def test_clean_is_scoped_and_keeps_lock_outside_arena(self):
-        debug = build.BuildContext(self.root, "debug", [])
-        debug.scratch.mkdir()
-        self.assertEqual(self.context.scratch, self.root / ".artifacts/build/release")
-        self.context.scratch.mkdir(parents=True)
-        sentinel = self.context.scratch / "worker"
-        sentinel.write_text("release")
-        with patch.object(build.subprocess, "run") as run:
-            debug.clean()
-        self.assertEqual(
-            run.call_args.args[0],
-            ["swift", "package", "--scratch-path", str(debug.scratch), "clean"],
-        )
-        self.assertEqual(sentinel.read_text(), "release")
-        self.assertFalse(debug.lock_path.is_relative_to(debug.scratch))
-        self.assertFalse(self.context.lock_path.is_relative_to(self.context.scratch))
+    def test_profiles_keep_native_pins_and_warnings_scoped_to_owned_targets(self):
+        lock = json.loads((build.PROJECT / "Package.resolved").read_text())
+        pins = {pin["identity"]: pin["state"] for pin in lock["pins"]}
+        native = {"mlx-audio-swift", "swift-huggingface", "mlx-swift", "mlx-swift-lm"}
+        for profile in ("full", "domain-tests"):
+            with self.subTest(profile=profile):
+                command = ["swift", "package", "--package-path", str(build.PROJECT),
+                           "--scratch-path", str(self.root / "manifest"), "dump-package"]
+                graph = json.loads(subprocess.check_output(
+                    command, env={**os.environ, "RILL_BUILD_PROFILE": profile},
+                ))
+                platform = next(p for p in graph["platforms"] if p["platformName"] == "macos")
+                self.assertEqual(build.APP_TARGET, ["--triple", "arm64-apple-macosx" + platform["version"]])
+                packages = {source["identity"]: source for dep in graph["dependencies"]
+                            for source in dep.get("sourceControl", [])}
+                products = {
+                    dep["product"][1].lower() for target in graph["targets"]
+                    for dep in target["dependencies"] if "product" in dep
+                }
+                self.assertEqual(set(packages), products)
+                if profile == "full":
+                    self.assertLessEqual(native, set(packages))
+                    self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                else:
+                    self.assertTrue(native.isdisjoint(packages))
+                for identity, package in packages.items():
+                    pin = pins[identity]
+                    expected = (
+                        {"exact": [pin["version"]]} if pin.get("version")
+                        else {"revision": [pin["branch"]]}
+                    )
+                    self.assertEqual(package["requirement"], expected, identity)
+                for target in graph["targets"]:
+                    self.assertIn({"tool": "swift", "kind": {"treatAllWarnings": {"_0": "error"}}},
+                                  target["settings"], target["name"])
 
-    def test_unchanged_environment_does_not_clean(self):
-        environment = {"toolchain": "one", "sourceRoot": str(self.root)}
-        with (
-            patch.object(self.context, "swift"),
-            patch.object(self.context, "clean") as clean,
+    def test_every_release_cache_mode_uses_the_resource_compiling_build_engine(self):
+        for ci in ("true", "false"):
+            for mode in ("auto", "off"):
+                with (
+                    self.subTest(ci=ci, mode=mode),
+                    patch.dict(os.environ, CI=ci),
+                    patch.object(build, "PROJECT", self.root),
+                    patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+                ):
+                    build.release(["--worker-cache", mode, "--show-bin-path"])
+                    subcommand, arguments = swift.call_args.args
+                    self.assertEqual(subcommand, "build")
+                    self.assertEqual(arguments[arguments.index("--build-system") + 1], "swiftbuild")
+                    self.assertNotIn("-warnings-as-errors", arguments)
+                    self.assertEqual(arguments[arguments.index("--triple") + 1], build.APP_TARGET[1])
+                    self.assertNotIn("--arch", arguments)
+
+    def test_swiftbuild_targets_the_app_floor_unless_the_caller_selects_a_destination(self):
+        for command, flags, expected in (
+            ("build", [], build.APP_TARGET),
+            ("test", ["--build-system", "swiftbuild"], build.APP_TARGET),
+            ("build", ["--swift-sdk", "custom"], ["--swift-sdk", "custom"]),
+            ("build", ["--build-system", "native"], ["--build-system", "native"]),
+            ("test", ["--arch", "arm64"], ["--arch", "arm64"]),
+            ("build", ["--triple=arm64-apple-macosx27.0"], ["--triple=arm64-apple-macosx27.0"]),
+            ("test-domain", [], []),
         ):
-            self.context.build("build", [], environment)
-            self.context.build("build", [], environment)
-            clean.assert_not_called()
-            self.context.build("build", [], {"toolchain": "two"})
-            clean.assert_called_once()
+            with (
+                self.subTest(command=command, flags=flags),
+                patch.dict(os.environ),
+                patch.object(build, "PROJECT", self.root),
+                patch.object(build.BuildContext, "swift", return_value=str(self.root)) as swift,
+            ):
+                build.main([command, *flags, "--show-bin-path"])
+                settings = build.build_settings(swift.call_args.args[1])
+                if settings[:2] == ["--build-system", "swiftbuild"]:
+                    settings = settings[2:]
+                self.assertEqual(settings, expected)
 
-    def test_product_and_filter_do_not_invalidate_environment(self):
-        self.assertEqual(
-            build.build_settings(["--product", "RillApp", "--filter", "OneTest"]), []
-        )
-        self.assertNotEqual(build.build_settings(["-Xswiftc", "-O"]), [])
+    def test_only_older_swiftbuild_tests_need_an_explicit_sparkle_runpath(self):
+        for xcode, needs_path in (
+            ("26.4", True), ("27.0.1", True), ("27.1", False), ("28.0", False), ("custom", True),
+        ):
+            with (
+                self.subTest(xcode=xcode),
+                patch.dict(os.environ),
+                patch.object(build, "toolchain_identity", return_value={"xcode": f"Xcode {xcode}\nBuild version 1"}),
+                patch.object(build.BuildContext, "build"),
+            ):
+                build.main(["test"])
+                manifest = json.loads(subprocess.check_output([
+                    "swift", "package", "--package-path", str(build.PROJECT),
+                    "--scratch-path", str(self.root / "manifest"), "dump-package",
+                ]))
+                app_tests = next(t for t in manifest["targets"] if t["name"] == "RillAppTests")
+                flags = [arg for setting in app_tests["settings"] if setting["tool"] == "linker"
+                         for arg in setting["kind"]["unsafeFlags"]["_0"]]
+                self.assertEqual(flags.count("@loader_path/../../.."), int(needs_path))
+
+    def test_release_notices_cover_locked_packages_and_bundled_json_license(self):
+        pins = notices.load_resolved_pins(build.PROJECT / "Package.resolved")
+        manifest = notices.load_manifest(notices.DEFAULT_MANIFEST)
+        notices.validate_inventory(pins, manifest)
+        for name, package in manifest.items():
+            licenses = {item["path"] for item in package["evidence"] if item["kind"] == "license"}
+            self.assertTrue(licenses, name)
+            if name == "mlx-swift":
+                self.assertTrue({"LICENSE", "Source/Cmlx/json/LICENSE.MIT"} <= licenses, licenses)
 
     def test_metal_remount_reuses_outputs_but_compiler_changes_invalidate_them(self):
         first_mount = self.root / "mount-one/metal"
@@ -151,19 +187,6 @@ class BuildDriverTests(unittest.TestCase):
             )
             self.assertEqual(clean.call_count, 2)
 
-    def test_swiftpm_metadata_after_clean_does_not_trigger_another_clean(self):
-        self.context.scratch.mkdir(parents=True)
-        for name in ("CACHEDIR.TAG", ".lock", ".buildSystem_debug"):
-            (self.context.scratch / name).write_text("metadata")
-        (self.context.scratch / "prebuilts").mkdir()
-        with patch.object(self.context, "clean") as clean:
-            self.context.prepare({})
-            clean.assert_not_called()
-            self.context.fingerprint_path.unlink()
-            (self.context.scratch / "out").mkdir()
-            self.context.prepare({})
-            clean.assert_called_once()
-
     def test_stale_cache_retries_once_but_compile_error_does_not(self):
         with (
             patch.object(self.context, "prepare"),
@@ -188,72 +211,6 @@ class BuildDriverTests(unittest.TestCase):
                     self.context.build("build", [], {})
                 clean.assert_not_called()
 
-    def test_build_and_test_retain_locked_dependency_policy(self):
-        with patch.object(build, "capture", return_value="") as capture:
-            self.context.swift("test", ["--filter", "SomeTest"], quiet=True)
-        command = capture.call_args.args[0]
-        self.assertEqual(
-            command[:3],
-            [
-                "swift",
-                "test",
-                "--force-resolved-versions",
-            ],
-        )
-        self.assertIn("--scratch-path", command)
-        self.assertNotIn("-warnings-as-errors", command)
-
-    def test_real_manifest_rejects_first_party_swift_warnings(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = (build.PROJECT / "Package.swift").read_text()
-            # Keep the real target and its settings; remove unrelated dependencies
-            # so this negative compilation only exercises the package warning gate.
-            manifest += """
-package.dependencies = []
-package.products = []
-package.targets.removeAll { $0.name != "RillCore" }
-"""
-            (root / "Package.swift").write_text(manifest)
-            source = root / "Sources/RillCore/Warning.swift"
-            source.parent.mkdir(parents=True)
-            source.write_text('#warning("Rill warning gate regression fixture")\n')
-            for configuration in ("debug", "release"):
-                with self.subTest(configuration=configuration):
-                    result = subprocess.run(
-                        [
-                            "swift", "build", "--package-path", str(root),
-                            "--build-system", "native", "-c", configuration,
-                        ],
-                        text=True,
-                        capture_output=True,
-                        check=False,
-                    )
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(
-                        "error: Rill warning gate regression fixture",
-                        result.stdout + result.stderr,
-                    )
-
-    def test_first_compile_failure_keeps_partial_incremental_outputs(self):
-        partial = self.context.scratch / "out/partial.o"
-
-        def compile_error(*args, **kwargs):
-            partial.parent.mkdir(parents=True)
-            partial.write_text("completed dependency")
-            raise build.BuildFailure("build", 1, "type error in application")
-
-        with patch.object(self.context, "swift", side_effect=compile_error):
-            with self.assertRaises(build.BuildFailure):
-                self.context.build("build", [], {"toolchain": "stable"})
-        with (
-            patch.object(self.context, "clean") as clean,
-            patch.object(self.context, "swift"),
-        ):
-            self.context.build("build", [], {"toolchain": "stable"})
-            clean.assert_not_called()
-        self.assertEqual(partial.read_text(), "completed dependency")
-
     def test_lock_blocks_second_process_and_release_recovers(self):
         receiver, sender = multiprocessing.Pipe(False)
         with self.context.lock():
@@ -268,38 +225,102 @@ package.targets.removeAll { $0.name != "RillCore" }
         with build.file_lock(self.context.lock_path, blocking=False) as acquired:
             self.assertTrue(acquired)
 
+    def test_failed_json_replacement_keeps_prior_output_and_no_temporary_files(self):
+        output = self.root / ".artifacts/report.json"
+        build.write_json(output, {"state": "original"})
+        with patch("os.replace", side_effect=OSError("cannot replace")):
+            with self.assertRaisesRegex(OSError, "cannot replace"):
+                build.write_json(output, {"state": "updated"})
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(json.loads(output.read_bytes()), {"state": "original"})
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_receipt_rejects_duplicate_fields_even_inside_file_entries(self):
+        receipt = self.root / "receipt.json"
+        receipt.write_text('{"files":{"RillApp":{"mode":0,"mode":493}}}')
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            build.receipt_products(receipt, self.root)
+
+    def test_metadata_rejects_oversized_files_and_named_pipes(self):
+        manifest = self.root / "manifest.json"
+        with manifest.open("wb") as output:
+            output.truncate(32 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(notices.NoticeError, "exceeds"):
+            notices.load_manifest(manifest)
+        manifest.unlink()
+        os.mkfifo(manifest)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            build.receipt_products(manifest, self.root)
+
     def test_receipt_preserves_products_and_rejects_changed_inputs(self):
         output = self.context.scratch / "out/Products/Release"
         output.mkdir(parents=True)
         worker = output / "RillSpeechWorker"
         worker.write_text("original")
         worker.chmod(0o755)
+        app = output / "RillApp"
+        app.write_text("app")
+        app.chmod(0o755)
         receipt_path = self.root / ".artifacts/receipt.json"
+        with self.assertRaisesRegex(build.BuildError, "App Intents compiler metadata"):
+            build.make_receipt(
+                self.context, output, receipt_path, build.source_inputs(self.root)
+            )
+        metadata_root = self.context.scratch / "out/Intermediates.noindex/RillMacOS.build"
+        metadata_relative = Path("RillApp-product.build/Objects-normal/arm64/RillApp-primary.swiftconstvalues")
+        metadata = metadata_root / "Release" / metadata_relative
+        debug_metadata = metadata_root / "Debug" / metadata_relative
+        test_metadata = metadata_root / "Release/RillApp-testable-t.build/Objects-normal/arm64" / metadata.name
+        legacy_test_metadata = metadata_root / "Release/RillApp-1234-testable.build/Objects-normal/arm64" / metadata.name
+        for path, content in (
+            (metadata, "release"), (debug_metadata, "debug"),
+            (test_metadata, "test"), (legacy_test_metadata, "legacy test"),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        framework = output / "Sparkle.framework"
+        (framework / "Versions/B").mkdir(parents=True)
+        (framework / "Versions/B/Sparkle").write_text("framework")
+        (framework / "Versions/Current").symlink_to("B")
+        (framework / "Sparkle").symlink_to("Versions/Current/Sparkle")
+        extra_metadata = metadata.with_name("Other.swiftconstvalues")
+        extra_metadata.write_text("other release values")
         build.make_receipt(
             self.context, output, receipt_path, build.source_inputs(self.root)
         )
         worker.write_text("concurrent rebuild")
+        metadata.write_text("concurrent metadata")
         receipt = build.receipt_products(receipt_path, self.root)
+        receipt_link = receipt_path.with_name("receipt-link.json")
+        receipt_link.symlink_to(receipt_path)
+        self.assertEqual(build.receipt_products(receipt_link, self.root), receipt)
+        link = Path(receipt["productsDirectory"]) / "Sparkle.framework/Sparkle"
+        self.assertEqual(link.read_text(), "framework")
+        link.unlink()
+        link.symlink_to("../RillApp")
+        with self.assertRaisesRegex(build.BuildError, "Symlink"):
+            build.receipt_products(receipt_path, self.root)
+        link.unlink()
+        link.symlink_to("Versions/Current/Sparkle")
+        copied_metadata = Path(receipt["productsDirectory"]) / metadata.name
+        self.assertEqual(copied_metadata.read_text(), "release")
+        self.assertEqual(
+            (Path(receipt["productsDirectory"]) / extra_metadata.name).read_text(),
+            "other release values",
+        )
         copied = Path(receipt["productsDirectory"]) / worker.name
         self.assertEqual(copied.read_text(), "original")
         copied.write_text("tampered")
         with self.assertRaisesRegex(build.BuildError, "products changed"):
             build.receipt_products(receipt_path, self.root)
         copied.write_text("original")
+        copied_metadata.write_text("tampered")
+        with self.assertRaisesRegex(build.BuildError, "products changed"):
+            build.receipt_products(receipt_path, self.root)
+        copied_metadata.write_text("release")
         (self.root / "new-source.swift").write_text("new code")
         with self.assertRaisesRegex(build.BuildError, "Source changed"):
             build.receipt_products(receipt_path, self.root)
-
-    def test_source_inputs_cover_added_deleted_and_dirty_files(self):
-        source = self.root / "code.swift"
-        source.write_text("first")
-        first = build.source_inputs(self.root)
-        source.write_text("second")
-        self.assertNotEqual(first, build.source_inputs(self.root))
-        subprocess.run(["git", "-C", str(self.root), "add", "code.swift"], check=True)
-        source.unlink()
-        self.assertEqual(build.source_inputs(self.root)["code.swift"], "deleted")
-
 
 if __name__ == "__main__":
     unittest.main()

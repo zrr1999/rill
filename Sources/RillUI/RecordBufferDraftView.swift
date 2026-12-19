@@ -5,7 +5,6 @@ public struct RecordBufferDraftView: View {
   @Bindable private var model: RecordBufferDraftModel
   @Bindable private var voice: VoiceRunModel
   @Bindable private var settings: SettingsPersistenceModel
-  private let setVoiceCollection: (Bool) -> Void
   private let setClipboardCollection: (Bool) -> Void
   private let onFinishEditing: () -> Void
   private let copyText: (String) -> Void
@@ -16,6 +15,9 @@ public struct RecordBufferDraftView: View {
   @State private var showsCollectionControls = false
   @State private var showsDetails = false
   @State private var showsFailure = false
+  @State private var copyFeedback: UUID?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var sendFeedback = 0
 
   public init(model: AppModel, onFinishEditing: @escaping () -> Void = {}) {
     self.model = model.recordWorkspace.buffers.editor
@@ -23,9 +25,6 @@ public struct RecordBufferDraftView: View {
     self.settings = model.settings
     self.onFinishEditing = onFinishEditing
     copyText = { [weak model] in model?.copyTextToClipboard($0) }
-    setVoiceCollection = { [weak model] enabled in
-      model?.setBuiltinPushToTalkOutputMode(enabled ? .saveToVoiceGroup : .pasteIntoApp)
-    }
     setClipboardCollection = { [weak model] enabled in
       model?.setSystemClipboardCaptureEnabled(enabled)
     }
@@ -88,13 +87,14 @@ public struct RecordBufferDraftView: View {
       HStack(spacing: RecordPanelAppearance.paneInset) {
         VStack(spacing: 9) {
           HStack(spacing: 4) {
-            Text(panelText(.draftList)).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(panelText(.draftList)).font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button {
               model.newItem()
             } label: {
               Label(panelText(.newItem), systemImage: RillSystemSymbol.plus.rawValue)
-                .font(.system(size: 11))
+                .font(.caption)
+                .frame(minHeight: 28).contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
             .help(panelText(.newDraft))
@@ -117,17 +117,17 @@ public struct RecordBufferDraftView: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
             .foregroundStyle(.secondary)
             .accessibilityLabel(panelText(.draftOptions))
-          }.controlSize(.small).frame(height: 25).padding(.horizontal, 13).padding(.top, 10)
+          }.controlSize(.small).frame(minHeight: 28).padding(.horizontal, 13).padding(.top, 10)
           HStack(spacing: 5) {
             Image(systemName: RillSystemSymbol.magnifyingglass.rawValue)
-              .font(.system(size: 12)).foregroundStyle(.secondary)
+              .font(.callout).foregroundStyle(.secondary)
             TextField(panelText(.searchDrafts), text: $query)
-              .textFieldStyle(.plain).font(.system(size: 12))
+              .textFieldStyle(.plain).font(.callout)
               .accessibilityIdentifier("record-buffer.search")
           }
           .padding(.horizontal, 8).recordPanelSearchSurface().padding(.horizontal, 9)
-          itemList
-        }.frame(width: RecordPanelAppearance.sidebarWidth)
+          BufferDraftList(model: model, language: language, query: query)
+        }.rillScaledWidth(RecordPanelAppearance.sidebarWidth, minimum: 180, maximum: 240)
           .rillGlass(in: RecordPanelAppearance.paneShape)
         editor.frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(RecordPanelAppearance.paper)
@@ -152,43 +152,60 @@ public struct RecordBufferDraftView: View {
           model.targetName.map { text(.sendTo) + $0 }
             ?? panelText(.sendWhenReady)
         )
-        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        .truncationMode(.middle)
+        .help(model.targetName.map { text(.sendTo) + $0 } ?? panelText(.sendWhenReady))
       }
-      Spacer(minLength: 0)
+      Spacer(minLength: RillSpacing.row)
       Button(panelText(.doneEditing), action: onFinishEditing)
         .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
-        .frame(width: 88, height: 32)
+        .fixedSize(horizontal: true, vertical: false).frame(minHeight: 32)
         .disabled(model.session == nil || model.session?.hasMarkedText == true)
         .accessibilityIdentifier("record-buffer.finish-editing")
-      Button(panelText(.copy)) { if let session = model.session { copyText(session.text) } }
-        .buttonStyle(.glass).buttonBorderShape(.capsule).buttonSizing(.flexible)
-        .frame(width: 60, height: 32)
-        .disabled(model.session?.text.isEmpty != false || model.isBusy || model.session?.hasMarkedText == true)
-        .accessibilityIdentifier("record-buffer.copy")
-      Button(panelText(.send), action: model.send)
-        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).buttonSizing(.flexible)
-        .tint(.accentColor).frame(width: 84, height: 32)
-        .disabled(model.selectedID == nil || model.isBusy || model.session?.hasMarkedText == true)
-        .help(text(.returnSendsWhileEditingReturn))
-        .accessibilityIdentifier("record-buffer.send")
+      Button {
+        guard let session = model.session else { return }
+        copyFeedback = UUID()
+        copyText(session.text)
+      } label: {
+        HStack(spacing: RillSpacing.compact) {
+          if copyFeedback != nil {
+            Image(systemName: RillSystemSymbol.checkmark.rawValue)
+              .symbolEffect(.bounce, value: copyFeedback)
+              .symbolEffectsRemoved(reduceMotion)
+          }
+          Text(copyFeedback == nil ? panelText(.copy) : L10n.presentation(.copied, language: language))
+        }
+      }
+      .buttonStyle(.glass).buttonBorderShape(.capsule)
+      .fixedSize(horizontal: true, vertical: false)
+      .disabled(model.session?.text.isEmpty != false || model.isBusy || model.session?.hasMarkedText == true)
+      .sensoryFeedback(.success, trigger: copyFeedback)
+      .accessibilityLabel(copyFeedback == nil ? panelText(.copy) : L10n.presentation(.copied, language: language))
+      .accessibilityIdentifier("record-buffer.copy")
+      .task(id: copyFeedback) {
+        guard copyFeedback != nil else { return }
+        do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+        copyFeedback = nil
+      }
+      Button(panelText(.send)) {
+        sendFeedback &+= 1
+        model.send()
+      }
+      .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+      .fixedSize(horizontal: true, vertical: false)
+      .disabled(model.selectedID == nil || model.isBusy || model.session?.hasMarkedText == true)
+      .sensoryFeedback(.impact, trigger: sendFeedback)
+      .help(text(.returnSendsWhileEditingReturn))
+      .accessibilityIdentifier("record-buffer.send")
     }
-    .font(.system(size: 12)).controlSize(.large)
-    .padding(.horizontal, 15).frame(height: 56)
+    .font(.callout).controlSize(.large)
+    .padding(.horizontal, 15).frame(minHeight: 56)
     .accessibilityIdentifier("record-buffer.actions")
   }
 
   private var collectionControls: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 24) {
-        Toggle(
-          text(.collectVoiceInDrafts),
-          isOn: Binding(
-            get: { settings.builtinPushToTalkOutputMode == .saveToVoiceGroup },
-            set: { setVoiceCollection($0) })
-        )
-        .disabled(!settings.canMutateScalarSettings(in: .input))
-        .help(text(.whenOffFnDictationTypes))
-        .accessibilityIdentifier("record-buffer.collect-voice")
         Toggle(
           text(.collectClipboardInDrafts),
           isOn: Binding(
@@ -207,93 +224,49 @@ public struct RecordBufferDraftView: View {
     .padding(.horizontal, 14).padding(.bottom, 12)
   }
 
-  private var itemList: some View {
-    List(selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
-      ForEach(model.buffers) { summary in
-        let entries = visibleItems.filter { $0.id.bufferID == summary.id }
-        if !entries.isEmpty {
-          ForEach(summary.buffer.policy == .stack ? entries.reversed() : entries) { item in
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.state == .preparing ? text(.recognizing) : preview(item))
-                .font(.system(size: 12, weight: .medium)).lineLimit(1)
-              Text(
-                bufferName(summary.buffer) + " · "
-                  + (item.suggestionCount > 0
-                    ? text(.resultToReview)
-                    : item.hasEdits
-                      ? text(.edited)
-                      : item.state != .ready ? text(.inProgress) : policyName(summary.buffer.policy))
-                  + (summary.buffer.isEnabled ? "" : text(.disabledSuffix))
-              )
-              .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
-            .padding(.vertical, 5)
-            .tag(item.id)
-            .listRowSeparator(.hidden)
-          }
-        }
-      }
-    }
-    .listStyle(.inset)
-    .scrollContentBackground(.hidden)
-    .onKeyPress(.return) {
-      model.send()
-      return .handled
-    }
-    .disabled(model.isBusy || model.session?.hasMarkedText == true)
-    .overlay {
-      if visibleItems.isEmpty {
-        Text(
-          query.isEmpty
-            ? text(.createADraftOrCollect)
-            : panelText(.noMatchingDrafts)
-        )
-        .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-      }
-    }
-  }
-
-  private var visibleItems: [BufferItemSummary] {
-    query.isEmpty ? model.items : model.items.filter { preview($0).localizedStandardContains(query) }
-  }
-
   @ViewBuilder private var editor: some View {
     if let session = model.session {
       VStack(alignment: .leading, spacing: 0) {
         HStack(alignment: .top, spacing: 12) {
           VStack(alignment: .leading, spacing: 4) {
-            Text(text(.editText)).font(.system(size: 17, weight: .medium)).lineLimit(1)
+            Text(text(.editText)).font(.title3.weight(.medium)).lineLimit(1)
             Text(
               model.buffers.first(where: { $0.id == session.entryID.bufferID }).map {
-                bufferName($0.buffer) + " · " + policyName($0.buffer.policy)
+                L10n.bufferName($0.buffer, language: language) + " · " + text($0.buffer.policy.draftLabel)
               } ?? panelText(.drafts)
             )
-            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer(minLength: 0)
           Button(action: model.dictateHere) {
             Label(text(.dictateHere), systemImage: RillSystemSymbol.micBadgePlus.rawValue)
-              .font(.system(size: 11))
+              .font(.caption)
+              .frame(minHeight: 28).contentShape(Rectangle())
           }
-          .buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 4)
+          .buttonStyle(.plain).foregroundStyle(.secondary)
           .disabled(model.isBusy || voice.isRunning || session.hasMarkedText)
         }.padding(.horizontal, 22).padding(.top, 18).frame(height: 72, alignment: .top)
         BufferDraftTextEditor(
           model: model, session: session,
           accessibilityLabel: text(.pendingText)
         )
+        .task(id: session.text) { await session.updateSummary() }
         .id(session.id)
         .frame(minHeight: 48)
         HStack {
           saveState(session)
           Spacer(minLength: 8)
-          Text(L10n.recordPanelCharacterCount(session.text.count, language: language))
-            .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-          Button(session.saved.suggestions.isEmpty ? panelText(.reviewEdits) : panelText(.reviewResults)) {
+          if let summary = session.summary {
+            Text(L10n.recordPanelCharacterCount(summary.characterCount, language: language))
+              .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }
+          Button {
             model.showsChanges = true
             showsDetails = true
-          }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+          } label: {
+            Text(session.saved.suggestions.isEmpty ? panelText(.reviewEdits) : panelText(.reviewResults))
+              .frame(minHeight: 28).contentShape(Rectangle())
+          }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
         }.padding(.horizontal, 22).frame(height: 36)
       }
     } else {
@@ -314,7 +287,7 @@ public struct RecordBufferDraftView: View {
         model.isSaving
           ? text(.saving)
           : session.hasUnsavedChanges ? text(.unsaved) : text(.saved))
-    }.font(.system(size: 11)).foregroundStyle(.secondary)
+    }.font(.caption).foregroundStyle(.secondary)
   }
 
   @ViewBuilder private func failureActions(_ failure: RecordBufferDraftModel.Failure) -> some View {
@@ -371,22 +344,6 @@ public struct RecordBufferDraftView: View {
     }
   }
 
-  private func bufferName(_ buffer: RecordBuffer) -> String {
-    L10n.bufferName(buffer, language: language)
-  }
-  private func preview(_ item: BufferItemSummary) -> String {
-    let preview =
-      model.session?.entryID == item.id
-      ? RecordTextFormatting.previewText(model.session?.text ?? "", limit: 160) : item.preview
-    return preview.isEmpty ? text(.emptyDraft) : preview
-  }
-  private func policyName(_ policy: RecordBuffer.Policy) -> String {
-    switch policy {
-    case .stack: text(.stack)
-    case .queue: text(.queue)
-    case .set: text(.reusable)
-    }
-  }
   private func failureText(_ failure: RecordBufferDraftModel.Failure) -> String {
     switch failure {
     case .capacity: text(.theDraftExceedsTheLocal)
@@ -395,6 +352,110 @@ public struct RecordBufferDraftView: View {
     case .saving: text(.editsAreNotSavedRetry)
     case .changed: text(.theItemChangedYourEdits)
     case .recording: text(.couldNotStartRecordingCheck)
+    }
+  }
+}
+
+private struct BufferDraftList: View {
+  let model: RecordBufferDraftModel
+  let language: AppLanguage
+  let query: String
+  @State private var searchResult: (listingID: UUID, items: [BufferItemSummary])?
+
+  private func text(_ key: SurfaceText) -> String { L10n.surface(key, language: language) }
+
+  var body: some View {
+    let listing = model.listing
+    let session = model.session
+    let filter = BufferDraftFilter(
+      listingID: listing.id, query: query, editingID: session?.entryID,
+      livePreview: query.isEmpty ? nil : session?.summary?.preview, emptyTitle: text(.emptyDraft))
+    // Keep the last result visible while typing, but never expose removed items.
+    let items =
+      query.isEmpty || searchResult == nil
+      ? listing.displayItems : (searchResult?.listingID == listing.id ? searchResult?.items : nil)
+    return BufferDraftRows(model: model, items: items ?? [], language: language)
+      .onKeyPress(.return) {
+        model.send()
+        return .handled
+      }
+      .disabled(model.isBusy || session?.hasMarkedText == true)
+      .overlay {
+        if items?.isEmpty == true {
+          Text(
+            query.isEmpty
+              ? text(.createADraftOrCollect)
+              : L10n.recordPanel(.noMatchingDrafts, language: language)
+          )
+          .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+        }
+      }
+      .task(id: filter) {
+        guard !filter.query.isEmpty else {
+          searchResult = nil
+          return
+        }
+        guard let matches = try? await filter.matches(in: listing), !Task.isCancelled else { return }
+        searchResult = (listing.id, matches)
+      }
+  }
+}
+
+private struct BufferDraftRows: View {
+  let model: RecordBufferDraftModel
+  let items: [BufferItemSummary]
+  let language: AppLanguage
+
+  var body: some View {
+    Table(items, selection: Binding(get: { model.selectedID }, set: { if let id = $0 { model.select(id) } })) {
+      TableColumn(L10n.recordPanel(.draftList, language: language)) { item in
+        BufferDraftRow(item: item, model: model, language: language)
+      }
+    }
+    .tableColumnHeaders(.hidden)
+    .tableStyle(.inset(alternatesRowBackgrounds: false))
+    .scrollContentBackground(.hidden)
+  }
+}
+
+// Keep a fixed row per ID and observe the live preview only in the edited row.
+private struct BufferDraftRow: View {
+  let item: BufferItemSummary
+  let model: RecordBufferDraftModel
+  let language: AppLanguage
+
+  private func text(_ key: SurfaceText) -> String { L10n.surface(key, language: language) }
+
+  var body: some View {
+    if let buffer = model.buffers.first(where: { $0.id == item.id.bufferID })?.buffer {
+      let session = model.session
+      let preview = item.id == session?.entryID ? session?.summary?.preview : nil
+      VStack(alignment: .leading, spacing: 5) {
+        Text(item.state == .preparing ? text(.recognizing) : item.draftTitle(livePreview: preview, emptyTitle: text(.emptyDraft)))
+          .font(.callout.weight(.medium)).lineLimit(1)
+        Text(
+          L10n.bufferName(buffer, language: language) + " · "
+            + (item.suggestionCount > 0
+              ? text(.resultToReview)
+              : item.hasEdits
+                ? text(.edited)
+                : item.state != .ready ? text(.inProgress) : text(buffer.policy.draftLabel))
+            + (buffer.isEnabled ? "" : text(.disabledSuffix))
+        )
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
+      .padding(.vertical, 5)
+    }
+  }
+}
+
+private extension RecordBuffer.Policy {
+  var draftLabel: SurfaceText {
+    switch self {
+    case .stack: .stack
+    case .queue: .queue
+    case .set: .reusable
     }
   }
 }

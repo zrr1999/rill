@@ -18,363 +18,6 @@
         }
       }
     },
-    "AppModel.Events.An.output.action.failed.Open.Diagnostics.for.a.safe.summary.then.retry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An output action failed. Open Diagnostics for a safe summary, then retry."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一个输出动作失败。请在诊断中查看安全摘要后重试。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.An.output.action.was.skipped.Review.the.workflow.then.retry.if.needed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An output action was skipped. Review the workflow, then retry if needed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一个输出动作已跳过。请检查工作流，必要时重试。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.External.output.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "External output completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "外部输出已完成。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Failure.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failure: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "失败："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Failure.summary.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failure summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "失败摘要："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Recognition.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recognition completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "识别已完成。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Recognition.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recognition: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "识别结果："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Recognition.summary.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recognition summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "识别摘要："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Resolution.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resolution completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "消歧已完成。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Resolution.completed.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resolution completed: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "消歧完成："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Resolution.summary.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resolution summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "消歧摘要："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Run.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流已完成。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Run.completed.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run completed: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流完成："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Run.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run failed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流失败。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Run.result.summary.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run result summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行结果摘要："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Text.transformation.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text transformation completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本处理已完成。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Text.was.copied.to.the.clipboard": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text was copied to the clipboard."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本已复制到剪贴板。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Text.was.inserted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text was inserted."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本已输入。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Text.was.stored.as.a.record": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text was stored as a record."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本已存为记录。"
-          }
-        }
-      }
-    },
-    "AppModel.Events.Transformation.applied.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transformation applied: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本处理完成："
-          }
-        }
-      }
-    },
-    "AppModel.Events.Transformation.summary.prefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transformation summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本处理摘要："
-          }
-        }
-      }
-    },
     "AppModel.HistoryMaintenance.Cleanup.completed.but.its.pending.marker.could.not.be.removed.Retry.cleanup": {
       "extractionState": "manual",
       "localizations": {
@@ -494,23 +137,6 @@
         }
       }
     },
-    "AppModel.SettingsPersistence.Custom.workflows.could.not.be.loaded.and.were.ignored": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom workflows could not be loaded and were ignored."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义工作流无法加载，已忽略。"
-          }
-        }
-      }
-    },
     "AppModel.SettingsPersistence.Downloaded.local.model.metadata.could.not.be.loaded.Rill.will.not.overwrite.it.until": {
       "extractionState": "manual",
       "localizations": {
@@ -528,40 +154,6 @@
         }
       }
     },
-    "AppModel.SettingsPersistence.Downloaded.model.metadata.could.not.be.loaded.and.was.ignored": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloaded model metadata could not be loaded and was ignored."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已下载模型的元数据无法加载，已忽略。"
-          }
-        }
-      }
-    },
-    "AppModel.SettingsPersistence.One.or.more.stored.settings.could.not.be.read.Affected.features.remain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "One or more stored settings could not be read. Affected features remain unavailable or use safe defaults."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一个或多个已保存设置无法读取；受影响功能保持不可用或使用安全默认值。"
-          }
-        }
-      }
-    },
     "AppModel.SettingsPersistence.Saved.speech.provider.settings.are.unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -575,23 +167,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已保存的语音服务设置不可用。"
-          }
-        }
-      }
-    },
-    "AppModel.SettingsPersistence.The.LLM.Provider.credential.could.not.be.read.from.secure.storage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The LLM Provider credential could not be read from secure storage."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法从安全存储读取 LLM Provider 凭据。"
           }
         }
       }
@@ -626,40 +201,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法加载已保存的工作流库。为保护现有数据，编辑保持停用。请修复存储后重试。"
-          }
-        }
-      }
-    },
-    "AppModel.SettingsPersistence.Vocabulary.rules.could.not.be.loaded.and.were.ignored": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vocabulary rules could not be loaded and were ignored."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "词汇规则无法加载，已忽略。"
-          }
-        }
-      }
-    },
-    "AppModel.SettingsPersistence.Workflow.enabled.states.could.not.be.loaded.and.were.ignored": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow enabled states could not be loaded and were ignored."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流启用状态无法加载，已忽略。"
           }
         }
       }
@@ -1146,13 +687,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This workflow declares an invalid event type and remains disabled."
+            "value": "This workflow declaration is invalid and remains disabled."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此工作流声明了无效事件类型，已保持停用。"
+            "value": "工作流声明无效，当前保持停用。"
           }
         }
       }
@@ -1378,57 +919,6 @@
         }
       }
     },
-    "L10n.Append.to.Obsidian.Markdown": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Append to Obsidian/Markdown"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "追加到 Obsidian/Markdown"
-          }
-        }
-      }
-    },
-    "L10n.Automatic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动"
-          }
-        }
-      }
-    },
-    "L10n.Best.Quality.Large.v3": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Best Quality — Large v3"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最佳质量 — Large v3"
-          }
-        }
-      }
-    },
     "L10n.Copy.to.Clipboard": {
       "extractionState": "manual",
       "localizations": {
@@ -1446,23 +936,6 @@
         }
       }
     },
-    "L10n.Custom": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义"
-          }
-        }
-      }
-    },
     "L10n.Disabled": {
       "extractionState": "manual",
       "localizations": {
@@ -1476,40 +949,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "禁用"
-          }
-        }
-      }
-    },
-    "L10n.English.Only.Distilled.Large.v3": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "English Only — Distilled Large v3"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅英语 — Distilled Large v3"
-          }
-        }
-      }
-    },
-    "L10n.Fast.Tiny": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fast — Tiny"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快速 — Tiny"
           }
         }
       }
@@ -1544,40 +983,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "规则"
-          }
-        }
-      }
-    },
-    "L10n.Local.Speech": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Speech"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地识别"
-          }
-        }
-      }
-    },
-    "L10n.Local.Streaming.Speech": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Streaming Speech"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地流式识别"
           }
         }
       }
@@ -1735,23 +1140,6 @@
         }
       }
     },
-    "L10n.Paste.into.Active.App": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paste into Active App"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输入到当前应用"
-          }
-        }
-      }
-    },
     "L10n.Paste.into.App": {
       "extractionState": "manual",
       "localizations": {
@@ -1803,70 +1191,19 @@
         }
       }
     },
-    "L10n.Run.macOS.Shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run macOS Shortcut"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行 macOS 快捷指令"
-          }
-        }
-      }
-    },
-    "L10n.Save.to.Clipboard.Queue": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Clipboard Queue"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存到剪贴板队列"
-          }
-        }
-      }
-    },
     "L10n.Save.to.Queue": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save to Queue"
+            "value": "Save Record"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "保存到队列"
-          }
-        }
-      }
-    },
-    "L10n.Speak.Only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speak Only"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅朗读"
+            "value": "保存记录"
           }
         }
       }
@@ -2109,6 +1446,57 @@
         }
       }
     },
+    "Localization.CloudPrivacy.Startup.AskWhenRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask When Recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录音时再问"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Remember": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you allow and remember, Rill won’t ask again for this workflow and service configuration. You can revoke access in Settings > Privacy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择“允许并记住”后，工作流和服务配置不变时不会再询问。你可以在“设置 > 隐私”中撤销授权。"
+          }
+        }
+      }
+    },
+    "Localization.CloudPrivacy.Startup.Transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you use Fn with “%1$@”, Rill transcribes audio on this Mac and sends the transcript to %2$@ for processing. Nothing is sent now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Fn 使用“%1$@”时，Rill 会在本机转写录音，再将转写文本发送到 %2$@ 处理。现在不会发送任何内容。"
+          }
+        }
+      }
+    },
     "Localization.CloudPrivacy.The.workflow.requested.cloud.processing.but.its.cloud.destination.could.not.be.classified.Cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -2296,57 +1684,6 @@
         }
       }
     },
-    "Localization.ExternalOutput.Atomically.appends.to.an.Obsidian.compatible.note.in.an.existing.folder.Linked.paths.and": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Atomically appends to an Obsidian-compatible note in an existing folder. Linked paths and files over 64 MiB are rejected."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原子追加到现有文件夹中的 Obsidian 兼容笔记；拒绝链接路径和超过 64 MiB 的文件。"
-          }
-        }
-      }
-    },
-    "Localization.ExternalOutput.Runs.a.macOS.Shortcut.and.passes.the.final.text.as.input": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Runs a macOS Shortcut and passes the final text as input."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行 macOS 快捷指令，并把最终文本作为输入。"
-          }
-        }
-      }
-    },
-    "Localization.ExternalOutput.Webhook.output.is.unavailable.until.its.endpoint.and.headers.use.secure.storage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Webhook output is unavailable until its endpoint and headers use secure storage."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Webhook 端点和请求头迁入安全存储前，此输出不可用。"
-          }
-        }
-      }
-    },
     "Localization.HistoryRun.Cancelled": {
       "extractionState": "manual",
       "localizations": {
@@ -2411,23 +1748,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "失败"
-          }
-        }
-      }
-    },
-    "Localization.HistoryRun.Partially.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Partially completed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "部分完成"
           }
         }
       }
@@ -2523,13 +1843,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "API Providers"
+            "value": "Decision Service"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "API 服务"
+            "value": "Decision 服务"
           }
         }
       }
@@ -2540,13 +1860,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add a classification key in Settings → Voice & Models → API Providers."
+            "value": "Add a classification key in Settings → Model services → Classification & Scoring."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在设置 → 语音与模型 → API 服务中配置 分类模型 Key。"
+            "value": "请在设置 → 模型服务 → 分类与评分中配置分类模型密钥。"
           }
         }
       }
@@ -3248,40 +2568,6 @@
         }
       }
     },
-    "Localization.Selects.this.item.Press.Return.to.paste.it": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selects this item. Press Return to paste it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择这个条目；按 Return 键可粘贴。"
-          }
-        }
-      }
-    },
-    "Localization.Selects.this.item.and.opens.its.details": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selects this item and opens its details."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择这个条目并打开其详情。"
-          }
-        }
-      }
-    },
     "Localization.WorkflowExplanation.Input.availability.unclassified": {
       "extractionState": "manual",
       "localizations": {
@@ -3492,13 +2778,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When enabled, Smart Cleanup sends the transcript and rewrite instructions to the selected classification provider first. If clearly ready, the text is saved and delivered without an LLM rewrite. Uncertain or failed predictions continue with polishing."
+            "value": "Rewrite steps that declare a Decision dependency send the transcript and instructions to this service first. If clearly ready, the LLM rewrite is skipped. Uncertain or failed predictions continue rewriting."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用后，智能整理会先将转写文本与润色要求发送到 所选分类服务商。明确无需润色时跳过 LLM，原文仍会保存并输出；判断不确定或失败时继续润色。"
+            "value": "声明 Decision 依赖的改写步骤会先将转写文本与要求发送到此服务。明确无需改写时跳过 LLM；判断不确定或失败时继续改写。"
           }
         }
       }
@@ -4132,23 +3418,6 @@
         }
       }
     },
-    "VoiceWorkflowPresentation.Mode.Speech.Language.Trigger.Output": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mode: %1$@ · Speech: %2$@ · Language: %3$@ · Trigger: %4$@ · Output: %5$@ · %6$@: %7$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模式：%1$@ · 识别：%2$@ · 语言：%3$@ · 触发：%4$@ · 输出：%5$@ · %6$@：%7$@"
-          }
-        }
-      }
-    },
     "WorkflowStepPresentation.Answer": {
       "extractionState": "manual",
       "localizations": {
@@ -4570,109 +3839,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "范围 %1$@-%2$@"
-          }
-        }
-      }
-    },
-    "clipboard.accessibilityValue": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%2$@, %1$lld saved item"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%2$@, %1$lld saved items"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "variations": {
-            "plural": {
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%2$@，%1$lld 个已保存条目"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "clipboard.delete.description.many": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This permanently removes all %@ saved records represented by this row. This action can't be undone."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这会永久移除该行所代表的全部 %@ 条已保存记录，且无法撤销。"
-          }
-        }
-      }
-    },
-    "clipboard.delete.description.one": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This permanently removes the saved record. This action can't be undone."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这会永久移除已保存的记录，且无法撤销。"
-          }
-        }
-      }
-    },
-    "clipboard.delete.title.many": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete these %@ merged records?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这 %@ 条已合并的记录？"
-          }
-        }
-      }
-    },
-    "clipboard.delete.title.one": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete this record?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这条记录？"
           }
         }
       }
@@ -5156,57 +4322,6 @@
         }
       }
     },
-    "count.pending": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ item(s) pending"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待投递 %@ 项"
-          }
-        }
-      }
-    },
-    "count.recordSummary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ item(s)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 项"
-          }
-        }
-      }
-    },
-    "count.routeEmpty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Route empty"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "路由为空"
-          }
-        }
-      }
-    },
     "diagnosticLevel.debug": {
       "extractionState": "manual",
       "localizations": {
@@ -5271,363 +4386,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "警告"
-          }
-        }
-      }
-    },
-    "editorRecognizer.automatic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动"
-          }
-        }
-      }
-    },
-    "editorRecognizer.localSpeech": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Speech"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地识别"
-          }
-        }
-      }
-    },
-    "event.actionFinished": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action %@ finished."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "动作 %@ 已结束。"
-          }
-        }
-      }
-    },
-    "event.actionPrefix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action %@: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "动作 %@："
-          }
-        }
-      }
-    },
-    "event.actionSummary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action %@ result summary: "
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "动作 %@ 结果摘要："
-          }
-        }
-      }
-    },
-    "event.cancelled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run cancelled."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流已取消。"
-          }
-        }
-      }
-    },
-    "event.contextCaptured": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Context captured from %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已捕获上下文：%@"
-          }
-        }
-      }
-    },
-    "event.diagnostic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "[%1$@] %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "[%1$@] %2$@"
-          }
-        }
-      }
-    },
-    "event.notice.Candidate.resolution.requested": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Candidate resolution requested"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已请求候选词消歧"
-          }
-        }
-      }
-    },
-    "event.notice.History.persistence.is.unavailable.This.run.is.visible.only.for.the.current": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "History persistence is unavailable. This run is visible only for the current session."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "历史记录持久化不可用；这次运行仅在当前会话中可见。"
-          }
-        }
-      }
-    },
-    "event.notice.History.repository.is.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "History repository is unavailable."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "历史记录仓库不可用。"
-          }
-        }
-      }
-    },
-    "event.notice.Non.voice.run.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Non-voice run completed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "非语音工作流已完成。"
-          }
-        }
-      }
-    },
-    "event.notice.Recording.stopped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording stopped."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "录音已停止。"
-          }
-        }
-      }
-    },
-    "event.notice.Run.receipt.repository.is.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run receipt repository is unavailable."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行收据仓库不可用。"
-          }
-        }
-      }
-    },
-    "event.notice.Text.cleanup.was.skipped.the.complete.text.before.cleanup.was.retained": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text cleanup was skipped; the complete text before cleanup was retained."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未完成智能整理，已保留整理前的完整文本。"
-          }
-        }
-      }
-    },
-    "event.partiallyCancelled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run cancelled after partial completion."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流在部分完成后已取消。"
-          }
-        }
-      }
-    },
-    "event.runStarted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run started: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流开始：%@"
-          }
-        }
-      }
-    },
-    "externalOutputField.markdownAppendPath": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Markdown File Path"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Markdown 文件路径"
-          }
-        }
-      }
-    },
-    "externalOutputField.shortcutName": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shortcut Name"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快捷指令名称"
-          }
-        }
-      }
-    },
-    "externalOutputField.webhookHeadersJSON": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Headers JSON (optional)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请求头 JSON（可选）"
-          }
-        }
-      }
-    },
-    "externalOutputField.webhookURL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Webhook URL"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Webhook URL"
           }
         }
       }
@@ -7270,13 +6028,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configure Fast and Intelligent separately. Each role uses the selected provider, model and credential across workflows."
+            "value": "Configure one LLM service for every workflow. Each LLM step declares its required reasoning level."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分别配置快速和智能类别。所有工作流统一使用对应类别的服务商、模型与密钥。"
+            "value": "为所有工作流配置统一的 LLM 服务。每个 LLM 步骤显式声明所需的推理档位。"
           }
         }
       }
@@ -7321,13 +6079,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add an API key for this model role."
+            "value": "Add an API key for the LLM service."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请为此模型类别添加 API Key。"
+            "value": "请为 LLM 服务添加 API Key。"
           }
         }
       }
@@ -7372,13 +6130,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LLM Provider"
+            "value": "LLM Service"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "LLM Provider"
+            "value": "LLM 服务"
           }
         }
       }
@@ -7593,13 +6351,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Correct terminology"
+            "value": "Correct"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "纠正术语"
+            "value": "纠正"
           }
         }
       }
@@ -7651,23 +6409,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "纠正后的识别文本"
-          }
-        }
-      }
-    },
-    "general.vocabularyCorrectionCreated": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Correction rule saved for future runs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纠正规则已保存，将用于后续运行。"
           }
         }
       }
@@ -7770,23 +6511,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "原始识别文本"
-          }
-        }
-      }
-    },
-    "general.vocabularyCorrectionReused": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The matching correction rule is enabled for future runs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已有的匹配纠正规则已启用，将用于后续运行。"
           }
         }
       }
@@ -8386,23 +7110,6 @@
         }
       }
     },
-    "general.voiceModeOutputNone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No output"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无输出"
-          }
-        }
-      }
-    },
     "general.workflowAdvancedTextSteps": {
       "extractionState": "manual",
       "localizations": {
@@ -8416,23 +7123,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "高级文本步骤"
-          }
-        }
-      }
-    },
-    "general.workflowLanguageAuto": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto language"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动语言"
           }
         }
       }
@@ -8467,40 +7157,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地模型覆盖"
-          }
-        }
-      }
-    },
-    "general.workflowRouteAutomaticHint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uses the current global engine, with this workflow's language/model overrides when set."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用当前全局引擎；如已设置，则应用此工作流自己的语言/模型覆盖。"
-          }
-        }
-      }
-    },
-    "general.workflowRouteLocalHint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local speech worker; the workflow's model and language stay on this Mac."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用本地语音 worker；workflow 的模型和语言处理留在本机。"
           }
         }
       }
@@ -8620,40 +7276,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "处理耗时：%@"
-          }
-        }
-      }
-    },
-    "history.step.header": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$@\n"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$@\n"
-          }
-        }
-      }
-    },
-    "history.step.headerLine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@%2$@\n"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@%2$@\n"
           }
         }
       }
@@ -9198,125 +7820,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语音转文字"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.m1Plus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 min or more"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 分钟以上"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.ms250To999": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "250–999 ms"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "250–999 毫秒"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.s15To59": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "15–59 s"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "15–59 秒"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.s1To4": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1–4 s"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1–4 秒"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.s5To14": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "5–14 s"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "5–14 秒"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "duration unavailable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "耗时不可用"
-          }
-        }
-      }
-    },
-    "historyRunDurationBucket.under250ms": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "under 250 ms"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "少于 250 毫秒"
           }
         }
       }
@@ -10205,6 +8708,261 @@
         }
       }
     },
+    "icloud.clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板历史"
+          }
+        }
+      }
+    },
+    "icloud.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning a category on syncs existing items and future changes with this iCloud account. Clipboard history includes text and images. Deleting a clipboard item or vocabulary entry syncs too. Turning sync off keeps existing copies."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，已有条目和后续更改都会同步到当前 iCloud 账户。剪贴板包含文字和图片。删除剪贴板记录或个人词条也会同步。关闭后保留已有副本。"
+          }
+        }
+      }
+    },
+    "icloud.rime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learned input method dictionary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法学习词库"
+          }
+        }
+      }
+    },
+    "icloud.status.accountChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iCloud account changed. Choose what to sync with the new account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 账户已更换。请选择要与新账户同步的数据。"
+          }
+        }
+      }
+    },
+    "icloud.status.accountUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud is unavailable. Check your Apple Account and network connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 暂不可用。请检查 Apple 账户和网络连接。"
+          }
+        }
+      }
+    },
+    "icloud.status.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭"
+          }
+        }
+      }
+    },
+    "icloud.status.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待同步"
+          }
+        }
+      }
+    },
+    "icloud.status.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some data could not sync. Rill will retry while sync is on."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分数据未完成同步。开启同步期间，Rill 会自动重试。"
+          }
+        }
+      }
+    },
+    "icloud.status.syncing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing with iCloud…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在与 iCloud 同步…"
+          }
+        }
+      }
+    },
+    "icloud.status.unsigned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build has no iCloud access. Use a CloudKit-enabled build to sync."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此构建未配置 iCloud 权限。请使用支持 CloudKit 的构建开启同步。"
+          }
+        }
+      }
+    },
+    "icloud.status.updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步"
+          }
+        }
+      }
+    },
+    "icloud.status.rimePending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the input method to finish typing and merge its dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待输入法结束当前输入并合并词库。"
+          }
+        }
+      }
+    },
+    "icloud.status.zoneRemoved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This data was removed from iCloud. Enable the category again to upload a new copy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这类数据已从 iCloud 移除。重新开启相应类别可上传新副本。"
+          }
+        }
+      }
+    },
+    "icloud.syncNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即同步"
+          }
+        }
+      }
+    },
+    "icloud.vocabulary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal vocabulary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人词汇"
+          }
+        }
+      }
+    },
     "inputMethod.activationHelp": {
       "extractionState": "manual",
       "localizations": {
@@ -10218,6 +8976,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "在系统设置 → 键盘 → 文字输入 → 编辑中，点 + 搜索并添加 Rill。如果搜不到，请注销并重新登录后再添加，无需重复安装。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.candidateContrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected candidate is easier to see against light and dark backgrounds."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "候选窗使用更清晰的选中高亮，浅色和深色背景下都更容易辨认。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.correction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wanxiang now suggests pinyin corrections and keeps the letters you typed when you press Return."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "万象拼音纠错只补充候选词，按回车保留原来输入的字母。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.dictionarySync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync the words Rime learns and how often you use them across Macs with iCloud."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 iCloud 在多台 Mac 间同步 Rime 学到的词和词频。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes Rime 1.18.0 for typing and OpenCC 1.4.2 for Chinese character conversion."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入引擎升级至 Rime 1.18.0，繁简转换使用 OpenCC 1.4.2。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshes the Rill icon in the macOS input menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新了 macOS 输入法菜单中的 Rill 图标。"
+          }
+        }
+      }
+    },
+    "inputMethod.changes.idleUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Future updates can ask the input method to quit when idle."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今后更新时，输入法可在空闲时自动退出。"
           }
         }
       }
@@ -10766,6 +9626,23 @@
         }
       }
     },
+    "inputMethod.manualExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version needs a manual quit. Quit RillInputMethod in Activity Monitor to continue the update."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前版本需要手动退出。请在活动监视器中退出 RillInputMethod，更新会自动继续。"
+          }
+        }
+      }
+    },
     "inputMethod.openSettings": {
       "extractionState": "manual",
       "localizations": {
@@ -10880,6 +9757,448 @@
         }
       }
     },
+    "inputMethod.switchSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish typing and switch to another input source. The update will continue automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请完成输入并切换到其他输入源，更新会自动继续。"
+          }
+        }
+      }
+    },
+    "inputMethod.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Component"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新组件"
+          }
+        }
+      }
+    },
+    "inputMethod.updateCompleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input method updated. Your settings and dictionary were preserved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法组件已更新，配置与词库已保留。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your settings and dictionary will be kept. Finish typing and switch input sources. Rill will ask compatible versions to quit when idle."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新会保留配置和词库。请完成输入并切换输入源。支持自动退出的版本会在空闲时退出。"
+          }
+        }
+      }
+    },
+    "inputMethod.updateLater": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind Me Later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后提醒"
+          }
+        }
+      }
+    },
+    "inputMethod.updateNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Method Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入法有更新"
+          }
+        }
+      }
+    },
+    "inputMethod.updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新…"
+          }
+        }
+      }
+    },
+    "inputMethod.waitingForExit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Rill input method to quit…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 Rill 输入法退出…"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Candidate Appearance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "候选框外观"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.showNumbers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show candidate numbers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示候选序号"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.numberFormat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Number format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "序号格式"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.numberFormatHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use {n} once for the candidate number, for example {n}. or ({n}). Number keys still select candidates when numbers are hidden."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用一个 {n} 表示候选序号，例如 {n}. 或 ({n})。隐藏序号后，数字键仍可选词。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.font": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字体"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.systemFont": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System font"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统字体"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.chooseFont": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Font…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择字体…"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.fontSize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字号"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.pointSize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ pt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 磅"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.loadError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Candidate settings could not be read. Restore defaults to save a new configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取候选框设置。可恢复默认以保存新的配置。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.saveError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes could not be saved. Your draft is kept; try Apply again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改未能保存，已保留当前编辑内容，请重试应用。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.unsupportedVersion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This configuration was saved by a newer version. Update Rill or restore defaults."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配置由较新的版本保存。请更新 Rill，或恢复默认。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.invalidNumberFormat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use exactly one {n}, with at most 32 characters and no line breaks."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "序号格式须包含一个 {n}，不超过 32 个字符，且不能换行。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.invalidFont": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an installed font or restore the system font."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择已安装的字体，或恢复系统字体。"
+          }
+        }
+      }
+    },
+    "inputMethodAppearance.invalidFontSize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a font size from 10 to 48 points."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择 10 至 48 磅的字号。"
+          }
+        }
+      }
+    },
     "inputMethodState.enabled": {
       "extractionState": "manual",
       "localizations": {
@@ -10961,6 +10280,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "组件已安装，等待系统识别；请注销并重新登录。"
+          }
+        }
+      }
+    },
+    "inputMethodState.updateAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new input method component is available. Updating keeps your settings and dictionary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新版输入法组件可用。更新会保留现有配置与词库。"
           }
         }
       }
@@ -12083,40 +11419,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
-          }
-        }
-      }
-    },
-    "interface.eventFeed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动"
-          }
-        }
-      }
-    },
-    "interface.eventFeedEmpty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No events yet. Run a workflow to see activity here."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无事件。运行工作流后，活动将显示在此处。"
           }
         }
       }
@@ -13521,13 +12823,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose whether Fn dictation types into the current app or collects results in Drafts. Collecting opens the resident Drafts window without taking focus, including after restart."
+            "value": "Choose which outputs to enable. They run in workflow order; Save Record is automatic and cannot be turned off."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择 Fn 听写直接输入当前应用，或先进入待发区。选择收集后，待发区自动常驻显示，不抢焦点，重启后也会恢复。"
+            "value": "选择要启用的输出。启用项按工作流声明顺序执行；保存记录为自动输出，不能关闭。"
           }
         }
       }
@@ -13793,13 +13095,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Providers & Models"
+            "value": "Speech Recognition"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "提供商与模型"
+            "value": "语音识别"
           }
         }
       }
@@ -13810,13 +13112,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configure shared recognition, language-model, and speech-synthesis providers. Workflow-specific behavior and voices stay in each workflow."
+            "value": "Configure speech recognition and local model resources. Workflow steps declare how recognized text is processed."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配置共享的语音识别、大模型与语音合成提供商；工作流行为和音色仍由各工作流单独保存。"
+            "value": "配置语音识别与本地模型资源。识别文本的处理方式由工作流步骤声明。"
           }
         }
       }
@@ -14184,13 +13486,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Complete the steps required by your selected speech route. Permissions are requested only when you choose an action below."
+            "value": "Allow microphone and Fn key access, then prepare the local model to try dictation here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "完成当前语音路线所需的步骤。只有点击下面的操作时，Rill 才会请求系统权限。"
+            "value": "允许 Rill 使用麦克风和 Fn 键，再准备本地模型，就可以在这里试说一句。"
           }
         }
       }
@@ -14497,6 +13799,261 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私设置不可用，因此语音运行保持阻断。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDeviceControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Control and Data Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备控制与数据访问"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupDragApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Rill in the list. If it is missing, drag the app icon into the list, then turn it on. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在列表中打开 Rill 的开关。找不到 Rill 时，把上方图标拖入列表，再打开开关。回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupInputMonitoring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Monitoring"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入监控"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeProcessing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing your sample…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在转写刚才说的话…"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticePrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn while you read the line below. Release it to see your transcription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 读出下面这句话，松开后在这里查看转写。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening. Release Fn when you finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在听。说完后松开 Fn。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your transcription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的转写"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPrepareModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable and prepare model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用并准备模型"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupTryAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Fn to try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住 Fn 可以再试一次。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeRetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No transcription was available. Hold Fn and try another sentence."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没有得到转写。按住 Fn，再试说一句。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeSample": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is my first note."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是我的第一条笔记。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupPracticeTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try dictation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试说一句"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupProtectionOverride": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System & App Protection Override"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统与 App 保护覆盖"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupSelectApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Rill in System Settings and allow access. Return to Rill to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置中选择 Rill 并允许访问，然后回到 Rill 继续。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupShowInFinder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
           }
         }
       }
@@ -15300,6 +14857,261 @@
         }
       }
     },
+    "launcher.actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        }
+      }
+    },
+    "launcher.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
+    "launcher.conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ Space is unavailable. Check Spotlight and other launchers, then retry. You can still open the launcher from the menu bar."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 空格不可用。请检查聚焦和其他启动器后重试。仍可从菜单栏打开启动器。"
+          }
+        }
+      }
+    },
+    "launcher.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行"
+          }
+        }
+      }
+    },
+    "launcher.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching applications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的应用"
+          }
+        }
+      }
+    },
+    "launcher.failure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the selection. Check that it is still available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开所选项目，请检查它是否仍然可用。"
+          }
+        }
+      }
+    },
+    "launcher.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开启动器"
+          }
+        }
+      }
+    },
+    "launcher.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
+          }
+        }
+      }
+    },
+    "launcher.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search applications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索应用"
+          }
+        }
+      }
+    },
+    "launcher.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "launcher.reveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        }
+      }
+    },
+    "launcher.running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中"
+          }
+        }
+      }
+    },
+    "launcher.shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use ⌘ Space to open the launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 ⌘ 空格打开启动器"
+          }
+        }
+      }
+    },
+    "launcher.shortcutHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off conflicting shortcuts in Spotlight and other launchers first. Rill won’t change them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先关闭聚焦和其他启动器中冲突的快捷键。Rill 不会修改这些设置。"
+          }
+        }
+      }
+    },
+    "launcher.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launcher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动器"
+          }
+        }
+      }
+    },
     "localPersistence.alternateDataProtectionKeyRetained.bannerMessage": {
       "extractionState": "manual",
       "localizations": {
@@ -15538,36 +15350,138 @@
         }
       }
     },
-    "localSpeechEngine.mlxAudioSwift": {
+    "models.compatible": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MLX Local"
+            "value": "Responses API compatible"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MLX 本地"
+            "value": "兼容 Responses API"
           }
         }
       }
     },
-    "localSpeechEngine.sherpaOnnx": {
+    "models.decision": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Legacy Local"
+            "value": "Classification model"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "旧版本地"
+            "value": "分类模型"
+          }
+        }
+      }
+    },
+    "models.output.pending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collect in Pending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收进待发区"
+          }
+        }
+      }
+    },
+    "models.provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务商"
+          }
+        }
+      }
+    },
+    "models.service.asr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Recognition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音识别"
+          }
+        }
+      }
+    },
+    "models.service.decision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classification & Scoring"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分类与评分"
+          }
+        }
+      }
+    },
+    "models.service.llm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型"
+          }
+        }
+      }
+    },
+    "models.service.tts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Synthesis"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音合成"
           }
         }
       }
@@ -15755,6 +15669,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩余 %@。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.conflictingWorkflows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several workflows use this shortcut.\nKeep only one enabled in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多个工作流使用同一快捷键。\n请在「工作流」中只启用一个。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.inaccessibleAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill can’t read the saved API key.\nCheck that Keychain is unlocked and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从钥匙串读取 API Key。\n请检查钥匙串是否已解锁，再试一次。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.invalidLanguageModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the service URL and model ID in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查语言模型的服务地址和模型 ID。\n前往「设置 → 模型服务 → 语言模型」修改。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.localSpeechUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local speech is unavailable.\nCheck the speech model in Settings → Model services."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音识别不可用。\n请在「设置 → 模型服务 → 语音识别」检查模型。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.microphonePermissionRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill needs microphone access.\nOpen Rill Settings → Privacy → Microphone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风权限。\n请打开 Rill「设置 → 隐私 → 麦克风」授权。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.missingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the missing API key in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型缺少 API Key。\n请在「设置 → 模型服务 → 语言模型」中添加。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.noWorkflow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recording workflow is enabled.\nEnable one for this shortcut in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有启用录音工作流。\n请在「工作流」中启用快捷键录音。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.pendingAPIKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill is loading or saving the API key. Try again in a moment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取或保存 API Key，请稍后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.privacySettingsUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy settings are unavailable.\nCheck Settings → Privacy and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取隐私设置。\n请检查「设置 → 隐私」后重试。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.verificationFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the failed connection again in Settings under Model services → Language Model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言模型验证失败。\n请在「设置 → 模型服务 → 语言模型」重新验证。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailure.workflowUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This shortcut’s workflow is unavailable.\nCheck its configuration in Workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前快捷键工作流不可用。\n请在「工作流」中检查配置。"
+          }
+        }
+      }
+    },
+    "overlay.recordingStartFailureTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始录音"
           }
         }
       }
@@ -16439,23 +16557,6 @@
         }
       }
     },
-    "privacy.automaticRouteHint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global engine; cloud may confirm."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局引擎；云端可能确认。"
-          }
-        }
-      }
-    },
     "privacy.bundleIdentifier": {
       "extractionState": "manual",
       "localizations": {
@@ -16486,6 +16587,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
+          }
+        }
+      }
+    },
+    "privacy.clipboardIgnore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全不记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardIgnoreDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip the entire copy when a key or token is detected. You can still paste it normally."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出密钥或令牌时，跳过整条复制。仍可正常粘贴。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通记录"
+          }
+        }
+      }
+    },
+    "privacy.clipboardNormalDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected keys and tokens can appear in history, search, pending output and workflows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌会进入普通记录，可能出现在搜索、待发区和工作流中。"
+          }
+        }
+      }
+    },
+    "privacy.clipboardSecrets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到剪贴板密钥时"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜"
+          }
+        }
+      }
+    },
+    "privacy.clipboardVaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save detected keys and tokens as encrypted text on this Mac. Opening the vault requires authentication."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别出的密钥和令牌仅以加密文本保存在这台 Mac 上。打开保险柜需要验证身份。"
           }
         }
       }
@@ -16711,23 +16931,6 @@
         }
       }
     },
-    "privacy.localRouteHint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local route: recognition stays on this Mac."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地路径：识别留在本机。"
-          }
-        }
-      }
-    },
     "privacy.missingBundleIdentifier": {
       "extractionState": "manual",
       "localizations": {
@@ -16877,23 +17080,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "撤销"
-          }
-        }
-      }
-    },
-    "privacy.routeDetailLabel": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Privacy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐私"
           }
         }
       }
@@ -17166,6 +17352,159 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私与敏感 App"
+          }
+        }
+      }
+    },
+    "privacy.vaultAuthenticate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open your clipboard vault."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开剪贴板保险柜。"
+          }
+        }
+      }
+    },
+    "privacy.vaultDelete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this copy from the vault?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从保险柜删除这条记录？"
+          }
+        }
+      }
+    },
+    "privacy.vaultDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault keeps the last 50 copies on this Mac. It locks after one minute or when you switch apps. Copy puts the full text on the clipboard."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜仅在本机保留最近 50 条，1 分钟后或切换应用时自动锁定。点击“复制”会将完整文本放回剪贴板。"
+          }
+        }
+      }
+    },
+    "privacy.vaultEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved secrets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜为空"
+          }
+        }
+      }
+    },
+    "privacy.vaultFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t complete this action. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作未完成，请重试。"
+          }
+        }
+      }
+    },
+    "privacy.vaultLocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault is locked. Authenticate to open it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜已锁定，请验证身份后打开。"
+          }
+        }
+      }
+    },
+    "privacy.vaultOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Vault…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开保险柜…"
+          }
+        }
+      }
+    },
+    "privacy.vaultTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Vault"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板保险柜"
+          }
+        }
+      }
+    },
+    "privacy.vaultUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault storage is unavailable. Detected secrets won’t be saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险柜暂不可用，识别出的密钥不会保存。"
           }
         }
       }
@@ -19839,35 +20178,6 @@
         }
       }
     },
-    "record.recordCountFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%d record"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%d records"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 条记录"
-          }
-        }
-      }
-    },
     "record.recordFallback": {
       "extractionState": "manual",
       "localizations": {
@@ -20747,40 +21057,6 @@
         }
       }
     },
-    "recordPanel.keepOpen": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep open"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保持显示"
-          }
-        }
-      }
-    },
-    "recordPanel.keepOpenHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep this page open when the pointer leaves or you switch apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "鼠标移出或切换应用时保持页面展开"
-          }
-        }
-      }
-    },
     "recordPanel.localContent": {
       "extractionState": "manual",
       "localizations": {
@@ -20794,40 +21070,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "内容保存在本机"
-          }
-        }
-      }
-    },
-    "recordPanel.moveAndOpen": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drafts. Drag to move; hover to open."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待发，拖动以移动，停留以展开"
-          }
-        }
-      }
-    },
-    "recordPanel.needsAttention": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs attention"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有内容待处理"
           }
         }
       }
@@ -21410,23 +21652,6 @@
         }
       }
     },
-    "run.builtInWakeWorkflowUpdatedFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Built-in wake workflow updated: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内置唤醒工作流已更新：%@"
-          }
-        }
-      }
-    },
     "run.builtInWorkflowOverrideRemoveFailedFormat": {
       "extractionState": "manual",
       "localizations": {
@@ -21440,23 +21665,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法删除内置工作流覆盖文件：%@"
-          }
-        }
-      }
-    },
-    "run.builtInWorkflowRestoredFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Built-in workflow restored: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内置工作流已恢复默认：%@"
           }
         }
       }
@@ -21491,23 +21699,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已保存的剪贴板历史留存设置损坏；保存有效时长前，剪贴板清理保持暂停。"
-          }
-        }
-      }
-    },
-    "run.configurationStorageUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configuration storage is unavailable. Settings and privacy controls could not be loaded."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置存储不可用，无法加载设置与隐私控制。"
           }
         }
       }
@@ -21631,40 +21822,6 @@
         }
       }
     },
-    "run.credentialSaveFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A speech-provider credential could not be saved. Review credential access in Settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语音服务凭据无法保存，请在设置页面检查凭据访问状态。"
-          }
-        }
-      }
-    },
-    "run.diagnosticsRepositoryUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diagnostics repository is unavailable."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "诊断仓库不可用。"
-          }
-        }
-      }
-    },
     "run.failedRecordingNotRetainedFormat": {
       "extractionState": "manual",
       "localizations": {
@@ -21678,108 +21835,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法保留失败录音。%@"
-          }
-        }
-      }
-    },
-    "run.failedRecoverySettingInvalid": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid failed recording recovery setting was ignored; recovery remains off."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已忽略无效的失败录音恢复设置；恢复功能保持关闭。"
-          }
-        }
-      }
-    },
-    "run.historyRetentionInvalid.clipboard": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid clipboard history retention setting was ignored; cleanup for that domain is paused."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板历史留存设置无效；该域清理已暂停。"
-          }
-        }
-      }
-    },
-    "run.historyRetentionInvalid.runs": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid run and diagnostic history retention setting was ignored; cleanup for that domain is paused."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行与诊断历史留存设置无效；该域清理已暂停。"
-          }
-        }
-      }
-    },
-    "run.historyRetentionReadFailed.clipboard": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A stored clipboard history retention setting could not be read; cleanup for that domain is paused."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取已保存的剪贴板历史留存设置；该域清理已暂停。"
-          }
-        }
-      }
-    },
-    "run.historyRetentionReadFailed.runs": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A stored run and diagnostic history retention setting could not be read; cleanup for that domain is paused."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取已保存的运行与诊断历史留存设置；该域清理已暂停。"
-          }
-        }
-      }
-    },
-    "run.localHistoryUpdatedFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local history updated: removed %@, preserved %@ active clipboard item(s)."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地历史已更新：移除 %@ 条，保留 %@ 条仍在使用的剪贴板内容。"
           }
         }
       }
@@ -21835,40 +21890,6 @@
         }
       }
     },
-    "run.localSpeechModelMemoryReleased": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Released the local speech model from memory. It will load again on the next local recognition."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已释放本地语音模型内存；下次本地识别时会重新加载。"
-          }
-        }
-      }
-    },
-    "run.localSpeechModelReadyFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local speech model is ready: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地语音模型已准备就绪：%@"
-          }
-        }
-      }
-    },
     "run.maintenanceServiceUnavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -21882,40 +21903,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地历史维护服务不可用，没有移除任何历史记录。"
-          }
-        }
-      }
-    },
-    "run.openAISettingsAvailableAgain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider settings and credential access are available again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider 设置与凭据访问已恢复。"
-          }
-        }
-      }
-    },
-    "run.openAISettingsStillUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider settings or credential access are still unavailable."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider 设置或凭据访问仍不可用。"
           }
         }
       }
@@ -21971,23 +21958,6 @@
         }
       }
     },
-    "run.privacySaveFailedRetry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Privacy settings could not be saved. Retry from the Privacy section in Settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐私设置无法保存，请在设置页面的隐私区域重试。"
-          }
-        }
-      }
-    },
     "run.privacySaveFailedSessionOnly": {
       "extractionState": "manual",
       "localizations": {
@@ -22039,40 +22009,6 @@
         }
       }
     },
-    "run.protectedSettingsReloaded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protected settings were loaded again without overwriting stored data."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已重新加载受保护设置，且未覆盖已保存数据。"
-          }
-        }
-      }
-    },
-    "run.protectedSettingsStillUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protected settings are still unavailable. No workflow, model, or vocabulary data was changed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "受保护设置仍不可用；工作流、模型与词汇数据均未更改。"
-          }
-        }
-      }
-    },
     "run.recordDeliveryFocusFailure": {
       "extractionState": "manual",
       "localizations": {
@@ -22086,23 +22022,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "记录投递已中止，因为 Rill 未能把焦点切回目标 App。"
-          }
-        }
-      }
-    },
-    "run.recordingStartedAutoStop": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording started. It will finish after you stop speaking; click again to stop now."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已开始录音。停止说话后会自动结束；再次点击可立即停止。"
           }
         }
       }
@@ -22345,23 +22264,6 @@
         }
       }
     },
-    "run.retentionSaveFailedNotice": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "History retention settings could not be saved. Cleanup was not started."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "历史留存设置无法保存，未启动清理。"
-          }
-        }
-      }
-    },
     "run.retentionSaveFailedRepair": {
       "extractionState": "manual",
       "localizations": {
@@ -22549,57 +22451,6 @@
         }
       }
     },
-    "run.savedSettingsAvailableAgain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved settings are available again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已保存的设置现已恢复可用。"
-          }
-        }
-      }
-    },
-    "run.savedSettingsStillUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved settings are still unavailable."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已保存的设置仍不可用。"
-          }
-        }
-      }
-    },
-    "run.settingsSaveFailedRetry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Some settings could not be saved. Retry from Settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "部分设置无法保存，请在设置页面重试。"
-          }
-        }
-      }
-    },
     "run.speechRoutingSettingsUnavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -22630,23 +22481,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "唤醒听写"
-          }
-        }
-      }
-    },
-    "run.wakePhrasesUpdatedFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wake phrases updated: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "唤醒短语已更新：%@"
           }
         }
       }
@@ -22770,23 +22604,6 @@
         }
       }
     },
-    "run.workflowRemovedFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow removed: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流已删除：%@"
-          }
-        }
-      }
-    },
     "run.workflowRoutingUnresolvable": {
       "extractionState": "manual",
       "localizations": {
@@ -22800,23 +22617,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法安全解析工作流路由。"
-          }
-        }
-      }
-    },
-    "run.workflowSavedFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow saved: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流已保存：%@"
           }
         }
       }
@@ -23192,23 +22992,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐私与数据"
-          }
-        }
-      }
-    },
-    "settings.settingsGroupVoiceAndModels": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voice & Models"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语音与模型"
           }
         }
       }
@@ -24573,19 +24356,19 @@
         }
       }
     },
-    "settings.settingsSummaryProviders": {
+    "settings.settingsSummaryDecision": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LLM and classification API keys"
+            "value": "Session credential for classification and scoring"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "LLM 与 分类模型 的 API 配置"
+            "value": "分类与评分服务的会话凭据"
           }
         }
       }
@@ -25181,6 +24964,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "这里仅编辑环境唤醒触发。Fn 和其他交互识别会立即取得麦克风优先级；LLM 与语音输出在独立助手通道继续处理，不阻塞下一次识别。"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateChannel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update channel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新渠道"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateCheck": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新…"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stable receives official releases. Nightly also receives daily builds when the code changes. Switching back to Stable never downgrades Rill."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稳定版只接收正式更新。每日版还会在代码有变化时接收预发布版本。切回稳定版不会自动降级。"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateDownload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically download updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动下载更新"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateNightly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nightly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日版"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdateStable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稳定版"
+          }
+        }
+      }
+    },
+    "settings.settingsUpdates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software Updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件更新"
           }
         }
       }
@@ -26602,13 +26504,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For DeepSeek, use https://api.deepseek.com and choose DeepSeek V4.1 Flash. Fast disables reasoning; Intelligent enables it."
+            "value": "For DeepSeek, use https://api.deepseek.com and choose DeepSeek Flash. Workflow steps select the reasoning level."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用 DeepSeek：Base URL 填写 https://api.deepseek.com，模型选择 DeepSeek V4.1 Flash。快速类别关闭推理，智能类别开启推理。"
+            "value": "使用 DeepSeek：Base URL 填写 https://api.deepseek.com，模型选择 DeepSeek Flash。推理档位由工作流步骤声明。"
           }
         }
       }
@@ -26643,23 +26545,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏"
-          }
-        }
-      }
-    },
-    "surface.historyDeletedSuffix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · history deleted"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · 原始历史已清理"
           }
         }
       }
@@ -26885,6 +26770,210 @@
         }
       }
     },
+    "surface.memoryAllSourceBodiesDeleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All source history bodies have been deleted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部来源正文已删除。"
+          }
+        }
+      }
+    },
+    "surface.memoryApplication": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Application scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用范围"
+          }
+        }
+      }
+    },
+    "surface.memoryCurrentContentNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current memories, which may have changed. The receipt records IDs, not the summaries sent at the time."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下为当前记忆，可能已修改。回执记录关联 ID，不保存当时发送的摘要版本。"
+          }
+        }
+      }
+    },
+    "surface.memoryCurrentUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current memory unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前记忆不可用"
+          }
+        }
+      }
+    },
+    "surface.memoryEvidenceRevision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evidence revision"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "证据版本"
+          }
+        }
+      }
+    },
+    "surface.memoryExpiredNotSelected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired · will not be selected as a reference"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期 · 不会选用为参考"
+          }
+        }
+      }
+    },
+    "surface.memoryExpiry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到期时间"
+          }
+        }
+      }
+    },
+    "surface.memoryLanguage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言范围"
+          }
+        }
+      }
+    },
+    "surface.memoryNoExpiry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No expiry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无到期时间"
+          }
+        }
+      }
+    },
+    "surface.memoryNotRecorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not recorded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未记录"
+          }
+        }
+      }
+    },
+    "surface.memoryNotSpecified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not specified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未指定"
+          }
+        }
+      }
+    },
+    "surface.memorySourceVersionNotice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evidence versions identify the source used to form this memory. Links open the current history entry, which may have changed or no longer be retained."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "证据版本标识形成记忆时使用的来源。链接打开当前历史，内容可能已修改或不再保留。"
+          }
+        }
+      }
+    },
     "surface.memorySummary": {
       "extractionState": "manual",
       "localizations": {
@@ -26898,6 +26987,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "记忆摘要"
+          }
+        }
+      }
+    },
+    "surface.memoryTerms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "术语"
+          }
+        }
+      }
+    },
+    "surface.memoryViewCurrentSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View current source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看当前来源"
+          }
+        }
+      }
+    },
+    "surface.memoryWorkflow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workflow scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作流范围"
           }
         }
       }
@@ -28500,125 +28640,6 @@
         }
       }
     },
-    "voiceTextStyleDescription.cleanInput": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clean spacing and line breaks without rewriting meaning."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "整理空格和换行，不改写含义。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.commandMode": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shape the transcript into a concise command or instruction."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "把转写内容整理成简洁命令或指令。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.custom": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use the custom advanced text steps below."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用下方自定义高级文本步骤。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.formalWriting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rewrite into a concise polished draft while preserving meaning."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在保留含义的前提下润色成简洁成稿。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.rawInput": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep the transcript as close to the recognizer result as possible."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尽量保留识别结果原文。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.smartCleanup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Correct transcription errors and organize paragraphs and lists without losing information."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纠正识别错误，整理段落和列表，保留所有实质信息。"
-          }
-        }
-      }
-    },
-    "voiceTextStyleDescription.translateInput": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Translate the transcript when you ask for a target language."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按你说出的目标语言翻译转写内容。"
-          }
-        }
-      }
-    },
     "voiceTextStyleTitle.cleanInput": {
       "extractionState": "manual",
       "localizations": {
@@ -29418,23 +29439,6 @@
         }
       }
     },
-    "workflow.workflowOpenAIModelHintFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider model: %@. Change it in Settings → Speech Engine."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LLM Provider 模型：%@。可在“设置 → 语音引擎”中切换。"
-          }
-        }
-      }
-    },
     "workflow.workflowOpenFolder": {
       "extractionState": "manual",
       "localizations": {
@@ -29482,57 +29486,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择主要输出目标，并可追加语音朗读。"
-          }
-        }
-      }
-    },
-    "workflow.workflowPhaseOutput": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Output"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输出"
-          }
-        }
-      }
-    },
-    "workflow.workflowPhaseProcess": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Process"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "处理"
-          }
-        }
-      }
-    },
-    "workflow.workflowPhaseSetup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Setup"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "准备"
           }
         }
       }
@@ -29601,40 +29554,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "浮层"
-          }
-        }
-      }
-    },
-    "workflow.workflowPrivacyShortAutomatic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cloud may confirm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可能经云端确认"
-          }
-        }
-      }
-    },
-    "workflow.workflowPrivacyShortLocal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stays on this Mac"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "识别留在本机"
           }
         }
       }
@@ -30297,23 +30216,6 @@
         }
       }
     },
-    "workflow.workflowVocabularySummaryFormat": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d hotwords · %d replacements"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 个热词 · %d 个替换词"
-          }
-        }
-      }
-    },
     "workflow.workflowVoiceLabel": {
       "extractionState": "manual",
       "localizations": {
@@ -30518,23 +30420,6 @@
         }
       }
     },
-    "workflowConflict": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conflict: %1$@ is also enabled for %2$@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "冲突：%1$@ 也被以下工作流启用了：%2$@。"
-          }
-        }
-      }
-    },
     "workflowDocument.labelDelete": {
       "extractionState": "manual",
       "localizations": {
@@ -30599,6 +30484,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "启用"
+          }
+        }
+      }
+    },
+    "workflowDocument.labelGeneralTemplate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General template"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用模板"
           }
         }
       }
@@ -30875,6 +30777,23 @@
         }
       }
     },
+    "workflowDocument.labelShowConfigurationLocation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show configuration location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示配置位置"
+          }
+        }
+      }
+    },
     "workflowDocument.labelSteps": {
       "extractionState": "manual",
       "localizations": {
@@ -30922,6 +30841,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作流"
+          }
+        }
+      }
+    },
+    "workflowDocument.newWorkflowReviewHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New and imported workflows start disabled. Review their steps and outputs before enabling."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建和导入的工作流默认停用，请检查步骤与输出后再启用。"
           }
         }
       }
@@ -33794,155 +33730,419 @@
         }
       }
     },
-    "workspace.voiceModels": {
+    "workspace.modelServices": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voice & Models"
+            "value": "Model services"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音与模型"
+            "value": "模型服务"
           }
         }
       }
     },
-    "models.role": {
-      "extractionState": "manual",
+    "models.capabilities.unverified": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model role"
+            "value": "This service and model have no verified reasoning capabilities. Choose a supported model."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "模型类别"
+            "value": "此服务和模型没有已验证的推理能力，请选择受支持的模型。"
           }
         }
       }
     },
-    "models.fast": {
-      "extractionState": "manual",
+    "workflowName.bufferDictation": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fast · reasoning off"
+            "value": "Dictate to Pending"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "快速 · 关闭推理"
+            "value": "听写到待发区"
           }
         }
       }
     },
-    "models.intelligent": {
-      "extractionState": "manual",
+    "workflowName.bufferDraftDictation": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Intelligent · reasoning on"
+            "value": "Dictate to Draft"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "智能 · 开启推理"
+            "value": "听写到草稿"
           }
         }
       }
     },
-    "models.provider": {
-      "extractionState": "manual",
+    "models.error.decision": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Provider"
+            "value": "Configure the Decision service in Settings before running this workflow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务商"
+            "value": "请先在设置中配置 Decision 服务，再运行此工作流。"
           }
         }
       }
     },
-    "models.compatible": {
-      "extractionState": "manual",
+    "models.error.tts": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Responses API compatible"
+            "value": "Configure the TTS service in Settings before running this workflow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "兼容 Responses API"
+            "value": "请先在设置中配置 TTS 服务，再运行此工作流。"
           }
         }
       }
     },
-    "models.roles.description": {
-      "extractionState": "manual",
+    "models.error.llm": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workflows choose a role. The model and provider are selected here for all workflows."
+            "value": "Configure the LLM service and API key in Settings before running this workflow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作流只选择类别。所有工作流使用的模型和服务商在这里统一设置。"
+            "value": "请先在设置中配置 LLM 服务和 API 密钥，再运行此工作流。"
           }
         }
       }
     },
-    "models.decision": {
-      "extractionState": "manual",
+    "models.error.reasoning": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Classification model"
+            "value": "The configured service does not support this reasoning level. Change the model service or the workflow reasoning level."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分类模型"
+            "value": "当前服务不支持此推理档位，请更换模型服务或修改工作流推理档位。"
           }
         }
       }
     },
-    "models.reasoning.required": {
-      "extractionState": "manual",
+    "workflow.record-input.required": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This model requires reasoning. Use it for the intelligent role or select another fast model."
+            "value": "Choose a stored Record to run this workflow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此模型无法关闭推理。请用于智能类别，或为快速类别选择其他模型。"
+            "value": "请从已保存的 Record 发起此工作流。"
+          }
+        }
+      }
+    },
+    "settings.settingsSummaryLLM": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One connection shared by all workflows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有工作流共用一个连接"
+          }
+        }
+      }
+    },
+    "settings.settingsSummaryTTS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local voice resources and system speech fallback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音资源与系统语音回退"
+          }
+        }
+      }
+    },
+    "history.receiptLoadFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run action receipts could not be loaded. Action details may be incomplete; retry to refresh them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载运行输出收据，动作详情可能不完整。请重试刷新。"
+          }
+        }
+      }
+    },
+    "workflow.legacySettingsFound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retired workflow settings were found but are not executed. Export a raw backup for manual review; it may contain private configuration."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到旧版工作流设置，已禁止自动执行。可导出原始备份供人工核查；其中可能包含隐私配置。"
+          }
+        }
+      }
+    },
+    "workflow.exportLegacySettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export backup…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出备份…"
+          }
+        }
+      }
+    },
+    "workflow.exportLegacySettingsFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not export retired workflow settings. Check storage access and the destination, then retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法导出旧版工作流设置。请检查存储访问权限和保存位置后重试。"
+          }
+        }
+      }
+    },
+    "run.failedRecoverySettingInvalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved failed-recording recovery setting is invalid or unavailable. Recovery remains off until a valid choice is saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存的失败录音恢复设置无效或不可读取。恢复功能保持关闭，直到保存有效选项。"
+          }
+        }
+      }
+    },
+    "general.vocabularyCorrectionCreated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correction rule saved for future runs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纠正规则已保存，将用于后续运行。"
+          }
+        }
+      }
+    },
+    "general.vocabularyCorrectionReused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The matching correction rule is enabled for future runs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有的匹配纠正规则已启用，将用于后续运行。"
+          }
+        }
+      }
+    },
+    "vocabulary.ruleSaveFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The correction rule was updated locally, but could not be saved. Retry before leaving this window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纠正规则已在本次会话中更新，但未能持久保存。请在关闭窗口前重试。"
+          }
+        }
+      }
+    },
+    "workflow.outputInvalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This workflow has invalid configuration. Review its issues before changing outputs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此工作流配置无效。请先检查配置问题，再修改输出。"
+          }
+        }
+      }
+    },
+    "workflow.outputSaving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving this output preference…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在保存此输出设置…"
+          }
+        }
+      }
+    },
+    "workflow.outputRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This required output cannot be disabled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此输出为必需动作，不可关闭。"
+          }
+        }
+      }
+    },
+    "workflow.declaredSpeechRoute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configured recognizer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置的语音识别器"
+          }
+        }
+      }
+    },
+    "workflow.declaredSpeechLanguage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configured speech language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置的语音语言"
+          }
+        }
+      }
+    },
+    "history.transformFallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text enhancement was skipped after a recoverable failure; the earlier text was retained. Review diagnostic details before relying on the output."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本增强因可恢复错误被跳过，已保留此前的文本。使用结果前请查看诊断详情。"
           }
         }
       }

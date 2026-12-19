@@ -1,9 +1,99 @@
+import RillDomainTestSupport
 import XCTest
 @testable import RillCore
 @testable import RillUI
 
 @MainActor
 final class VoiceSetupReadinessTests: XCTestCase {
+  func testStartupRequestsMicrophoneOnlyOnceInForegroundAndShortcutNeverRequestsIt() async throws {
+    var requests = 0
+    let workflow = makeBuiltinPushToTalkWorkflow()
+    let model = makeHarness(workflow: workflow, requestMicrophoneAction: { requests += 1 }).model
+    await model.waitForInitialVoiceConfiguration()
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .presented)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: false)
+    XCTAssertEqual(requests, 0)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 1)
+    model.considerInitialVoiceSetup()
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    for state in [PermissionState.unknown, .denied] {
+      XCTAssertThrowsError(try model.recordingWorkflows(microphone: state)) {
+        XCTAssertEqual($0 as? RecordingStartFailure, .microphonePermissionRequired)
+      }
+    }
+    XCTAssertEqual(try model.recordingWorkflows(microphone: .granted).map(\.id), [workflow.id])
+    XCTAssertEqual(requests, 1)
+  }
+
+  func testStartupSkipsDecidedPermissionsAndDoesNotPromptAfterDeferralOrShutdown() async {
+    var requests = 0
+    for state in [PermissionState.granted, .denied, .unknown] {
+      let model = makeHarness(
+        workflow: makeBuiltinPushToTalkWorkflow(),
+        permissionSnapshot: .init(accessibility: .granted, microphone: state),
+        requestMicrophoneAction: { requests += 1 }
+      ).model
+      await model.waitForInitialVoiceConfiguration()
+      model.considerInitialVoiceSetup()
+      if state == .unknown {
+        model.voiceSetupPresentation = .dismissed
+        model.voiceSetupPresentation = .presented
+      }
+      model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    }
+    let closing = makeHarness(workflow: makeBuiltinPushToTalkWorkflow(), requestMicrophoneAction: { requests += 1 }).model
+    await closing.waitForInitialVoiceConfiguration()
+    closing.considerInitialVoiceSetup()
+    closing.beginApplicationShutdown()
+    closing.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    let inactive = makeHarness(workflows: [], requestMicrophoneAction: { requests += 1 }).model
+    await inactive.waitForInitialVoiceConfiguration()
+    inactive.considerInitialVoiceSetup()
+    inactive.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 0)
+  }
+
+  func testTrialOpensWhenReadyAndOnlyShowsItsOwnTranscript() async throws {
+    let store = UITestSettingsStore()
+    let harness = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted))
+    let model = harness.model
+    await model.waitForInitialVoiceConfiguration()
+    model.considerInitialVoiceSetup()
+    let runID = UUID()
+    XCTAssertNil(model.beginVoiceSetupPractice(runID: runID))
+    model.prepareLocalSpeechModel(enablingSelection: true)
+    await model.voice.waitForLocalSpeechPreparation()
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .presented)
+    let trial = try XCTUnwrap(model.beginVoiceSetupPractice(runID: runID))
+    XCTAssertEqual(trial.plan.process.steps.map(\.kind), [.recognizeSpeech])
+    XCTAssertTrue(trial.plan.output.actions.isEmpty)
+    var summary = WorkflowRunSummary(runID: UUID(), workflowID: trial.id, workflow: trial.presentation, trigger: .hotkey, finalText: "First note")
+    model.handle(.runCompleted(summary))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .ready)
+    model.handle(.recordingReleaseChanged(runID: runID, isReleased: true))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .processing)
+    model.handle(.runFailed(runID: UUID(), workflow: nil, message: "Unrelated failure"))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .processing)
+    summary.runID = runID
+    model.handle(.runCompleted(summary))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .result("First note"))
+    let secondRun = UUID()
+    XCTAssertNotNil(model.beginVoiceSetupPractice(runID: secondRun))
+    model.handle(.runDiscarded(runID: secondRun))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .retry)
+    model.finishVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPractice.phase, .ready)
+    XCTAssertEqual(model.voiceSetupPresentation, .complete)
+    await model.flushPendingPersistenceWrites()
+    let relaunched = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    await relaunched.waitForInitialVoiceConfiguration()
+    relaunched.considerInitialVoiceSetup()
+    XCTAssertEqual(relaunched.voiceSetupPresentation, .complete)
+  }
+
   func testInitialSetupWaitsForLoadingAndDoesNotReopenAfterSkipping() {
     let model = makeHarness().model
     model.settings.isLoading = true
@@ -119,7 +209,9 @@ final class VoiceSetupReadinessTests: XCTestCase {
       globalInputCapability: .permissionRequired
     )
     harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyBuiltinPushToTalkOutputMode(.saveToVoiceGroup)
+    for index in harness.model.workflowLibrary.workflows.indices {
+      harness.model.workflowLibrary.workflows[index].plan.output.actions = []
+    }
     harness.model.voice.localSpeechPreparationState = .ready
     harness.model.voice.localSpeechPreparedModelIdentifier = "qwen3-asr-0.6b-mlx-8bit"
 
@@ -132,11 +224,11 @@ final class VoiceSetupReadinessTests: XCTestCase {
 
   func testDirectInsertionRequiresBothGlobalInputAndAccessibility() {
     let harness = makeHarness(
+      workflow: makeBuiltinPushToTalkWorkflow(),
       permissionSnapshot: PermissionSnapshot(accessibility: .denied, microphone: .granted),
       globalInputCapability: .available
     )
     harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyBuiltinPushToTalkOutputMode(.pasteIntoApp)
     harness.model.voice.localSpeechPreparationState = .ready
     harness.model.voice.localSpeechPreparedModelIdentifier = "qwen3-asr-0.6b-mlx-8bit"
 
@@ -154,21 +246,21 @@ final class VoiceSetupReadinessTests: XCTestCase {
       permissionSnapshot: PermissionSnapshot(accessibility: .denied, microphone: .granted),
       globalInputCapability: .available
     )
-    harness.model.applyBuiltinPushToTalkOutputMode(.saveToVoiceGroup)
+    for index in harness.model.workflowLibrary.workflows.indices {
+      harness.model.workflowLibrary.workflows[index].plan.output.actions = []
+    }
     harness.model.workflowLibrary.workflows.append(
       WorkflowDefinition(
         name: "Cursor preview",
         trigger: .manual,
-        pipeline: PipelineDeclaration(
-          recognizerID: "local-speech",
-          outputActions: [OutputActionReference(id: "record.store")]
-        ),
+        plan: {
+          var plan = makeTestAudioPlan(recognizerID: "local-speech", actions: [OutputActionReference(id: "record.store")])
+          plan.setup.speechRoute?.livePreviewEnabled = "true" != "false"
+          plan.setup.speechRoute?.livePreviewPlacement = LivePreviewPlacement(rawValue: "cursor") ?? .overlay
+          return plan
+        }(),
         ui: WorkflowUIConfig(symbolName: "cursorarrow.rays", accentColorName: "blue"),
-        metadata: [
-          WorkflowMetadataKey.livePreviewEnabled: "true",
-          WorkflowMetadataKey.livePreviewPlacement: "cursor",
-        ]
-      )
+        properties: .init())
     )
 
     XCTAssertTrue(harness.model.voiceSetupReadiness.accessibilityRequired)
@@ -236,80 +328,59 @@ final class VoiceSetupReadinessTests: XCTestCase {
     )
     XCTAssertEqual(harness.model.voiceSetupReadiness.provider, .localPreparationFailed)
     XCTAssertFalse(harness.model.voiceSetupReadiness.isComplete)
-    let event = harness.model.history.eventFeed.last {
-      $0.english == expected.english && $0.simplifiedChinese == expected.simplifiedChinese
-    }
-    XCTAssertNotNil(event)
-    let exposedText =
-      ([harness.model.voice.localSpeechPreparationError ?? ""]
-      + harness.model.history.eventFeed.flatMap { [$0.english, $0.simplifiedChinese] })
-      .joined(separator: " ")
+    let exposedText = AppLanguage.allCases.map { language in
+      harness.model.settings.language = language
+      let text = harness.model.voice.localSpeechPreparationError ?? ""
+      XCTAssertEqual(text, expected.string(for: language))
+      return text
+    }.joined(separator: " ")
     XCTAssertFalse(exposedText.contains("/Users/private/background-model"))
     XCTAssertFalse(exposedText.contains("background-secret"))
     XCTAssertFalse(exposedText.contains("abcdef0123456789"))
   }
-  func testTrustedPoolModelEnabledAndRecordedIsReadyAfterRelaunch() {
+  func testSetupEnablesSelectedModelBeforeOfferingPractice() async {
     let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
-    )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([descriptor.id])
-    harness.model.voice.downloadedLocalSpeechModels = [descriptor.id]
+      id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR")
+    let model = makeHarness(
+      trustedLocalSpeechModels: [descriptor], defaultLocalSpeechModelIdentifier: descriptor.id,
+      permissionSnapshot: .init(accessibility: .granted, microphone: .granted)
+    ).model
+    await model.waitForInitialVoiceConfiguration()
+    model.applyEnabledSpeechModelIDs([])
+    model.voice.localSpeechPreparationState = .ready
+    model.voice.localSpeechPreparedModelIdentifier = descriptor.id
+    model.voiceSetupPresentation = .presented
+    XCTAssertNil(model.beginVoiceSetupPractice(runID: UUID()))
 
-    XCTAssertEqual(harness.model.voice.localSpeechPreparationState, .idle)
-    XCTAssertEqual(harness.model.voiceSetupReadiness.provider, .localReady)
-    XCTAssertTrue(harness.model.voiceSetupReadiness.isComplete)
+    model.prepareLocalSpeechModel(enablingSelection: true)
+    await model.voice.waitForLocalSpeechPreparation()
+    XCTAssertTrue(model.settings.enabledSpeechModelIDs.contains(descriptor.id))
+    XCTAssertNotNil(model.beginVoiceSetupPractice(runID: UUID()))
   }
 
-  func testTrustedPoolModelEnabledWithoutRecordStillNeedsPreparation() {
+  func testRelaunchRequiresBothEnabledModelAndItsDownloadRecord() {
     let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
+      id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR"
     )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([descriptor.id])
-
-    XCTAssertEqual(
-      harness.model.voiceSetupReadiness.provider,
-      .localNeedsPreparation(downloadIfNeeded: true)
-    )
-  }
-
-  func testTrustedPoolModelRecordedButNotEnabledStillNeedsPreparation() {
-    let descriptor = LocalSpeechModelDescriptor(
-      id: "qwen3-asr-0.6b-mlx-8bit",
-      englishName: "Qwen3-ASR 0.6B",
-      simplifiedChineseName: "Qwen3-ASR 0.6B"
-    )
-    let harness = makeHarness(
-      trustedLocalSpeechModels: [descriptor],
-      defaultLocalSpeechModelIdentifier: descriptor.id,
-      permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
-    )
-    harness.model.applyPreferredSpeechEngine(.local)
-    harness.model.applyLocalSpeechModel(descriptor.id)
-    harness.model.applyEnabledSpeechModelIDs([])
-    harness.model.voice.downloadedLocalSpeechModels = [descriptor.id]
-
-    XCTAssertEqual(
-      harness.model.voiceSetupReadiness.provider,
-      .localNeedsPreparation(downloadIfNeeded: true)
-    )
+    for enabled in [false, true] {
+      for recorded in [false, true] {
+        let model = makeHarness(
+          trustedLocalSpeechModels: [descriptor], defaultLocalSpeechModelIdentifier: descriptor.id,
+          permissionSnapshot: PermissionSnapshot(accessibility: .granted, microphone: .granted)
+        ).model
+        model.applyPreferredSpeechEngine(.local)
+        model.applyLocalSpeechModel(descriptor.id)
+        model.applyEnabledSpeechModelIDs(enabled ? [descriptor.id] : [])
+        model.voice.downloadedLocalSpeechModels = recorded ? [descriptor.id] : []
+        XCTAssertEqual(model.voice.localSpeechPreparationState, .idle)
+        XCTAssertEqual(
+          model.voiceSetupReadiness.provider,
+          enabled && recorded ? .localReady : .localNeedsPreparation(downloadIfNeeded: true),
+          "enabled=\(enabled), recorded=\(recorded)"
+        )
+        XCTAssertEqual(model.voiceSetupReadiness.isComplete, enabled && recorded)
+      }
+    }
   }
 
   func testTrustedPoolModelReportsLegacyPreparingAndFailureStates() {

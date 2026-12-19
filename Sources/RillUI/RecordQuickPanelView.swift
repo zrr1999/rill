@@ -157,7 +157,7 @@ public struct RecordQuickPanelView: View {
                   ?? panelText(.allRecords)
               ).lineLimit(1)
             }
-            .menuStyle(.borderlessButton).font(.system(size: 11)).foregroundStyle(.secondary)
+            .menuStyle(.borderlessButton).font(.caption).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("quick-records.collection")
             Button {
@@ -165,18 +165,19 @@ public struct RecordQuickPanelView: View {
             } label: {
               Image(systemName: RillSystemSymbol.sliderHorizontal3.rawValue)
             }
-            .buttonStyle(.borderless).font(.system(size: 12)).frame(width: 28, height: 28)
+            .buttonStyle(.borderless).font(.callout).frame(width: 28, height: 28)
             .foregroundStyle(.secondary)
+            .help(panelText(.searchAndFilterOptions))
             .accessibilityLabel(panelText(.searchAndFilterOptions))
           }.controlSize(.small).frame(height: 25).padding(.horizontal, 13).padding(.top, 10)
-          RecordSearchField(
+          PanelSearchField(
             text: Binding(get: { model.searchText }, set: { model.setSearchText($0) }),
-            placeholder: text(.search), onMove: model.moveSelection, onSubmit: pasteSelection,
+            placeholder: text(.search), onMove: model.moveSelection, onSubmit: submitSearch,
             onDigit: { if let subject = model.subject(at: $0) { onPaste(subject) } }, onCancel: onClose
           )
-          .frame(height: 30).padding(.horizontal, 15)
-          resultList
-        }.frame(width: RecordPanelAppearance.sidebarWidth)
+          .frame(minHeight: 30).padding(.horizontal, 15)
+          resultList.disabled(!model.resultsMatchQuery)
+        }.rillScaledWidth(RecordPanelAppearance.sidebarWidth, minimum: 180, maximum: 240)
           .rillGlass(in: RecordPanelAppearance.paneShape)
         contentPreview
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,25 +186,24 @@ public struct RecordQuickPanelView: View {
       }
       .padding(RecordPanelAppearance.paneInset)
       HStack(spacing: 8) {
-        Text(statusText).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-        Spacer(minLength: 0)
-        addToDrafts.frame(width: 88)
-        Button(text(.copy)) {
+        Text(statusText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          .truncationMode(.middle).help(statusText)
+        Spacer(minLength: RillSpacing.row)
+        addToDrafts.fixedSize(horizontal: true, vertical: false)
+        Button(panelText(.copy)) {
           if let subject = model.selectedRecord?.reuseSubject { onCopy(subject) }
-        }.buttonStyle(.glass).buttonBorderShape(.capsule).buttonSizing(.flexible)
-          .frame(width: 60, height: 32).disabled(model.selectedRecord == nil)
+        }.buttonStyle(.glass).buttonBorderShape(.capsule)
+          .fixedSize(horizontal: true, vertical: false).disabled(model.selectedRecord == nil)
           .accessibilityIdentifier("quick-records.copy")
-        Button(action: pasteSelection) {
-          Text(RecordDeliveryTitle.make(applicationName: model.pasteTargetName, language: language))
-            .lineLimit(1)
-        }
-        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).buttonSizing(.flexible)
-        .tint(.accentColor).frame(width: 84, height: 32).disabled(model.selectedRecord == nil)
-        .help(RecordDeliveryTitle.make(applicationName: model.pasteTargetName, language: language))
-        .accessibilityIdentifier("quick-records.insert")
+        Button(text(.paste) + "  ↩", action: pasteSelection)
+          .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+          .fixedSize(horizontal: true, vertical: false).disabled(model.selectedRecord == nil)
+          .help(deliveryTitle + " · ↩")
+          .accessibilityLabel(deliveryTitle)
+          .accessibilityIdentifier("quick-records.insert")
       }
-      .font(.system(size: 12)).controlSize(.large)
-      .padding(.horizontal, 15).frame(height: 56)
+      .font(.callout).controlSize(.large)
+      .padding(.horizontal, 15).frame(minHeight: 56)
       .accessibilityIdentifier("quick-records.actions")
     }
     .onAppear { if !model.isPreviewVisible { model.togglePreview() } }
@@ -245,22 +245,26 @@ public struct RecordQuickPanelView: View {
     }
     if model.capacity.isCaptureLimited { return text(.capacityFull) }
     if model.capacity.isWarning { return text(.capacityWarning) }
-    return capturePaused ? text(.capturePaused) : text(.paste) + " ↩"
+    return capturePaused ? text(.capturePaused) : deliveryTitle
+  }
+
+  private var deliveryTitle: String {
+    RecordDeliveryTitle.make(applicationName: model.pasteTargetName, language: language)
   }
 
   private var addToDrafts: some View {
     Menu {
       ForEach(model.buffers.snapshot?.buffers ?? []) { summary in
         Button(L10n.bufferName(summary.buffer, language: language)) {
-          if let id = model.selectedID { model.buffers.enqueue(id, bufferID: summary.id) }
+          if let id = model.selectedRecord?.id { model.buffers.enqueue(id, bufferID: summary.id) }
         }
       }
     } label: {
       Text(panelText(.addToDrafts))
     }
     .menuStyle(.borderlessButton).menuIndicator(.hidden)
-    .font(.system(size: 12)).foregroundStyle(Color.accentColor).frame(height: 32)
-    .disabled(model.selectedID == nil)
+    .font(.callout).foregroundStyle(Color.accentColor).frame(height: 32)
+    .disabled(model.selectedRecord == nil)
     .accessibilityIdentifier("quick-records.add-to-drafts")
   }
 
@@ -299,15 +303,15 @@ public struct RecordQuickPanelView: View {
       if let preview = model.preview {
         VStack(alignment: .leading, spacing: 0) {
           VStack(alignment: .leading, spacing: 4) {
-            Text(text(.preview)).font(.system(size: 17, weight: .medium)).lineLimit(1)
+            Text(text(.preview)).font(.title3.weight(.medium)).lineLimit(1)
             HStack(spacing: 5) {
               Text(L10n.recordSource(preview.record.provenance, language: language))
               Text(preview.record.createdAt, style: .relative)
-            }.font(.system(size: 11)).foregroundStyle(.secondary)
+            }.font(.caption).foregroundStyle(.secondary)
           }.padding(.horizontal, 22).padding(.top, 18).frame(height: 72, alignment: .top)
           ScrollView {
             RecordContentPreview(record: preview.record, language: language, imageHeight: 240)
-              .font(.system(size: 14)).lineSpacing(7)
+              .font(.body)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(.horizontal, 22).padding(.bottom, 18)
           }
@@ -318,7 +322,7 @@ public struct RecordQuickPanelView: View {
           if model.isLoadingPreview || model.isSearching {
             ProgressView().controlSize(.small)
           } else {
-            Text(text(.recordUnavailable)).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(text(.recordUnavailable)).font(.callout).foregroundStyle(.secondary)
           }
           Spacer()
         }
@@ -345,8 +349,14 @@ public struct RecordQuickPanelView: View {
       }
       .listStyle(.inset)
       .scrollContentBackground(.hidden)
+      // A click can move focus to the list. Keypad Enter is NSEnterCharacter.
+      .onKeyPress(keys: [.return, "\u{3}"], phases: .down) { press in
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
+        pasteSelection()
+        return .handled
+      }
       .overlay {
-        if model.selectableResults.isEmpty && !model.isSearching && model.semanticState != .working {
+        if model.results.isEmpty && model.semanticResults.isEmpty && !model.isSearching && model.semanticState != .working {
           ContentUnavailableView(
             model.searchText.isEmpty ? text(.noRecords) : text(.noResults),
             systemImage: RillSystemSymbol.tray.rawValue)
@@ -409,7 +419,8 @@ public struct RecordQuickPanelView: View {
   private func selectableRow(_ item: RecordSummary, index: Int) -> some View {
     row(item, index: index).tag(item.id).id(item.id)
       .listRowSeparator(.hidden)
-      .onTapGesture(count: 2) { onPaste(item.reuseSubject) }
+      // Let the native list select on the first click without waiting for a second.
+      .simultaneousGesture(TapGesture(count: 2).onEnded { onPaste(item.reuseSubject) })
       .contextMenu {
         Button(text(.preview)) {
           model.select(item.id)
@@ -426,6 +437,17 @@ public struct RecordQuickPanelView: View {
 
   private func panelText(_ key: RecordPanelText) -> String { L10n.recordPanel(key, language: language) }
   private func text(_ key: QuickRecordText) -> String { L10n.quickRecord(key, language: language) }
+
+  private func submitSearch() {
+    // The field editor also sends insertNewline for Shift-Return and key repeats.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      event.isARepeat || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
+    {
+      return
+    }
+    pasteSelection()
+  }
+
   private func pasteSelection() {
     if let subject = model.selectedRecord?.reuseSubject { onPaste(subject) }
   }
@@ -434,16 +456,16 @@ public struct RecordQuickPanelView: View {
     HStack(spacing: 6) {
       VStack(alignment: .leading, spacing: 4) {
         Text(item.header.kind == .image ? text(.image) : item.header.preview)
-          .font(.system(size: 12, weight: .medium)).lineLimit(1)
+          .font(.callout.weight(.medium)).lineLimit(1)
         HStack(spacing: 5) {
           if item.metadata.isPinned { Image(systemName: RillSystemSymbol.pinFill.rawValue) }
           Text(L10n.recordSource(item.header.provenance, language: language)).lineLimit(1)
           Text(item.header.createdAt, style: .relative)
-        }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer(minLength: 0)
       if index < 9 {
-        Text("⌘\(index + 1)").font(.system(size: 10).monospacedDigit()).foregroundStyle(.tertiary)
+        Text("⌘\(index + 1)").font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
           .accessibilityHidden(true)
       }
     }
@@ -451,71 +473,5 @@ public struct RecordQuickPanelView: View {
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityAction(named: Text(text(.paste))) { onPaste(item.reuseSubject) }
-  }
-}
-
-struct RecordSearchField: NSViewRepresentable {
-  @Binding var text: String
-  let placeholder: String
-  let onMove: (Int) -> Void
-  let onSubmit: () -> Void
-  let onDigit: (Int) -> Void
-  let onCancel: () -> Void
-
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-  func makeNSView(context: Context) -> SearchField {
-    let field = SearchField()
-    field.delegate = context.coordinator
-    field.placeholderString = placeholder
-    field.sendsSearchStringImmediately = true
-    field.drawsBackground = false
-    field.controlSize = .small
-    field.font = .systemFont(ofSize: 12)
-    field.onDigit = onDigit
-    field.setAccessibilityIdentifier("records.quick-search")
-    return field
-  }
-  func updateNSView(_ field: SearchField, context: Context) {
-    context.coordinator.parent = self
-    field.isEnabled = context.environment.isEnabled
-    if field.stringValue != text { field.stringValue = text }
-    field.placeholderString = placeholder
-    field.onDigit = onDigit
-  }
-  final class SearchField: NSSearchField {
-    var onDigit: ((Int) -> Void)?
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      if let window { window.makeFirstResponder(self) }
-    }
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-      if (currentEditor() as? NSTextView)?.hasMarkedText() != true,
-        event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-        let digit = event.charactersIgnoringModifiers.flatMap(Int.init), (1...9).contains(digit)
-      {
-        onDigit?(digit - 1)
-        return true
-      }
-      return super.performKeyEquivalent(with: event)
-    }
-  }
-  final class Coordinator: NSObject, NSSearchFieldDelegate {
-    var parent: RecordSearchField
-    init(_ parent: RecordSearchField) { self.parent = parent }
-    func controlTextDidChange(_ notification: Notification) {
-      guard let field = notification.object as? NSSearchField else { return }
-      parent.text = field.stringValue
-    }
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-      guard !textView.hasMarkedText() else { return false }
-      switch selector {
-      case #selector(NSResponder.moveUp(_:)): parent.onMove(-1)
-      case #selector(NSResponder.moveDown(_:)): parent.onMove(1)
-      case #selector(NSResponder.insertNewline(_:)): parent.onSubmit()
-      case #selector(NSResponder.cancelOperation(_:)): parent.onCancel()
-      default: return false
-      }
-      return true
-    }
   }
 }

@@ -10,10 +10,42 @@ import RillKnowledge
 @MainActor
 @Observable
 public final class InputMethodFeatureModel {
+  let appearance = InputMethodAppearanceModel()
   public private(set) var state = TypingVocabularyState()
   public private(set) var isReady = false
   public private(set) var isInstalling = false
+  private let update: (@MainActor (InputMethodUpdate) async throws -> Void)?
+  private var updateTask: Task<Void, Error>?
+  private(set) var updatePhase: InputMethodUpdatePhase?
+  var showsUpdateCompletion = false
+
+  func cancelUpdate() {
+    guard updatePhase != .replacing else { return }
+    updateTask?.cancel()
+  }
+
   public private(set) var installationState: InputMethodInstallationState = .notInstalled
+  private var deferredUpdate: InputMethodInstallationState?
+  var hasComponentUpdate: Bool {
+    if case .updateAvailable = installationState { return true }
+    return false
+  }
+
+  var shouldPromptForUpdate: Bool {
+    hasComponentUpdate && !isInstalling && !stopped && deferredUpdate != installationState
+  }
+
+  func remindOnNextLaunch() {
+    if hasComponentUpdate { deferredUpdate = installationState }
+  }
+
+  var installationAction: InputMethodText {
+    switch installationState {
+    case .notInstalled: isInstalling ? .installing : .install
+    case .updateAvailable: isInstalling ? .updating : .update
+    default: isInstalling ? .installing : .repair
+    }
+  }
   public private(set) var status: LocalizedStringResource?
   public private(set) var error: LocalizedStringResource?
   private let settings: any SettingsStore
@@ -45,6 +77,7 @@ public final class InputMethodFeatureModel {
     confirmRule: @escaping (String, UUID) async throws -> (UUID, Bool),
     revokeRule: @escaping (UUID) async throws -> Void,
     install: @escaping (URL?) async throws -> Void,
+    update: (@MainActor (InputMethodUpdate) async throws -> Void)? = nil,
     inspectInstallation: @escaping () -> InputMethodInstallationState = { .notInstalled },
     ownedRuleIDs: @escaping () async throws -> Set<UUID> = { [] },
     secureInputEnabled: @escaping () -> Bool = { IsSecureEventInputEnabled() },
@@ -56,6 +89,7 @@ public final class InputMethodFeatureModel {
     self.confirmRule = confirmRule
     self.revokeRule = revokeRule
     self.install = install
+    self.update = update
     self.inspectInstallation = inspectInstallation
     self.installationState = inspectInstallation()
     self.ownedRuleIDs = ownedRuleIDs
@@ -164,40 +198,86 @@ public final class InputMethodFeatureModel {
   }
 
   public func remove(_ suggestion: TypingVocabularySuggestion) async {
-    guard isReady, !stopped,
-      let suggestion = state.suggestions.first(where: { $0.id == suggestion.id }),
-      busyIDs.insert(suggestion.id).inserted
+    guard isReady, !stopped, !busyIDs.contains(suggestion.id),
+      let current = state.suggestions.first(where: { $0.id == suggestion.id })
     else { return }
-    defer { finishMutation(suggestion.id) }
-    do {
-      if suggestion.ownsConfirmedRule, let id = suggestion.confirmedRuleID {
-        try await revokeRule(id)
-      }
-      state.suggestions.removeAll { $0.id == suggestion.id }
-      persist()
-    } catch { self.error = L10n.resource("inputMethod.error.revokeFailed") }
+    await removeSuggestions([current])
   }
 
   public func clearPending() async {
     guard isReady, !stopped else { return }
     invalidatePolicy()
-    let pending = state.suggestions.filter { $0.status != .confirmed && !busyIDs.contains($0.id) }
-    for suggestion in pending { await remove(suggestion) }
+    await removeSuggestions(state.suggestions.filter { $0.status != .confirmed && !busyIDs.contains($0.id) })
+  }
+
+  private func removeSuggestions(_ targets: [TypingVocabularySuggestion]) async {
+    guard !targets.isEmpty else { return }
+    let ids = Set(targets.map(\.id))
+    busyIDs.formUnion(ids)
+    defer {
+      busyIDs.subtract(ids)
+      resumeMutationWaiters()
+    }
+    // Drop ordinary suggestions before suspending. A later observation of the same phrase gets a new ID.
+    let owned = targets.filter { $0.ownsConfirmedRule && $0.confirmedRuleID != nil }
+    let ordinary = ids.subtracting(owned.map(\.id))
+    if !ordinary.isEmpty { state.suggestions.removeAll { ordinary.contains($0.id) } }
+    var revoked: Set<UUID> = []
+    for suggestion in owned {
+      guard let rule = suggestion.confirmedRuleID else { continue }
+      do {
+        try await revokeRule(rule)
+        revoked.insert(suggestion.id)
+      } catch { self.error = L10n.resource("inputMethod.error.revokeFailed") }
+    }
+    if !revoked.isEmpty { state.suggestions.removeAll { revoked.contains($0.id) } }
+    if !ordinary.isEmpty || !revoked.isEmpty { persist() }
   }
 
   public func installInputMethod(importing directory: URL? = nil) async {
     guard !isInstalling, !stopped else { return }
+    let updating = hasComponentUpdate
+    if updating {
+      let offered = installationState
+      refreshInstallationState()
+      guard installationState == offered else { return }
+      remindOnNextLaunch()
+    }
+    showsUpdateCompletion = false
     isInstalling = true
     status = nil
     error = nil
     defer {
+      updatePhase = nil
+      updateTask = nil
       isInstalling = false
       installationState = inspectInstallation()
       resumeMutationWaiters()
     }
     do {
-      try await install(directory)
-      status = L10n.resource("inputMethod.installationCompleted")
+      if updating, let update {
+        guard directory == nil else { throw RimeProfileImportError.alreadyImported }
+        updatePhase = .preparing
+        let request = InputMethodUpdate(
+          offer: installationState,
+          requestExit: { [weak self] pid in self?.channel?.requestExitIfIdle(processID: pid) == true },
+          progress: { [weak self] phase in
+            if self?.updatePhase != phase { self?.updatePhase = phase }
+          })
+        let task = Task { try await update(request) }
+        updateTask = task
+        try await withTaskCancellationHandler {
+          try await task.value
+        } onCancel: {
+          task.cancel()
+        }
+        showsUpdateCompletion = !stopped
+      } else {
+        try await install(directory)
+      }
+      status = updating ? L10n.resource("inputMethod.updateCompleted") : L10n.resource("inputMethod.installationCompleted")
+    } catch is CancellationError {
+      return
     } catch { self.error = L10n.inputMethodInstallationError(error) }
   }
 
@@ -242,7 +322,7 @@ public final class InputMethodFeatureModel {
     let policy = policy()
     switch message.payload {
     case .hello: channel?.send(InputMethodMessage(.policy(policy)), to: sender)
-    case .policy: break
+    case .policy, .quitIfIdle: break
     case .commit(let commit):
       guard commit.isValid, commit.policyRevision == policy.revision,
         policy.permits(commit.application), abs(commit.timestamp.timeIntervalSinceNow) < 5,
@@ -322,6 +402,7 @@ public final class InputMethodFeatureModel {
 
   public func shutdown() async {
     stopped = true
+    cancelUpdate()
     invalidatePolicy()
     channel?.shutdown()
     channel = nil

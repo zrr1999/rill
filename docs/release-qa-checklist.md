@@ -1,42 +1,26 @@
 # Release QA Checklist
 
-This checklist keeps two evidence layers together without treating them as
-interchangeable. Automated prerequisites prove deterministic state-machine,
-filesystem, packaging-policy, and hosted AppKit contracts. The checkboxes record
-what was exercised with the exact packaged release candidate on real systems.
-Copy this file for each candidate and keep it with both evidence sets.
+Copy this checklist for each release candidate. Keep the automated results and device observations together, and complete the checkboxes using the exact packaged candidate on real systems.
 
 ## Automated prerequisite evidence
 
 Attach evidence from the exact candidate commit before beginning device QA:
 
-- `just ci`: maintained prek hooks, generated artifacts, offline dependency policy,
-  full Git/source secret scans, release-policy tests, an arm64 Release build,
-  bundle and signing smoke checks, and the complete Swift test suite.
-- `scripts/preflight.sh commit-messages`: complete messages validated with the
+- `mise run check` and `mise run test --clean --desktop --evidence`: repository hooks,
+  Swift tests including desktop, record stress and UI render checks.
+- `mise run package:smoke --clean`: arm64 Release build, bundle assembly and
+  ad-hoc signing verification.
+- `mise exec -- scripts/check_repository.sh commit-messages`: complete messages validated with the
   pinned ZenDev profile.
-- `uv run --script scripts/check_dependency_security.py --live-osv`: current
+- `mise run audit:dependencies`: current
   advisory results for the exact locked dependency revisions.
 - The corresponding successful GitHub checks and the final DMG SHA-256.
 
-Preserve logs, toolchain versions, expected skips, source commit, and artifact
-hashes together. Local development runs and historical WhisperKit/sherpa-onnx
-results do not satisfy current MLX speech-worker candidate gates. The current
-source and locked model catalog determine which tests and models apply.
+Preserve logs, toolchain versions, expected skips, source commit, and artifact hashes together. Local development runs and historical WhisperKit/sherpa-onnx results do not satisfy current MLX speech-worker candidate gates. The current source and locked model catalog determine which tests and models apply.
 
-Successful `CI - Tests` runs retain a `native-preflight-app-<source revision>`
-artifact for 14 days. It contains the arm64 app assembled and signature-verified
-by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the
-checksum before extraction and record the app's embedded build identity for
-interaction QA. The bundle keeps the existing ad-hoc signature and `preflight`
-version; distribution trust and notarization still need the release candidate.
-Local preflight can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR`
-to an artifact directory. Export happens after all preflight tests pass, and an
-existing archive is preserved rather than overwritten.
+The `Build Rill.app` job in `CI - Tests` retains a `native-preflight-app-release-<run id>-<attempt>` artifact for 14 days. It contains the arm64 app assembled and signature-verified by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the checksum before extraction and record the app's embedded build identity for interaction QA. The bundle keeps the existing ad-hoc signature and `preflight` version; distribution trust and notarization still need the release candidate. The local package smoke check can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR` to an artifact directory. CI exports after the Release lane passes; the parallel Tests lane may still be running. Use the app for acceptance only when that run's `Release preflight` aggregate succeeds. Run the local test suite separately before accepting a local smoke package. An existing archive is preserved rather than overwritten.
 
-Automated checks do not prove Gatekeeper behavior after a real download,
-permission prompts, physical Fn or input-method behavior, acoustic quality,
-or VoiceOver usability. Record those results below with the packaged candidate.
+Automated checks do not prove Gatekeeper behavior after a real download, permission prompts, physical Fn or input-method behavior, acoustic quality, or VoiceOver usability. Record those results below with the packaged candidate.
 
 ## Release identity
 
@@ -56,16 +40,11 @@ or VoiceOver usability. Record those results below with the packaged candidate.
 - Preflight log / SHA-256:
 - Tester and date:
 
-All applicable fields above must identify the same clean, uniquely tagged source
-commit. The speech scope is immutable candidate identity: changing between
-`cloud-only` and `cloud + trusted local` requires a new candidate. Any rebuild,
-model-manifest change, signing change, or DMG change invalidates the remaining
-results.
+All applicable fields above must identify the same clean, uniquely tagged source commit. The speech scope is immutable candidate identity: changing between `cloud-only` and `cloud + trusted local` requires a new candidate. Any rebuild, model-manifest change, signing change, or DMG change invalidates the remaining results.
 
 ## Test matrix
 
-Record the exact hardware model, architecture, macOS build, input method, App
-language, and whether the account was newly created.
+Record the exact hardware model, architecture, macOS build, input method, App language, and whether the account was newly created.
 
 | Required environment | Hardware / OS evidence | Result | Evidence path |
 | --- | --- | --- | --- |
@@ -73,8 +52,7 @@ language, and whether the account was newly created.
 | Latest macOS supported by the candidate, Apple Silicon |  |  |  |
 | Clean local account |  |  |  |
 
-`LC_BUILD_VERSION minos` and deployment-target checks are build evidence only;
-they do not replace running the notarized candidate on macOS 26.
+`LC_BUILD_VERSION minos` and deployment-target checks are build evidence only; they do not replace running the notarized candidate on macOS 26.
 
 ## Installation and trust
 
@@ -111,9 +89,7 @@ For a declared `cloud + trusted local` candidate:
 
 ## App icon surfaces
 
-Run these checks on macOS 26.0 and the current supported macOS with the
-exact installed candidate. Clear stale Finder/Dock icon caches or reinstall the
-candidate before recording a failure.
+Run these checks on macOS 26.0 and the current supported macOS with the exact installed candidate. Clear stale Finder/Dock icon caches or reinstall the candidate before recording a failure.
 
 - [ ] Applications, Finder, Dock, Launchpad, Spotlight, and the App switcher all
       show the routed voice cursor artwork rather than a generic or stale icon.
@@ -126,15 +102,22 @@ candidate before recording a failure.
       background plate, excessive inset, or material that obscures the glyph.
 - [ ] Finder Get Info reports `Rill.icns`, and the installed ICNS SHA-256
       matches the release artifact recorded above.
-- [ ] The installed Rill input source uses the monochrome routed voice cursor
-      in the input menu and source switcher, including the highlighted menu row,
-      in light and dark appearances at 1x and 2x display scales. No generic icon,
-      background tile, clipping, or records indicator appears.
+- [ ] The installed Rill input source uses the monochrome rounded badge with a
+      cutout routed voice cursor in the input menu and source switcher, including
+      the highlighted menu row, in light and dark appearances at 1x and 2x display
+      scales. No generic icon, extra background tile, clipping, or records
+      indicator appears.
 
 ## Clean-account first run
 
-- [ ] The App does not request Input Monitoring, microphone, or Accessibility permission before the
-      user initiates the corresponding setup action.
+- [ ] With Fn recording enabled and microphone access undecided, the first
+      foreground setup sheet requests microphone access once. Background
+      launch, a disabled Fn workflow, or reopening deferred setup must not
+      initiate a request. Input Monitoring and Accessibility still require
+      their respective setup actions.
+- [ ] Deny microphone access, then press Fn. Check the recording notice
+      points to Privacy settings without a system alert, start cue, or
+      microphone activity. Grant access and verify a new press can record.
 - [ ] Denying each permission produces an actionable state and does not loop.
 - [ ] Granting each permission recovers without deleting user settings.
 - [ ] The Activity page remains incomplete when Input Monitoring preflight passes but
@@ -144,9 +127,13 @@ candidate before recording a failure.
       Command-V must pass through unchanged with capture enabled or disabled.
 - [ ] Keychain creation, restart, logout/login, and App relaunch preserve readable
       encrypted state.
+- [ ] In a disposable account, save a test LLM credential in a login Keychain
+      build, then launch a build signed with an application identifier twice.
+      Smart Cleanup remains available after migration and after replacing the
+      credential and relaunching. Clearing the credential blocks the required
+      rewrite before Fn recording starts.
 - [ ] Revoking a permission while recording or delivering fails closed and cleans
       temporary audio.
-
 - [ ] With queued records present, native copy/paste and menu-bar Paste use the
       original system clipboard. Queue changes, capture pause/resume, privacy
       changes, and app exit do not replace clipboard contents.
@@ -156,9 +143,7 @@ candidate before recording a failure.
 
 ## Input and global shortcuts
 
-Run each case with the Simplified Chinese and US input sources and with at least
-TextEdit, Safari, and a password field as the foreground target. Exercise the
-clipboard-panel shortcut cases with Clipboard Capture both enabled and disabled.
+Run each case with the Simplified Chinese and US input sources and with at least TextEdit, Safari, and a password field as the foreground target. Exercise the clipboard-panel shortcut cases with Clipboard Capture both enabled and disabled.
 
 - [ ] With Clipboard Capture on, Left Command double tap opens the clipboard
       panel once.
@@ -176,6 +161,12 @@ clipboard-panel shortcut cases with Clipboard Capture both enabled and disabled.
       the explicit panel shortcut.
 - [ ] Push-to-talk press/release, event-tap interruption, and permission loss do
       not leave recording latched.
+- [ ] In a test profile with Smart Cleanup selected and its required API key
+      missing, press Fn over a text editor. Confirm the overlay points to
+      Language Model settings, focus stays in the editor, and capture never
+      starts. Check the five-second dismissal and the failure details in
+      Activity. Restore a valid test configuration and retry before dismissal.
+      The previous timer must not hide the recording.
 - [ ] With Toggle Recording off, release physical Fn about half a second before
       finishing a phrase: the recording surface disappears immediately and stays
       hidden while capture continues for 500 ms; the final words reach recognition. The stop cue plays
@@ -195,10 +186,31 @@ clipboard-panel shortcut cases with Clipboard Capture both enabled and disabled.
 - [ ] Text is never delivered after the target App, PID, or secure-input state
       changes.
 
+### Long dictation at natural pauses
+
+Before merging automatic segmentation, use the candidate with local Qwen,
+realtime preview and Smart Cleanup. Hold physical Fn in an empty local editor.
+Use only consented speech and a provider approved for that material.
+
+- [ ] Start with a short phrase, then dictate for 45–60 seconds. After 20–25
+      seconds, pause for a second mid-sentence, then continue. Include a product
+      name, a draft release, a number, a negation and a conditional correction
+      across a pause. Check preview continuity, the final syllable and a single
+      paste into the original editor. For a successful split, confirm
+      `provider.openai.rewrite.started` reports `provider.segment_count` above
+      one. Compare the delivered meaning with the audio.
+- [ ] Repeat without a clear pause and with plain transcription. Check the
+      full recording is recognized without duplicated or missing text. Verify
+      one more short utterance after cancelling during a long recording.
+      No cancelled text should appear in either result.
+- [ ] Pair the same authorized recordings in both [ASR replay modes](asr-evaluation.md#长录音停顿分段对照).
+      Review errors at each boundary and compare worker latency separately
+      from physical Fn release through save and paste. Record model, hardware,
+      workflow, results and any remaining gaps without attaching private audio.
+
 ## Clipboard capture control
 
-Run this pass with pre-existing Clipboard history so disabling automatic capture
-cannot be confused with deleting stored content.
+Run this pass with pre-existing Clipboard history so disabling automatic capture cannot be confused with deleting stored content.
 
 - [ ] Turn Clipboard Capture off in Settings and confirm the menu-bar control and
       main Clipboard page immediately show the same disabled state while existing
@@ -220,8 +232,12 @@ cannot be confused with deleting stored content.
 
 Complete the pass in both App languages.
 
-- [ ] All Records, collections, Activity, Workflows, and all six settings panes in the
-      main window have a coherent VoiceOver reading and focus order. Back (⌘[) returns
+- [ ] All Records, collections, Activity, Workflows, and all six settings pages in the
+      main window have a coherent VoiceOver reading and focus order. Model services
+      is one sidebar page with four expandable service modules; their titles use only
+      the selected interface language. Deep links expand and focus their module,
+      and only the selected page exposes its controls. Wake listening belongs to Input.
+      Back (⌘[) returns
       to the page that was open before Settings. Settings → Data → Diagnostics remains
       accessible without changing that saved route.
 - [ ] Restricted history previews expose only the same truncated text shown
@@ -234,6 +250,11 @@ Complete the pass in both App languages.
       leaves record, collection, page, workflow, and settings results usable.
       Record results come first, Show More retains selection, and a deleted record
       reports that it is unavailable rather than selecting a different item.
+- [ ] Confirm an input method update both while composing and after switching
+      sources. Verify cancellation, legacy manual exit, idle cooperative exit,
+      and retry after refusal. Confirm that no unrelated input method quits,
+      the original dictionary reopens, and failed registration leaves a
+      recoverable component.
 - [ ] Global-search arrow selection moves VoiceOver focus to exactly one current
       result; Return opens the announced result, and refreshed results never
       leave focus on an item that disappeared.
@@ -268,7 +289,6 @@ Complete the pass in both App languages.
       and Cancel preserves every item. Delete does not escape a Chinese or English
       text/input-method edit, and parent shortcuts stay inactive while a sheet or
       confirmation is present.
-
 - [ ] In the clipboard panel and main Record inspector, preview a captured image,
       open the larger image, then close it with Escape. A second Escape closes
       the quick-panel preview before dismissing the panel; no paste occurs.
@@ -281,6 +301,17 @@ Complete the pass in both App languages.
 
 ## Speech and privacy paths
 
+- [ ] Launch with Smart Cleanup selected for Fn, a configured text service and
+      no matching grant. After voice setup, the foreground window should show
+      the workflow and service host before recording. **Ask When Recording**
+      keeps the per-run choice. Reactivating the window should not repeat the
+      startup question. Local dictation should skip it entirely.
+- [ ] Choose **Allow and Remember** at startup, press Fn, quit,
+      relaunch, and reinstall the candidate while retaining its data. With the
+      same workflow and service configuration, startup and Fn both skip the
+      question. A sensitive application still blocks cloud processing. Revoking
+      that grant or changing the service configuration requires confirmation;
+      **Allow Once** still prompts on the next run.
 - [ ] For `cloud-only`, local setup and preparation remain unavailable across
       restart and never fall back to an ambient cache, legacy loader, or model
       network request.
@@ -378,8 +409,9 @@ Complete the pass in both App languages.
       managed WAV, and restores wake listening without replaying the text.
 - [ ] With macOS output unmuted and at an audible level, Fn capture and wake-word
       activation use the same start cue. Hold-to-talk, toggle, manual, and menu-bar
-      capture play one start cue after readiness and one stop cue after input
-      closes. Cancellation, failed starts, and rapid replacement never replay
+      capture play one start cue after authorization and wait for its playback
+      to complete before starting microphone capture, then play one stop cue
+      after input closes. Cancellation and rapid replacement never replay
       stale cues; wake activation never duplicates its start cue. Verify with
       speakers and headphones that the start cue does not obscure the first
       syllable or appear in the transcript. A voice-assistant run speaks its LLM
@@ -393,9 +425,7 @@ Complete the pass in both App languages.
 
 ## External output actions
 
-Use disposable local destinations and remove them after the candidate is signed
-off. Do not use a real automation, note archive, or sensitive transcription as
-test data.
+Use disposable local destinations and remove them after the candidate is signed off. Do not use a real automation, note archive, or sensitive transcription as test data.
 
 - [ ] A disposable Shortcut receives one intended transcription through the
       configured `Run Shortcut` workflow and runs exactly once. A missing or
@@ -440,9 +470,11 @@ test data.
       a consumed history-only item is never reactivated by a later assignment.
 - [ ] Copy a multi-item rich clipboard and large image near the temporary archive
       and image budgets. The main UI remains responsive while ImageIO works,
-      in-budget content restores every original representation, over-budget or
-      invalid content fails before replacement, and an external copy during image
-      processing wins without being overwritten.
+      in-budget content restores every original representation, and an external
+      copy during image processing wins without being overwritten. With an
+      over-budget or unreadable clipboard, dictation and Record text use keyboard
+      insertion into the focused app without replacing the clipboard. Image and
+      file paste must fail before replacement.
 - [ ] Force a clipboard save failure and confirm the main Clipboard page retains
       the warning, automatic retry and the single-flight immediate Retry do not
       duplicate state, successful recovery clears the warning, and the floating
@@ -462,10 +494,7 @@ test data.
 
 ## Sign-off
 
-Apple Voice Processing and AGC are capture-frontend controls. Until controlled
-raw-versus-processed acoustic A/B evidence is attached, release notes must not
-describe them as a dedicated broadband denoiser, claim a quantitative noise
-reduction level, or imply that every diagnostics/prerecorded path is processed.
+Apple Voice Processing and AGC are capture-frontend controls. Until controlled raw-versus-processed acoustic A/B evidence is attached, release notes must not describe them as a dedicated broadband denoiser, claim a quantitative noise reduction level, or imply that every diagnostics/prerecorded path is processed.
 
 - Product:
 - Privacy/security:
@@ -473,16 +502,11 @@ reduction level, or imply that every diagnostics/prerecorded path is processed.
 - Accessibility:
 - Known limitations linked from release notes:
 
-Any unchecked required or scope-applicable item is a release blocker. Mark the
-other speech-scope branch `N/A` in the copied candidate checklist; leaving both
-branches unresolved is not acceptable. A feature can be treated as out of scope
-only when its UI, documentation, and stored-configuration migration are updated
-in the same release.
+Any unchecked required or scope-applicable item is a release blocker. Mark the other speech-scope branch `N/A` in the copied candidate checklist; leaving both branches unresolved is not acceptable. A feature can be treated as out of scope only when its UI, documentation, and stored-configuration migration are updated in the same release.
 
 ## Continuous output (Command-Shift-V)
 
-Use the exact candidate and an isolated test database. Application compatibility
-is established per app and content type; see [continuous output](continuous-output.md).
+Use the exact candidate and an isolated test database. Application compatibility is established per app and content type; see [continuous output](continuous-output.md).
 
 - [ ] Native Command-C/X/V pass through with capture on/off and with pending entries.
 - [ ] Default and custom Output Next shortcuts work, report conflicts, and do not repeat while held.
@@ -499,34 +523,26 @@ is established per app and content type; see [continuous output](continuous-outp
 
 ### Editable pending drafts
 
-- [ ] Hover the freely placed capsule for 120ms: the separate page opens without
-      moving or resizing the capsule, stealing focus, or capturing an output target.
-      Drag from the capsule before the delay: it moves without opening the page.
-- [ ] Cross the gap to the page and return during the 220ms exit delay. The page
-      stays open. Keep a button pressed or edit with the pointer outside: it must
-      not collapse. Verify Keep open, attached sheets, and physical IME candidates.
-      Small movements within 6pt of the page edge must not start dismissal; a quick
-      pass over the capsule must not open it after the pointer has already left.
+- [ ] Press Cmd+Cmd in an external App. The unified panel opens centered on the
+      pointer's display, initially in Collections. Switch to Drafts, close, and
+      invoke again: the last mode returns. Repeat the shortcut in either mode to
+      close it, leaving no resident capsule or other idle Record window.
+- [ ] Check Escape, the header Close button, Done Editing, and focus loss to
+      another window. Each dismisses the panel without losing saved text or
+      selection. An attached sheet closes before the panel; physical IME candidates
+      take precedence. Returning focus during the dismissal delay keeps it open.
 - [ ] Change modes, counts, selections and output status while preparing to click
       Copy or Send. Window geometry and the bottom action positions stay fixed.
-- [ ] Drag the open pair near every screen edge and across displays. The capsule
-      reaches the 12pt screen margin independently of the wider page. Near the top,
-      the page moves below the capsule; near the bottom, it moves above. Keep the
-      current side while the full page fits, and keep a 14pt gap without overlap.
-      When neither side fits, limit the page height to available space and switch
-      only when the other side has more than 24pt extra space; small movements
-      near the midpoint must not repeatedly flip it. Restore normal height when
-      space returns. Reopen after a display change. Physical IME composition and
-      attached sheets must prevent dragging.
-- [ ] Check capsule drag/close and keyboard or VoiceOver expansion. No separate
-      collapse button is present; Escape and pointer exit retain their own behavior.
+- [ ] Invoke on each display, including after disconnecting a display. Keep the
+      page inside the visible screen with a 12pt margin; smaller screens reduce
+      its size. Verify Close and both mode controls with keyboard and VoiceOver.
 - [ ] Enable voice collection and clipboard collection separately, both in Settings
-      and in Drafts. Each enables the same saved preference and opens the resident
-      panel without stealing key focus. Relaunch with either enabled and check restoration.
-- [ ] Send a pending item and switch applications: Drafts stays visible. Close it
-      explicitly, then enable the other source to reopen it without losing edits or selection.
-- [ ] Focus an external text field, enter the already-visible Drafts window, and
-      send. Each new editing visit captures that target; arrivals and Send never recapture it.
+      and in Drafts. Each enables the same saved preference without opening the
+      panel. Relaunch with either enabled and receive new items: it stays hidden.
+- [ ] Send a pending item: the Record panel closes before output. Required output
+      confirmation and file/image dragging remain available in their temporary
+      window. Reopen explicitly to continue editing; arrivals and Send never
+      recapture the target from the original editing visit.
 - [ ] Open Drafts from both the menu bar and Record toolbar in Chinese/English,
       light/dark appearance and a narrow window; inspect selection contrast and VoiceOver labels.
 - [ ] With the physical Chinese IME, compose, choose candidates, replace a selection,

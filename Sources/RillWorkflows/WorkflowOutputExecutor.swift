@@ -13,7 +13,8 @@ struct WorkflowOutputExecutor: Sendable {
     finalText: String,
     recognition: RecognitionResult,
     in session: WorkflowRunSession,
-    bufferEntryID: BufferEntryID? = nil
+    bufferEntryID: BufferEntryID? = nil,
+    capturedAudio: CapturedAudio? = nil
   ) async throws -> DeliveryExecutionSummary {
     var actionContext = ActionContext(
       runID: session.runID,
@@ -34,6 +35,8 @@ struct WorkflowOutputExecutor: Sendable {
         throw SessionCoordinator.SessionError.missingAction(reference.id)
       }
       actionContext.actionConfiguration = session.resolvedPlan.outputConfigurations[actionIndex]
+      actionContext.capturedAudio = reference.id == RecordActionID.store ? capturedAudio : nil
+      actionContext.bufferEntryID = reference.configuration.buffer == "speech" ? bufferEntryID : nil
       let result: ActionResult
       do {
         try Task.checkCancellation()
@@ -53,6 +56,7 @@ struct WorkflowOutputExecutor: Sendable {
           actionIndex: actionIndex,
           text: finalText,
           context: actionContext,
+          excludeFromCapture: reference.configuration.excludeFromCapture,
           runID: session.runID,
           workflow: session.presentation,
           receiptIsActive: session.receiptIsActive
@@ -75,6 +79,7 @@ struct WorkflowOutputExecutor: Sendable {
       switch result {
       case .injected, .copiedToClipboard, .storedRecord, .externalOutput:
         summary.successfulActionCount += 1
+        summary.storedRecordID = summary.storedRecordID ?? result.storedRecordID
       case .skipped:
         summary.skippedActionCount += 1
       case .failed(let message):
@@ -94,6 +99,7 @@ struct WorkflowOutputExecutor: Sendable {
     text: String,
     recordDraft: RecordDraft? = nil,
     context: ActionContext,
+    excludeFromCapture: Bool = true,
     runID: UUID,
     workflow: WorkflowPresentation,
     receiptIsActive: Bool
@@ -133,7 +139,7 @@ struct WorkflowOutputExecutor: Sendable {
             workflowID: context.workflow.id,
             workflowRunID: context.runID,
             workflow: context.workflow.presentation,
-            captureTags: context.workflow.excludesOutputFromRecordCapture
+            captureTags: excludeFromCapture
               ? [.excludeFromWorkflowCapture]
               : [],
             alternatives: context.recognitionResult.candidateSets.flatMap { set in
@@ -151,7 +157,6 @@ struct WorkflowOutputExecutor: Sendable {
         result: WorkflowActionResultCode(result),
         receiptIsActive: receiptIsActive
       )
-      await eventBus.publish(.actionExecuted(run: .init(runID: runID, lane: lane), actionID: actionID, result: result))
       await runDiagnostics.recordAction(
         runID: runID,
         workflow: workflow,
@@ -191,9 +196,9 @@ struct WorkflowOutputExecutor: Sendable {
       runID: runID,
       actionIndex: actionIndex,
       result: WorkflowActionResultCode(result),
-      receiptIsActive: receiptIsActive
+      receiptIsActive: receiptIsActive,
+      storedRecordID: result.storedRecordID
     )
-    await eventBus.publish(.actionExecuted(run: .init(runID: runID, lane: lane), actionID: actionID, result: result))
     await runDiagnostics.recordAction(
       runID: runID,
       workflow: workflow,
@@ -209,6 +214,7 @@ struct WorkflowOutputExecutor: Sendable {
     actionIndex: Int,
     result: WorkflowActionResultCode,
     receiptIsActive: Bool,
+    storedRecordID: RecordID? = nil,
     failureDisposition: OutputFailureDisposition? = nil
   ) async {
     guard receiptIsActive, let runReceiptRecorder else { return }
@@ -217,6 +223,7 @@ struct WorkflowOutputExecutor: Sendable {
         runID: runID,
         actionIndex: actionIndex,
         result: result,
+        storedRecordID: storedRecordID,
         failureDisposition: failureDisposition
       )
     } catch {
@@ -249,6 +256,7 @@ struct WorkflowOutputExecutor: Sendable {
 struct DeliveryExecutionSummary: Sendable, Equatable {
   var successfulActionCount = 0
   var skippedActionCount = 0
+  var storedRecordID: RecordID?
 
   var terminalReceipt: WorkflowRunTermination {
     if successfulActionCount == 0, skippedActionCount > 0 {

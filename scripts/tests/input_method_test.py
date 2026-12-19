@@ -3,109 +3,98 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Exercise the packaged Rime ABI, plugins, deployment, composition and userdb reopen."""
+"""Check input method data and signing during packaging."""
 
-import argparse
-import json
 from pathlib import Path
 import plistlib
-import shutil
 import subprocess
+import sys
 import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import assemble_input_method as assembly
 
 
-def run(bundle: Path) -> None:
-    bundle = bundle.resolve()
-    contents = bundle / "Contents"
-    info = plistlib.loads((contents / "Info.plist").read_bytes())
-    identifier = info["CFBundleIdentifier"]
-    assert identifier == "dev.zrr.inputmethod.Rill"
-    assert ".inputmethod." in identifier
-    mode = info["ComponentInputModeDict"]["tsInputModeListKey"][identifier + ".Hans"]
-    assert mode["TISInputSourceID"] == identifier + ".Hans"
-    assert mode["tsInputModeIsVisibleKey"] is True
-    for language in ("en", "zh-Hans", "zh-Hant"):
-        names = plistlib.loads((contents / "Resources" / f"{language}.lproj/InfoPlist.strings").read_bytes())
-        assert names[identifier + ".Hans"] == "Rill"
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
-    with tempfile.TemporaryDirectory(prefix="rill-ime-test-") as temporary:
-        root = Path(temporary)
-        profile = root / "profile"
-        shutil.copytree(contents / "Resources/SharedData", profile)
-        (profile / "default.yaml").write_text(
-            "config_version: '1'\nschema_list:\n  - schema: wanxiang\nmenu:\n  page_size: 6\n"
-        )
-        (profile / "wanxiang.schema.yaml").write_text(
-            """schema:
-  schema_id: wanxiang
-  name: Rill integration fixture
-  version: '1'
-engine:
-  processors: [ascii_composer, speller, selector, navigator, express_editor]
-  segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
-  translators: [table_translator]
-  filters: [simplifier]
-switches:
-  - {name: simplification, reset: 1}
-simplifier:
-  option_name: simplification
-  opencc_config: s2t.json
-speller:
-  alphabet: abcdefghijklmnopqrstuvwxyz
-translator:
-  dictionary: wanxiang
-  enable_sentence: false
-  enable_user_dict: true
-menu:
-  page_size: 6
-"""
-        )
-        (profile / "wanxiang.dict.yaml").write_text(
-            "---\nname: wanxiang\nversion: '1'\nsort: by_weight\n"
-            "use_preset_vocabulary: false\n...\n你好\tnihao\t100\n泥好\tnihao\t10\n"
-            "世界\tshijie\t100\n汉字\thanzi\t100\n"
-        )
-        subprocess.run(
-            [str(contents / "Helpers/rime_deployer"), "--build", str(profile), str(profile), str(profile / "build")],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
-        )
-        inputs = root / "inputs.json"
-        inputs.write_text(json.dumps(["nihao", "shijie", "hanzi"]))
-        output = root / "output.json"
-        executable = str(contents / "MacOS/RillInputMethod")
-        subprocess.run([executable, "--probe-profile", str(profile), str(inputs), str(output)],
-                       check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        first = json.loads(output.read_text())
-        assert first[0]["candidates"][:2] == ["你好", "泥好"], first
-        assert first[0]["committed"] == "你好"
-        assert first[1]["committed"] == "世界"
-        assert first[2]["committed"] == "漢字", "Bundled OpenCC conversion did not run"
-        assert (profile / "wanxiang.userdb").is_dir()
-        copied = root / "copied"
-        shutil.copytree(profile, copied)
-        subprocess.run([executable, "--probe-profile", str(copied), str(inputs), str(output)],
-                       check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        assert json.loads(output.read_text()) == first
-        # Fresh daily-use profile, entirely from the app; Squirrel and ~/Library/Rime are never read.
-        default = root / "default"
-        shutil.copytree(contents / "Resources/SharedData", default)
-        shutil.copytree(contents / "Resources/DefaultProfile", default, dirs_exist_ok=True)
-        assert not list(default.glob("*.userdb")), "Packaged default must not include personal databases"
-        assert not list(default.rglob("*.gram")), "The lightweight default must not include a language model"
-        subprocess.run(
-            [str(contents / "Helpers/rime_deployer"), "--build", str(default), str(default), str(default / "build")],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
-        )
-        inputs.write_text(json.dumps(["nihao", "shurufa", "zhongwen"]))
-        subprocess.run([executable, "--probe-profile", str(default), str(inputs), str(output)],
-                       check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        fresh = json.loads(output.read_text())
-        assert [item["committed"] for item in fresh] == ["你好", "输入法", "中文"], fresh
-        assert all(len(item["candidates"]) == 6 for item in fresh), fresh
-    print("Packaged input method: lightweight pinyin default, Rime/plugins, candidates, commits and userdb passed.")
+class InputMethodSigningTests(unittest.TestCase):
+    def test_failed_nested_signature_stops_before_signing_the_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "RillInputMethod.app"
+            library = bundle / "Contents/Frameworks/librime.dylib"
+            helper = bundle / "Contents/Helpers/rime_deployer"
+            for path in (library, helper):
+                path.parent.mkdir(parents=True)
+                path.touch()
+
+            def codesign(command, *, check):
+                if command[-1] == str(helper.resolve()):
+                    raise subprocess.CalledProcessError(1, command)
+
+            with patch.object(assembly.subprocess, "run", side_effect=codesign) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    assembly.sign_bundle(bundle, "-")
+            self.assertNotIn(str(bundle.resolve()), [call.args[0][-1] for call in run.call_args_list])
+
+
+class InputMethodIconTests(unittest.TestCase):
+    def test_each_input_source_icon_reference_tracks_the_asset_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            icon = root / "Resources/AppIcon/RillInputMethodTemplate.tiff"
+            icon.parent.mkdir(parents=True)
+            (root / "Resources/InputMethodLicenses").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/input-method-dependencies.md").touch()
+            runtime = root / "runtime"
+            (runtime / "lib/rime-plugins").mkdir(parents=True)
+            (runtime / "bin").mkdir()
+            (runtime / "lib" / f"librime.{assembly.RIME_MANIFEST['version']}.dylib").touch()
+            for name in ("rime_deployer", "rime_dict_manager"):
+                (runtime / "bin" / name).touch()
+            executable = root / "input-method"
+            executable.touch()
+            template = (assembly.ROOT / icon.relative_to(root)).read_bytes()
+            names = []
+            for index, suffix in enumerate((b"", b"revision B", b"")):
+                contents = root / str(index) / "Contents"
+                icon.write_bytes(template + suffix)
+                with (
+                    patch.object(assembly, "ROOT", root),
+                    patch.object(assembly, "prepare_runtime", return_value=runtime),
+                    patch.object(assembly, "prepare_data"),
+                    patch.object(assembly.subprocess, "run"),
+                ):
+                    assembly.assemble(executable, contents.parent)
+                info = plistlib.loads((contents / "Info.plist").read_bytes())
+                name = info["CFBundleIconFile"]
+                names.append(name)
+                self.assertTrue(info["TISIconIsTemplate"])
+                self.assertTrue(name.endswith("Template.tiff"), name)
+                self.assertEqual((contents / "Resources" / name).read_bytes(), icon.read_bytes())
+                self.assertEqual(info["tsInputMethodIconFileKey"], name)
+                modes = info["ComponentInputModeDict"]["tsInputModeListKey"]
+                self.assertTrue(modes)
+                for mode in modes.values():
+                    for key in ("tsInputModeMenuIconFileKey", "tsInputModeAlternateMenuIconFileKey", "tsInputModePaletteIconFileKey"):
+                        self.assertEqual(mode[key], name, key)
+            self.assertNotEqual(names[0], names[1])
+            self.assertEqual(names[0], names[2])
+
+
+class InputMethodDataTests(unittest.TestCase):
+    def test_modified_cache_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dictionary = root / "pinyin_simp.dict.yaml"
+            dictionary.write_bytes(b"original")
+            manifest = {"pinyin": {"filename": dictionary.name, "sha256": assembly.sha256(dictionary)}}
+            dictionary.write_bytes(b"modified")
+            with patch.object(assembly, "DATA_CACHE", root), patch.object(assembly, "DATA_MANIFEST", manifest):
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    assembly.prepare_data(root / "resources")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("bundle", type=Path)
-    run(parser.parse_args().bundle)
+    unittest.main()

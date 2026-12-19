@@ -5,6 +5,7 @@
 # ///
 """Check architectural dependencies using SwiftPM and the Swift parser."""
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
@@ -20,23 +21,23 @@ DEPENDENCIES = {
     "RillSpeechContracts": {"RillCore"},
     "RillRecords": {"RillCore"},
     "RillKnowledge": {"RillCore"},
-    "RillSpeech": {"RillCore", "RillPlatform", "RillSpeechContracts"},
+    "RillSpeech": {"RillCore", "RillSpeechContracts"},
     "RillClipboard": {"RillCore", "RillPlatform", "RillRecords"},
-    "RillWorkflows": {"RillCore", "RillKnowledge", "RillRecords", "RillSpeech", "RillSpeechContracts"},
+    "RillWorkflows": {"RillCore", "RillKnowledge", "RillRecords"},
     "RillPersistence": {"GRDB", "RillCore"},
     "RillPlatform": {"RillCore", "RillInputMethodContracts", "TOML"},
     "RillProviders": {"OpenAI", "RillCore", "RillSpeech", "RillSpeechContracts"},
-    "RillUI": {"RillCore", "RillInputMethodContracts", "RillInputMethodIPC", "RillKnowledge", "RillRecords", "RillSpeech", "RillWorkflows"},
-    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows"},
-    "RillMLXRuntime": {"HuggingFace", "MLX", "MLXAudioCore", "MLXAudioSTT", "MLXAudioTTS", "MLXAudioVAD", "MLXEmbedders", "MLXHuggingFace", "MLXLMCommon", "MLXNN", "RillCore", "RillSpeechContracts", "Tokenizers"},
-    "RillSpeechWorker": {"RillCore", "RillMLXRuntime", "RillSpeechContracts"},
-    "RillTestSupport": {"RillCore", "RillDomainTestSupport", "RillKnowledge", "RillRecords", "RillSpeech", "RillUI", "RillWorkflows"},
+    "RillUI": {"RillCore", "RillInputMethodContracts", "RillInputMethodIPC", "RillKnowledge", "RillRecords", "RillWorkflows"},
+    "RillApp": {"RillClipboard", "RillCore", "RillKnowledge", "RillPersistence", "RillPlatform", "RillProviders", "RillRecords", "RillSpeech", "RillSpeechContracts", "RillUI", "RillWorkflows", "Sparkle"},
+    "RillMLXRuntime": {"Crypto", "HuggingFace", "MLX", "MLXAudioCore", "MLXAudioSTT", "MLXAudioTTS", "MLXAudioVAD", "MLXEmbedders", "MLXHuggingFace", "MLXLMCommon", "MLXNN", "RillCore", "RillSpeechContracts", "Tokenizers"},
+    "RillSpeechWorker": {"RillMLXRuntime", "RillSpeechContracts"},
+    "RillTestSupport": {"RillCore", "RillKnowledge", "RillRecords", "RillSpeech", "RillUI", "RillWorkflows"},
     "RillDomainTestSupport": {"RillCore", "RillKnowledge", "RillPlatform", "RillRecords", "RillSpeech", "RillWorkflows"},
 }
 
 FOUNDATION_IMPORTS = {"Foundation", "CryptoKit", "Dispatch", "Darwin"}
 SYSTEM_IMPORTS = {
-    "RillCore": FOUNDATION_IMPORTS,
+    "RillCore": FOUNDATION_IMPORTS | {"Synchronization"},
     "RillTestSupport": FOUNDATION_IMPORTS | {"AppKit", "XCTest"},
     "RillDomainTestSupport": FOUNDATION_IMPORTS,
     "RillSpeechContracts": FOUNDATION_IMPORTS,
@@ -48,18 +49,18 @@ SYSTEM_IMPORTS = {
     "CRime": set(),
     "RillInputMethodContracts": FOUNDATION_IMPORTS,
     "RillInputMethodIPC": FOUNDATION_IMPORTS | {"Security"},
-    "RillInputMethodKit": FOUNDATION_IMPORTS | {"AppKit", "InputMethodKit", "Carbon", "Combine", "SwiftUI"},
+    "RillInputMethodKit": FOUNDATION_IMPORTS | {"AppKit", "InputMethodKit", "Carbon", "Combine", "CoreGraphics", "IOKit", "SwiftUI"},
     "RillInputMethod": FOUNDATION_IMPORTS | {"AppKit", "InputMethodKit"},
     "RillMLXRuntime": FOUNDATION_IMPORTS,
     "RillSpeechWorker": FOUNDATION_IMPORTS,
     "RillPersistence": FOUNDATION_IMPORTS | {"OSLog", "SQLite3"},
     "RillProviders": FOUNDATION_IMPORTS | {"OSLog"},
     "RillPlatform": FOUNDATION_IMPORTS | {"AVFoundation", "AudioToolbox", "OSLog", "AppKit", "ApplicationServices",
-        "Carbon", "CoreGraphics", "ImageIO", "Observation", "ScreenCaptureKit", "Security",
+        "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "LocalAuthentication", "Observation", "ScreenCaptureKit", "Security",
         "UniformTypeIdentifiers"},
     "RillUI": FOUNDATION_IMPORTS | {"AppKit", "Carbon", "ImageIO", "Observation", "Quartz",
         "QuartzCore", "QuickLookThumbnailing", "SwiftUI", "UniformTypeIdentifiers"},
-    "RillApp": FOUNDATION_IMPORTS | {"AppKit", "ApplicationServices", "Combine", "Observation", "QuartzCore", "SwiftUI"},
+    "RillApp": FOUNDATION_IMPORTS | {"AppIntents", "AppKit", "ApplicationServices", "Combine", "Observation", "QuartzCore", "SwiftUI"},
 }
 TEST_IMPORTS = set().union(*SYSTEM_IMPORTS.values()) | {"Testing", "XCTest", "os"}
 
@@ -79,6 +80,7 @@ def main() -> None:
     production = {name for name, target in targets.items() if target["type"] != "test"}
     if production != DEPENDENCIES.keys():
         raise SystemExit(f"Every production target needs an explicit policy: {sorted(production ^ DEPENDENCIES.keys())}")
+    failures: list[str] = []
     for name, target in targets.items():
         is_test = target["type"] == "test"
         source_root = ROOT / target.get("path", str(Path("Tests" if is_test else "Sources") / name))
@@ -92,9 +94,15 @@ def main() -> None:
         declared = {next(iter(dependency.values()))[0] for dependency in target["dependencies"]}
         permitted = declared | (TEST_IMPORTS if is_test else SYSTEM_IMPORTS[name])
         if unexpected := imports - permitted:
-            raise SystemExit(f"{name}: undeclared or forbidden imports: {sorted(unexpected)}")
+            failures.append(f"{name}: undeclared or forbidden imports: {sorted(unexpected)}")
+        internal = set(DEPENDENCIES)
+        if unused := (declared & internal) - imports:
+            failures.append(f"{name}: declared internal dependencies are not imported: {sorted(unused)}")
+    if failures:
+        raise SystemExit("\n".join(failures))
     print("Module boundaries passed (SwiftPM graph and parsed imports)")
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     main()

@@ -37,10 +37,10 @@ public actor SessionCoordinator {
         return message
       case .noSpeech:
         return HistoryFailureSanitizer.noSpeechMessage
-      case .unsupportedWorkflow(.legacyClipboardAutomationUnsupported):
-        return "Legacy clipboard event automation is disabled until production actions and execution receipts are available."
-      case .unsupportedWorkflow(.invalidEventType):
-        return "The workflow declares an invalid event type."
+      case .unsupportedWorkflow(.wrongExecutionSurface):
+        return "The workflow is not supported on this execution surface."
+      case .unsupportedWorkflow(.invalidConfiguration):
+        return "The workflow declaration is invalid."
       case .unsupportedWorkflow(.plannedCapabilityUnavailable):
         return "The workflow is planned but unavailable in this build."
       case .privacyAuthorizationRequired:
@@ -179,6 +179,8 @@ public actor SessionCoordinator {
     state
   }
 
+  var queuedRunCountForTesting: Int { runLaneWaiters.count }
+
   public func shutdownRecordDeliverySettlements() async {
     bufferCleanupIsShuttingDown = true
     let cleanupTasks = Array(speechBufferCleanupTasks.values)
@@ -267,13 +269,19 @@ private extension SessionCoordinator.State {
 }
 
 public extension SessionCoordinator {
-  /// Pure configuration check: no context capture, authorization, provider calls, or outputs.
+  /// Runs the declared input from one admitted context. Text input uses its authorized clipboard snapshot.
   func run(
     runID providedRunID: UUID? = nil,
     triggerEvent: WorkflowTriggerEvent? = nil,
     capturedAudio: CapturedAudio? = nil,
     authorizedContext: AuthorizedWorkflowRunContext
   ) async {
+    if authorizedContext.workflow.inputKind == .text {
+      await runRecognizedText(
+        authorizedContext.contextSnapshot.clipboard.plainText,
+        runID: providedRunID, triggerEvent: triggerEvent, authorizedContext: authorizedContext)
+      return
+    }
     let runID = providedRunID ?? UUID()
     do {
       try await authorizedContext.consume()
@@ -292,6 +300,12 @@ public extension SessionCoordinator {
         workflow: authorizedContext.workflow,
         trigger: runReceiptTrigger(for: triggerEvent)
       )
+      return
+    }
+    guard authorizedContext.workflow.inputKind != .record else {
+      await rejectAuthorizedInvocation(
+        runID: runID, workflow: authorizedContext.workflow,
+        trigger: runReceiptTrigger(for: triggerEvent), message: PrivacyRunGate.GateError.recordOperationUnsupported.localizedDescription)
       return
     }
     await run(
@@ -329,7 +343,7 @@ public extension SessionCoordinator {
       )
       return
     }
-    guard case .capture = authorizedContext.invocation else {
+    guard case .capture = authorizedContext.invocation, authorizedContext.workflow.inputKind != .record else {
       await rejectAuthorizedInvocation(
         runID: runID,
         workflow: authorizedContext.workflow,
@@ -527,6 +541,9 @@ public extension SessionCoordinator {
           throw SessionError.missingAction(RecordActionID.store)
         }
       }
+      if session.bufferDraftInput == nil, let reservation = try await observeCollectedSpeech(runID: runID, workflow: workflow) {
+        try await reservation.committed.value
+      }
       failureStage = .recognizing
       let recognition: RecognitionResult
       let recognitionDurationMilliseconds: UInt64?
@@ -571,14 +588,12 @@ public extension SessionCoordinator {
         from: resolvedRecognition,
         in: session,
         initialSteps: processingSteps,
-        correctionContext: correctionContext,
-        allowsSpeechTextFallback: (capturedAudio != nil || preRecognizedText != nil)
-          && workflow.speechMode != .voiceAssistant
+        correctionContext: correctionContext
       )
       try Task.checkCancellation()
       if correctionContext?.request.authorization?.isValid == false { throw CancellationError() }
       let finalText = transformation.finalText
-      let correctionSource = RecognitionCorrectionSource(
+      var correctionSource = RecognitionCorrectionSource(
         preMappingText: resolvedRecognition.bestText,
         context: vocabularyContext(in: session),
         languageModelInputTexts:
@@ -600,8 +615,10 @@ public extension SessionCoordinator {
       let deliverySummary = try await deliver(
         finalText: finalText,
         recognition: resolvedRecognition,
+        capturedAudio: capturedAudio,
         in: session
       )
+      correctionSource.storedRecordID = deliverySummary.storedRecordID
       await finishRunReceipt(
         runID: runID,
         isActive: receiptIsActive,
@@ -613,9 +630,11 @@ public extension SessionCoordinator {
         correctionSource: correctionSource,
         contextHistoryUpdate: contextPreparation?.historyUpdate
       )
+      await finishCollectedSpeech(runID: runID)
       completed = true
       return .completed(summary)
     } catch {
+      await finishCollectedSpeech(runID: runID)
       contextPreparation?.cancel()
       let failedWorkflow = workflow.presentation
       if failureStage == .recognizing,
@@ -890,12 +909,11 @@ public extension SessionCoordinator {
           result: .storedRecord,
           receiptIsActive: receiptIsActive
         )
-        await eventBus.publish(.actionExecuted(run: .init(runID: runID, lane: lane), actionID: selectedActionID, result: .storedRecord))
         await runDiagnostics.recordAction(
           runID: runID,
           workflow: workflow.presentation,
           actionID: selectedActionID,
-          result: .storedRecord
+          result: .storedRecord(lease.record.id)
         )
         _ = try await recordDeliveryCoordinator.completeDelivery(lease.id)
         await finishRunReceipt(
@@ -1397,7 +1415,6 @@ private extension SessionCoordinator {
       ]
     )
 
-    await eventBus.publish(.contextCaptured(run: .init(runID: runID, lane: lane), snapshot: contextSnapshot))
     var recognitionOptions: SpeechRecognitionRequestOptions
     if let providedRecognitionOptions {
       recognitionOptions = providedRecognitionOptions
@@ -1415,10 +1432,9 @@ private extension SessionCoordinator {
     }
     let vocabularyContext = VocabularyRuleContext(
       contextSnapshot: contextSnapshot,
-      recordCollectionID: workflow.legacyTargetRecordCollectionID,
+      recordCollectionID: workflow.targetRecordCollectionIDs.first?.rawValue,
       locale: recognitionOptions.language
         ?? workflow.plan.setup.speechRoute?.language
-        ?? workflow.metadata[WorkflowMetadataKey.languageOverride]
     )
     let collections: [VocabularyCollection]
     if let snapshot = recognitionOptions.vocabulary {
@@ -1440,8 +1456,7 @@ private extension SessionCoordinator {
         workflow: workflow,
         collections: collections,
         context: vocabularyContext,
-        input: compilationInput,
-        allowEmptyOutput: trigger == .failedAudioRecovery
+        input: compilationInput
       )
     } catch {
       throw SessionError.invalidWorkflowPlan(error.localizedDescription)
@@ -1617,9 +1632,9 @@ private extension SessionCoordinator {
   private func vocabularyContext(in session: RunSession) -> VocabularyRuleContext {
     VocabularyRuleContext(
       contextSnapshot: session.contextSnapshot,
-      recordCollectionID: session.workflow.legacyTargetRecordCollectionID,
+      recordCollectionID: session.workflow.targetRecordCollectionIDs.first?.rawValue,
       locale: session.recognitionOptions.language
-        ?? session.workflow.metadata[WorkflowMetadataKey.languageOverride]
+        ?? session.workflow.plan.setup.speechRoute?.language
     )
   }
 
@@ -1677,12 +1692,16 @@ private extension SessionCoordinator {
   private func deliver(
     finalText: String,
     recognition: RecognitionResult,
+    capturedAudio: CapturedAudio? = nil,
     in session: RunSession
   ) async throws -> DeliveryExecutionSummary {
     state = .delivering(session.runID)
     return try await outputExecutor.deliver(
-      finalText: finalText, recognition: recognition, in: session,
-      bufferEntryID: speechBufferInputs[session.runID]?.id
+      finalText: finalText,
+      recognition: recognition,
+      in: session,
+      bufferEntryID: speechBufferInputs[session.runID]?.id,
+      capturedAudio: capturedAudio
     )
   }
 
@@ -1736,7 +1755,7 @@ private extension SessionCoordinator.State {
 
 extension SessionCoordinator {
   func observeCollectedSpeech(runID: UUID, workflow: WorkflowDefinition) async throws -> BufferInputReservation? {
-    guard workflow.metadata[WorkflowMetadataKey.collectSpeech] == "true" else { return nil }
+    guard workflow.collectsSpeech else { return nil }
     if let reservation = speechBufferInputs[runID] { return reservation }
     let reservation = try await recordStore.observeBufferInput(in: RecordBuffer.speechID)
     speechBufferInputs[runID] = reservation

@@ -4,24 +4,6 @@ import RillCore
 import RillWorkflows
 import RillRecords
 import RillKnowledge
-import RillSpeech
-
-enum AppCredentialPersistenceError: LocalizedError {
-  case secureStoreUnavailable
-  case settingsStoreUnavailable
-  case verificationFailed
-
-  var errorDescription: String? {
-    switch self {
-    case .secureStoreUnavailable:
-      return "Secure credential storage is unavailable."
-    case .settingsStoreUnavailable:
-      return "Provider settings storage is unavailable."
-    case .verificationFailed:
-      return "The provider configuration could not be saved and verified."
-    }
-  }
-}
 
 public enum VocabularyCorrectionSaveOutcome: Sendable, Equatable {
   case created(ruleID: UUID)
@@ -80,15 +62,15 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
   case speechRoute
   case localSpeech
   case openAI
-  case intelligent
   case input
+  case launcher
 
   public var id: String { rawValue }
 
   var settingKeys: Set<AppSettingKey> {
     switch self {
     case .interface:
-      [.interfaceLanguage]
+      [.interfaceLanguage, .voiceSetupCompleted]
     case .systemClipboard:
       [
         .systemClipboardCaptureEnabled,
@@ -109,14 +91,11 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
       ]
     case .openAI:
       [.openAIBaseURL, .openAIModel]
-    case .intelligent:
-      [.intelligentBaseURL, .intelligentModel]
+
     case .input:
-      [
-        .builtinPushToTalkOutputMode,
-        .longRecordingModeEnabled,
-        .recordingDurationLimit,
-      ]
+      [.longRecordingModeEnabled, .recordingDurationLimit]
+    case .launcher:
+      [.launcherShortcutEnabled]
     }
   }
 
@@ -133,9 +112,10 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .systemClipboard: L10n.resource("settings.domain.systemClipboard")
     case .speechRoute: L10n.resource("settings.domain.speechRoute")
     case .localSpeech: L10n.resource("settings.domain.localSpeech")
-    case .openAI: L10n.resource("models.fast")
-    case .intelligent: L10n.resource("models.intelligent")
+    case .openAI: L10n.resource("models.service.llm")
+
     case .input: L10n.resource("settings.domain.input")
+    case .launcher: L10n.resource("launcher.title")
     }
   }
 }
@@ -151,9 +131,6 @@ enum ProviderSettingsPersistenceError: LocalizedError, Sendable, Equatable {
     L10n.resource("AppModel.SettingsPersistence.Saved.speech.provider.settings.are.unavailable")
   }
 
-  func message(language: AppLanguage) -> String {
-    presentation.string(for: language)
-  }
 }
 
 typealias SettingsStoreWriteOperation =
@@ -188,32 +165,6 @@ struct RetryableSettingsStoreWrite: Sendable {
   }
 }
 
-enum StoredSettingsLoadWarning: Sendable {
-  case storedValuesUnavailable
-  case customWorkflows
-  case workflowEnabledStates
-  case downloadedModelMetadata
-  case vocabularyRules
-  case openAICredential
-
-  var presentation: LocalizedStringResource {
-    switch self {
-    case .storedValuesUnavailable:
-      L10n.resource("AppModel.SettingsPersistence.One.or.more.stored.settings.could.not.be.read.Affected.features.remain")
-    case .customWorkflows:
-      L10n.resource("AppModel.SettingsPersistence.Custom.workflows.could.not.be.loaded.and.were.ignored")
-    case .workflowEnabledStates:
-      L10n.resource("AppModel.SettingsPersistence.Workflow.enabled.states.could.not.be.loaded.and.were.ignored")
-    case .downloadedModelMetadata:
-      L10n.resource("AppModel.SettingsPersistence.Downloaded.model.metadata.could.not.be.loaded.and.was.ignored")
-    case .vocabularyRules:
-      L10n.resource("AppModel.SettingsPersistence.Vocabulary.rules.could.not.be.loaded.and.were.ignored")
-    case .openAICredential:
-      L10n.resource("AppModel.SettingsPersistence.The.LLM.Provider.credential.could.not.be.read.from.secure.storage")
-    }
-  }
-}
-
 public enum StoredSettingsDomainAvailability: Sendable, Equatable {
   case available
   case unavailable
@@ -226,61 +177,25 @@ enum StoredSettingsDomain: Sendable, Hashable {
 }
 
 struct StoredAppSettingsSnapshot: Sendable {
+  let values: [AppSettingKey: String]
+  let legacyWorkflowSettingsPresent: Bool
   let persistentSettingsStoreWasAvailable: Bool
   let unavailableSettingKeys: Set<AppSettingKey>
   let legacyLocalSpeechMigrationValues: [AppSettingKey: String]
-  let language: String?
-  let customWorkflows: [WorkflowDefinition]
-  let workflowCustomizations: [WorkflowCustomization]
-  let workflowLibraryNeedsMigration: Bool
-  let workflowEnabledStates: [UUID: Bool]
-  let systemClipboardCaptureEnabled: String?
-  let recordHistoryVisibility: String?
-  let bufferOutputHotkey: String?
-  let recordPanelHotkey: String?
-  let preferredSpeechEngine: String?
-  let ttsModel: String?
-  let localSpeechModel: String?
   let downloadedLocalSpeechModels: [String]
-  let localSpeechPrewarm: String?
-  let enabledSpeechModels: String?
-  let residentSpeechModels: String?
-  let residentSpeechBudgetConfirmation: String?
-  let speechModelMeasuredPeaks: String?
   let openAIAPIKey: String?
   let openAICredentialAvailability: OpenAICredentialAvailability
-  let openAIBaseURL: String?
-  let openAIModel: String?
-  let intelligentAPIKey: String?
-  let intelligentCredentialAvailability: OpenAICredentialAvailability
-  let intelligentBaseURL: String?
-  let intelligentModel: String?
-  let vocabularyRules: [VocabularyRule]
+
   let vocabularyCollections: [VocabularyCollection]
   let vocabularyBindings: [VocabularyCollectionBinding]
   let vocabularyLibraryNeedsMigration: Bool
   let privacyPolicySettings: PrivacyPolicySettings
   let privacySettingsWereInvalid: Bool
-  let recordRetentionPeriod: String?
-  let runHistoryRetentionPeriod: String?
-  let failedAudioRecoveryEnabled: String?
-  let corpusRecordingArchiveEnabled: String?
-  let builtinPushToTalkOutputMode: String?
-  let longRecordingModeEnabled: String?
-  let recordingDurationLimit: String?
-  let loadWarnings: [StoredSettingsLoadWarning]
   let unavailableDomains: Set<StoredSettingsDomain>
 }
 
-struct InitialWorkflowFileLoad: Sendable {
-  let result: WorkflowFileLoadResult
-  let didMigrateLegacyWorkflows: Bool
-}
-
 struct RecoverableStoredSettingsDomains: Sendable {
-  let customWorkflows: [WorkflowDefinition]?
   let workflowFiles: WorkflowFileLoadResult?
-  let workflowEnabledStates: [UUID: Bool]?
   let downloadedLocalSpeechModels: [String]?
   let vocabularyRules: [VocabularyRule]?
 }
@@ -290,25 +205,10 @@ enum StoredSettingsCollectionValidationError: Error {
   case duplicateIdentifier
 }
 
-enum WorkflowFileMigrationError: Error {
-  case verificationFailed
-}
-
-struct LegacyLocalSpeechSettingResolution {
-  let value: String?
-  let usedLegacyValue: Bool
-  let isUnavailable: Bool
-}
-
 extension AppModel {
   static let scalarSettingsKeys = Set(
     ScalarSettingsDomain.allCases.flatMap(\.settingKeys)
   )
-
-  private static let privacySettingKeys = AppSettingsCodec.privacySettingKeys
-
-  private static let openAIConfigurationSettingKeys = AppSettingsCodec
-    .openAIConfigurationSettingKeys
 
   func loadSettings() {
     guard settingsStore != nil || credentialStore != nil else {
@@ -318,9 +218,9 @@ extension AppModel {
       applyResolvedClipboardCapturePreference(enabled: false)
       localSpeechSettingsSource.markUnavailable()
       self.voice.shouldPrepareLocalSpeechModelAfterInitialSettingsLoad = false
-      for role in LanguageModelRole.allCases {
-        self.settings.setCredentialAvailability(.inaccessible, for: role)
-        self.publishLanguageModelSettings(for: role)
+      do {
+        self.settings.setCredentialAvailability(.inaccessible)
+        self.publishLanguageModelSettings()
       }
       vocabularyRuleSource.markUnavailable(
         reason: "Persistent settings storage is unavailable."
@@ -362,11 +262,7 @@ extension AppModel {
           credentialStore: credentialStore,
           requiresPersistentPrivacySettings: requiresPersistentPrivacySettings
         )
-        let workflowFiles = await AppSettingsCodec.loadAndMigrateWorkflowFiles(
-          from: workflowFileStore,
-          legacyWorkflows: settings.customWorkflows,
-          enabledStates: settings.workflowEnabledStates
-        )
+        let workflowFiles = await workflowFileStore?.load()
         guard taskOwner.isActive(in: slot, id: taskID),
           !Task.isCancelled,
           !self.hasBegunApplicationShutdown,
@@ -391,9 +287,9 @@ extension AppModel {
         self.applyResolvedClipboardCapturePreference(enabled: false)
         self.localSpeechSettingsSource.markUnavailable()
         self.voice.shouldPrepareLocalSpeechModelAfterInitialSettingsLoad = false
-        for role in LanguageModelRole.allCases {
-          self.settings.setCredentialAvailability(.inaccessible, for: role)
-          self.publishLanguageModelSettings(for: role)
+        do {
+          self.settings.setCredentialAvailability(.inaccessible)
+          self.publishLanguageModelSettings()
         }
         self.settings.isRestoringSettings = true
         self.applyPrivacyPolicySettings(.defaults)
@@ -413,9 +309,6 @@ extension AppModel {
           reason: "Configuration storage could not be loaded."
         )
         self.settings.privacySettingsLoadFailure = L10n.resource("run.privacyLoadBlockedRetry")
-        self.append(
-          L10n.resource("run.configurationStorageUnavailable")
-        )
       }
     }
     taskOwner.replaceActive(in: slot, id: taskID, with: task)
@@ -423,7 +316,7 @@ extension AppModel {
 
   func applyStoredSettings(
     _ settings: StoredAppSettingsSnapshot,
-    workflowFiles: InitialWorkflowFileLoad? = nil
+    workflowFiles: WorkflowFileLoadResult? = nil
   ) {
     let shouldPrepareLocalSpeechModel = self.voice.shouldPrepareLocalSpeechModelAfterInitialSettingsLoad
     self.settings.unavailableScalarSettingKeys = settings.unavailableSettingKeys.intersection(
@@ -432,6 +325,9 @@ extension AppModel {
     self.settings.isRestoringSettings = true
     applyStoredWorkflowSettings(settings, workflowFiles: workflowFiles)
     applyStoredInterfaceSettings(settings)
+    let available = settings.values.filter { shouldApplyStoredSetting($0.key) }
+    applyScalarSettings(available, in: .input)
+    applyScalarSettings(available, in: .launcher)
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -439,7 +335,7 @@ extension AppModel {
     applyStoredPrivacySettings(settings)
     applyStoredHistoryRetentionSettings(settings)
     applyStoredFailedAudioRecoverySetting(settings)
-    corpusArchive.applyStored(settings.corpusRecordingArchiveEnabled, available: settings.persistentSettingsStoreWasAvailable)
+    corpusArchive.applyStored(settings.values[.corpusRecordingArchiveEnabled], available: settings.persistentSettingsStoreWasAvailable)
     rebuildWorkflowLibrary()
     self.settings.isRestoringSettings = false
     synchronizeLocalSpeechSettingsSource()
@@ -449,14 +345,7 @@ extension AppModel {
     self.settings.settingsKeysModifiedDuringInitialLoad.removeAll()
     self.voice.shouldPrepareLocalSpeechModelAfterInitialSettingsLoad = false
     synchronizeResidentSpeechModels(from: [])
-    if settings.workflowLibraryNeedsMigration
-      || settings.vocabularyLibraryNeedsMigration
-      || workflowFiles?.didMigrateLegacyWorkflows == true
-    {
-      persistWorkflowCompositionMigration(
-        retiringLegacyWorkflows: workflowFiles?.didMigrateLegacyWorkflows == true
-          ? settings.customWorkflows : nil)
-    }
+    if settings.vocabularyLibraryNeedsMigration { vocabulary.commit() }
     var localSpeechMigrationValues = settings.legacyLocalSpeechMigrationValues
     if let trustedLocalSpeechModelMigration,
       self.settings.localSpeechModel == trustedLocalSpeechModelMigration
@@ -468,10 +357,6 @@ extension AppModel {
       excluding: settingsModifiedDuringLoad
     )
     loadFailedAudioRecoveryReceipts()
-    for warning in settings.loadWarnings {
-      let presentation = warning.presentation
-      append(presentation)
-    }
     performLocalHistoryRetention(startPeriodicMaintenanceAfterCompletion: true)
     if shouldPrepareLocalSpeechModel {
       prepareLocalSpeechModel()
@@ -505,7 +390,7 @@ extension AppModel {
     self.history.clipboardHistoryRetentionSettingIsInvalid = false
     self.history.runHistoryRetentionSettingIsInvalid = false
     recordRetentionPeriod = resolvedHistoryRetentionPeriod(
-      settings.recordRetentionPeriod,
+      settings.values[.recordRetentionPeriod],
       isRecordSetting: true,
       settingWasUnavailable: settings.unavailableSettingKeys.contains(
         .recordRetentionPeriod
@@ -513,7 +398,7 @@ extension AppModel {
     )
     history.applyRunHistoryRetentionPeriod(
       resolvedHistoryRetentionPeriod(
-        settings.runHistoryRetentionPeriod,
+        settings.values[.runHistoryRetentionPeriod],
         isRecordSetting: false,
         settingWasUnavailable: settings.unavailableSettingKeys.contains(
           .runHistoryRetentionPeriod
@@ -524,20 +409,20 @@ extension AppModel {
   }
 
   func applyStoredFailedAudioRecoverySetting(_ settings: StoredAppSettingsSnapshot) {
-    guard settings.persistentSettingsStoreWasAvailable else {
-      self.voice.failedAudioRecoveryEnabled = false
+    self.voice.failedAudioRecoveryEnabled = false
+    self.voice.failedAudioRecoverySettingWarningResource = nil
+    guard settings.persistentSettingsStoreWasAvailable else { return }
+    guard !settings.unavailableSettingKeys.contains(.failedAudioRecoveryEnabled) else {
+      self.voice.failedAudioRecoverySettingWarningResource = L10n.resource("run.failedRecoverySettingInvalid")
       return
     }
-    switch settings.failedAudioRecoveryEnabled {
+    switch settings.values[.failedAudioRecoveryEnabled] {
     case "true":
       self.voice.failedAudioRecoveryEnabled = true
     case nil, "", "false":
-      self.voice.failedAudioRecoveryEnabled = false
+      break
     default:
-      self.voice.failedAudioRecoveryEnabled = false
-      append(
-        L10n.resource("run.failedRecoverySettingInvalid")
-      )
+      self.voice.failedAudioRecoverySettingWarningResource = L10n.resource("run.failedRecoverySettingInvalid")
     }
   }
 
@@ -552,9 +437,6 @@ extension AppModel {
       } else {
         self.history.runHistoryRetentionSettingIsInvalid = true
       }
-      append(
-        L10n.runHistoryRetentionReadFailed(isRecordSetting: isRecordSetting)
-      )
       return .forever
     }
     guard let rawValue, !rawValue.isEmpty else {
@@ -566,9 +448,6 @@ extension AppModel {
       } else {
         self.history.runHistoryRetentionSettingIsInvalid = true
       }
-      append(
-        L10n.runHistoryRetentionInvalid(isRecordSetting: isRecordSetting)
-      )
       return .forever
     }
     return period
@@ -576,8 +455,9 @@ extension AppModel {
 
   func applyStoredWorkflowSettings(
     _ settings: StoredAppSettingsSnapshot,
-    workflowFiles: InitialWorkflowFileLoad?
+    workflowFiles: WorkflowFileLoadResult?
   ) {
+    self.workflowLibrary.legacyWorkflowSettingsPresent = settings.legacyWorkflowSettingsPresent
     let storedDomainUnavailable = settings.unavailableDomains.contains(.workflowLibrary)
     if storedDomainUnavailable, workflowFiles == nil {
       markStoredSettingsDomainUnavailable(.workflowLibrary)
@@ -585,59 +465,11 @@ extension AppModel {
     }
     guard !self.workflowLibrary.hasModifiedWorkflowLibrary else { return }
 
-    let usesTOMLSource: Bool
     if let workflowFiles {
-      usesTOMLSource = settings.customWorkflows.isEmpty || workflowFiles.didMigrateLegacyWorkflows
+      self.workflowLibrary.installFileLoad(workflowFiles, in: workflowFileStore?.configurationDirectoryURL)
     } else {
-      usesTOMLSource = false
+      self.workflowLibrary.customWorkflows = []
     }
-
-    if usesTOMLSource, let workflowFiles {
-      self.workflowLibrary.usesWorkflowFilesAsSource = true
-      self.workflowLibrary.customWorkflows = workflowFiles.result.records.map(\.workflow)
-      self.workflowLibrary.workflowFileSourcesByID = Dictionary(
-        uniqueKeysWithValues: workflowFiles.result.records.compactMap { record in
-          record.source.map { (record.workflow.id, $0) }
-        })
-      self.workflowLibrary.workflowFileIssues = workflowFiles.result.issues
-      self.workflowLibrary.invalidWorkflowFileIDs = Set(self.workflowLibrary.workflowFileIssues.compactMap(\.workflowID))
-      self.workflowLibrary.workflowFileURLsByID = Dictionary(
-        uniqueKeysWithValues: workflowFiles.result.records.map {
-          ($0.workflow.id, $0.fileURL)
-        }
-      )
-      if let directory = workflowFileStore?.configurationDirectoryURL {
-        for issue in self.workflowLibrary.workflowFileIssues {
-          if let id = issue.workflowID, self.workflowLibrary.workflowFileURLsByID[id] == nil {
-            self.workflowLibrary.workflowFileURLsByID[id] = directory.appendingPathComponent(issue.filename)
-          }
-        }
-      }
-      self.workflowLibrary.workflowEnabledStates =
-        storedDomainUnavailable
-        ? [:]
-        : settings.workflowEnabledStates
-      for record in workflowFiles.result.records {
-        self.workflowLibrary.workflowEnabledStates[record.workflow.id] = record.isEnabled
-      }
-    } else {
-      self.workflowLibrary.usesWorkflowFilesAsSource = false
-      self.workflowLibrary.customWorkflows = settings.customWorkflows
-      let partialRecords = workflowFiles?.result.records ?? []
-      self.workflowLibrary.workflowFileURLsByID = Dictionary(
-        uniqueKeysWithValues: partialRecords.map {
-          ($0.workflow.id, $0.fileURL)
-        })
-      self.workflowLibrary.workflowFileSourcesByID = Dictionary(
-        uniqueKeysWithValues: partialRecords.compactMap { record in
-          record.source.map { (record.workflow.id, $0) }
-        })
-      self.workflowLibrary.workflowEnabledStates = settings.workflowEnabledStates
-    }
-    self.workflowLibrary.workflowCustomizations =
-      storedDomainUnavailable
-      ? []
-      : settings.workflowCustomizations
 
     if storedDomainUnavailable {
       markStoredSettingsDomainUnavailable(.workflowLibrary)
@@ -646,7 +478,7 @@ extension AppModel {
       self.workflowLibrary.workflowLibraryErrorPresentation = { [weak self] language in
         guard let self else { return nil }
         return self.workflowFileIssueMessage(
-          workflowFiles?.result.issues ?? [], language: language)
+          workflowFiles?.issues ?? [], language: language)
       }
     }
     rebuildWorkflowLibrary()
@@ -660,46 +492,8 @@ extension AppModel {
     let result = await workflowFileStore.load()
     guard !hasBegunApplicationShutdown, generation == self.workflowLibrary.workflowFileLoadGeneration else { return }
 
-    // A failed first-run migration deliberately keeps the legacy definitions active.
-    // Do not let a manual reload of an empty directory discard that recovery copy.
-    let shouldAdoptFileSource = self.workflowLibrary.usesWorkflowFilesAsSource || self.workflowLibrary.customWorkflows.isEmpty
-    guard shouldAdoptFileSource else {
-      self.workflowLibrary.workflowLibraryErrorPresentation = { [weak self] language in
-        guard let self else { return nil }
-        return self.workflowFileIssueMessage(result.issues, language: language)
-      }
-      return
-    }
-
-    self.workflowLibrary.usesWorkflowFilesAsSource = true
-    let previousCustomIDs = Set(self.workflowLibrary.customWorkflows.map(\.id))
-    let invalidNames = Set(result.issues.map(\.filename))
-    let retainedInvalid = self.workflowLibrary.customWorkflows.filter { workflow in
-      self.workflowLibrary.workflowFileURLsByID[workflow.id].map { invalidNames.contains($0.lastPathComponent) } ?? false
-    }
-    self.workflowLibrary.workflowFileIssues = result.issues
-    self.workflowLibrary.invalidWorkflowFileIDs = Set(result.issues.compactMap(\.workflowID)).union(
-      retainedInvalid.map(\.id))
-    let validIDs = Set(result.records.map { $0.workflow.id })
-    self.workflowLibrary.customWorkflows =
-      result.records.map(\.workflow) + retainedInvalid.filter { !validIDs.contains($0.id) }
-    let invalidURLs = self.workflowLibrary.workflowFileURLsByID.filter { self.workflowLibrary.invalidWorkflowFileIDs.contains($0.key) }
-    self.workflowLibrary.workflowFileSourcesByID = Dictionary(
-      uniqueKeysWithValues: result.records.compactMap { record in
-        record.source.map { (record.workflow.id, $0) }
-      })
-    self.workflowLibrary.workflowFileURLsByID = Dictionary(
-      uniqueKeysWithValues: result.records.map {
-        ($0.workflow.id, $0.fileURL)
-      }
-    )
-    self.workflowLibrary.workflowFileURLsByID.merge(invalidURLs) { current, _ in current }
-    for workflowID in previousCustomIDs {
-      self.workflowLibrary.workflowEnabledStates.removeValue(forKey: workflowID)
-    }
-    for record in result.records {
-      self.workflowLibrary.workflowEnabledStates[record.workflow.id] = record.isEnabled
-    }
+    self.workflowLibrary.installFileLoad(
+      result, in: workflowFileStore.configurationDirectoryURL, retainingInvalidWorkflows: true)
     if isWorkflowLibraryAvailable {
       self.workflowLibrary.workflowLibraryErrorPresentation = { [weak self] language in
         guard let self else { return nil }
@@ -709,7 +503,6 @@ extension AppModel {
       refreshUnavailableStoredSettingsDomainErrors()
     }
     rebuildWorkflowLibrary()
-    persistWorkflowEnabledStates()
   }
 
   func workflowFileIssueMessage(_ issues: [WorkflowFileIssue], language: AppLanguage) -> String? {
@@ -727,8 +520,11 @@ extension AppModel {
   }
 
   func applyStoredInterfaceSettings(_ settings: StoredAppSettingsSnapshot) {
+    if shouldApplyStoredSetting(.voiceSetupCompleted) {
+      didFinishVoiceSetup = settings.values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
+    }
     if shouldApplyStoredSetting(.interfaceLanguage),
-      let storedLanguage = settings.language,
+      let storedLanguage = settings.values[.interfaceLanguage],
       let restoredLanguage = AppLanguage(rawValue: storedLanguage)
     {
       self.applyLanguage(restoredLanguage)
@@ -738,19 +534,19 @@ extension AppModel {
       applyResolvedClipboardCapturePreference(enabled: false)
     } else if shouldApplyStoredSetting(.systemClipboardCaptureEnabled) {
       applyResolvedClipboardCapturePreference(
-        enabled: settings.systemClipboardCaptureEnabled.flatMap(
+        enabled: settings.values[.systemClipboardCaptureEnabled].flatMap(
           AppSettingsCodec.storedBooleanIfValid) ?? false
       )
     }
 
     if shouldApplyStoredSetting(.recordHistoryVisibility),
-      let rawVisibility = settings.recordHistoryVisibility,
+      let rawVisibility = settings.values[.recordHistoryVisibility],
       let visibility = RecordHistoryVisibility(rawValue: rawVisibility)
     {
       applyRecordHistoryVisibility(visibility)
     }
 
-    if shouldApplyStoredSetting(.bufferOutputHotkey), let value = settings.bufferOutputHotkey,
+    if shouldApplyStoredSetting(.bufferOutputHotkey), let value = settings.values[.bufferOutputHotkey],
       case .keyboardShortcut = HotkeyBindingDescriptor(storageString: value)
     {
       applyBufferOutputHotkeyBinding(HotkeyBindingDescriptor(storageString: value))
@@ -758,54 +554,32 @@ extension AppModel {
     if shouldApplyStoredSetting(.recordPanelHotkey) {
       applyRecordPanelHotkeyBinding(
         HotkeyBindingDescriptor(
-          storageString: settings.recordPanelHotkey
+          storageString: settings.values[.recordPanelHotkey]
         ))
     }
   }
 
   func applyStoredSpeechSettings(_ settings: StoredAppSettingsSnapshot) {
     if shouldApplyStoredSetting(.preferredSpeechEngine),
-      let rawEngine = settings.preferredSpeechEngine,
+      let rawEngine = settings.values[.preferredSpeechEngine],
       let engine = PreferredSpeechEngine(rawValue: rawEngine)
     {
       applyPreferredSpeechEngine(engine)
     }
 
     if shouldApplyStoredSetting(.ttsModel) {
-      let storedModel = settings.ttsModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let storedModel = settings.values[.ttsModel]?.trimmingCharacters(in: .whitespacesAndNewlines)
       applyTTSModelIdentifier(
         ttsModelOptions.contains(where: { $0.id == storedModel })
           ? (storedModel ?? defaultTTSModelIdentifier)
           : defaultTTSModelIdentifier)
-    }
-
-    if shouldApplyStoredSetting(.builtinPushToTalkOutputMode),
-      let rawOutputMode = settings.builtinPushToTalkOutputMode,
-      let outputMode = BuiltinPushToTalkOutputMode(rawValue: rawOutputMode)
-    {
-      applyBuiltinPushToTalkOutputMode(outputMode)
-    }
-
-    if shouldApplyStoredSetting(.longRecordingModeEnabled),
-      let rawLongRecordingMode = settings.longRecordingModeEnabled
-    {
-      applyLongRecordingModeEnabled(
-        AppSettingsCodec.storedBoolean(
-          rawLongRecordingMode, defaultValue: false))
-    }
-
-    if shouldApplyStoredSetting(.recordingDurationLimit),
-      let rawDurationLimit = settings.recordingDurationLimit,
-      let durationLimit = RecordingDurationLimit(rawValue: rawDurationLimit)
-    {
-      applyRecordingDurationLimit(durationLimit)
     }
   }
 
   func applyStoredLocalSpeechSettings(_ settings: StoredAppSettingsSnapshot) -> String? {
     let shouldApplyStoredModel = shouldApplyStoredSetting(.localSpeechModel)
     let trustedModelMigration = trustedLocalSpeechModelMigrationTarget(
-      storedModel: settings.localSpeechModel,
+      storedModel: settings.values[.localSpeechModel],
       shouldApplyStoredModel: shouldApplyStoredModel
     )
     if settings.unavailableDomains.contains(.downloadedModelMetadata) {
@@ -817,16 +591,16 @@ extension AppModel {
         trustedLocalSpeechModels.contains(where: { $0.id == modelIdentifier })
       }
     }
-    if shouldApplyStoredModel, let model = settings.localSpeechModel {
+    if shouldApplyStoredModel, let model = settings.values[.localSpeechModel] {
       applyLocalSpeechModel(model)
     }
-    if shouldApplyStoredSetting(.localSpeechPrewarm), let prewarm = settings.localSpeechPrewarm {
+    if shouldApplyStoredSetting(.localSpeechPrewarm), let prewarm = settings.values[.localSpeechPrewarm] {
       applyLocalSpeechPrewarm(
         AppSettingsCodec.storedBoolean(
           prewarm, defaultValue: LocalSpeechSettings().prewarm))
     }
     if shouldApplyStoredSetting(.enabledSpeechModels),
-      let rawValue = settings.enabledSpeechModels,
+      let rawValue = settings.values[.enabledSpeechModels],
       let values = try? AppSettingsCodec.loadDownloadedLocalSpeechModels(from: rawValue)
     {
       applyEnabledSpeechModelIDs(
@@ -835,14 +609,14 @@ extension AppModel {
         ))
     }
     if shouldApplyStoredSetting(.residentSpeechModels),
-      let rawValue = settings.residentSpeechModels,
+      let rawValue = settings.values[.residentSpeechModels],
       let values = try? AppSettingsCodec.loadDownloadedLocalSpeechModels(from: rawValue)
     {
       applyResidentSpeechModelIDs(Set(values).intersection(self.settings.enabledSpeechModelIDs))
     }
     if shouldApplyStoredSetting(.speechModelMeasuredPeaks),
       let values = try? AppSettingsCodec.loadMeasuredSpeechModelPeaks(
-        from: settings.speechModelMeasuredPeaks
+        from: settings.values[.speechModelMeasuredPeaks]
       )
     {
       let catalogIDs = Set(speechModelResourceCatalog.map(\.id))
@@ -850,7 +624,7 @@ extension AppModel {
     }
     if shouldApplyStoredSetting(.residentSpeechBudgetConfirmation) {
       let value =
-        settings.residentSpeechBudgetConfirmation?
+        settings.values[.residentSpeechBudgetConfirmation]?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       applyResidentSpeechBudgetConfirmation(value == residentSpeechModelBudget.confirmationFingerprint ? value : nil)
     }
@@ -895,29 +669,17 @@ extension AppModel {
   }
 
   func applyStoredOpenAISettings(_ snapshot: StoredAppSettingsSnapshot) {
-    for role in LanguageModelRole.allCases {
-      let key = role == .fast ? snapshot.openAIAPIKey : snapshot.intelligentAPIKey
-      let baseURL = role == .fast ? snapshot.openAIBaseURL : snapshot.intelligentBaseURL
-      let model = role == .fast ? snapshot.openAIModel : snapshot.intelligentModel
-      if shouldApplyStoredSetting(role.credentialKey.legacySettingKey) {
-        applyLanguageModelAPIKey(key ?? "", for: role)
-        settings.setCredentialAvailability(
-          role == .fast ? snapshot.openAICredentialAvailability : snapshot.intelligentCredentialAvailability,
-          for: role)
-      }
-      if shouldApplyStoredSetting(role.baseURLKey), let baseURL {
-        applyLanguageModelBaseURL(baseURL, for: role)
-      }
-      if shouldApplyStoredSetting(role.modelKey), let model {
-        applyLanguageModelIdentifier(model, for: role)
-      }
-      publishLanguageModelSettings(for: role)
+    if shouldApplyStoredSetting(SecureCredentialKey.openAIAPIKey.legacySettingKey) {
+      applyLanguageModelAPIKey(snapshot.openAIAPIKey ?? "")
+      settings.setCredentialAvailability(snapshot.openAICredentialAvailability)
     }
+    applyScalarSettings(snapshot.values.filter { shouldApplyStoredSetting($0.key) }, in: .openAI)
+    publishLanguageModelSettings()
   }
 
   public func retryUnavailableScalarSettings(in domain: ScalarSettingsDomain) {
-    if domain == .openAI || domain == .intelligent {
-      retryOpenAICredentialLoad(for: domain == .openAI ? .fast : .intelligent)
+    if domain == .openAI {
+      retryOpenAICredentialLoad()
       return
     }
     guard !hasBegunApplicationShutdown,
@@ -953,46 +715,11 @@ extension AppModel {
             .legacyWhisperKitPrewarm,
           ]
           : Array(domain.settingKeys)
-        let snapshot = try await settingsStore.settingsSnapshot(
-          forKeys: readKeys
-        )
-        var recoveredValues = snapshot.values
-        var recoveredUnavailableKeys = snapshot.unavailableKeys
-        var legacyMigrationValues: [AppSettingKey: String] = [:]
-        if domain == .localSpeech {
-          let legacyLocalSpeechKeyPairs: [(AppSettingKey, AppSettingKey)] = [
-            (AppSettingKey.localSpeechModel, .legacyWhisperKitModel),
-            (.localSpeechPrewarm, .legacyWhisperKitPrewarm),
-          ]
-          for (currentKey, legacyKey) in legacyLocalSpeechKeyPairs {
-            let resolution = AppSettingsCodec.resolveLegacyLocalSpeechSetting(
-              currentKey: currentKey,
-              legacyKey: legacyKey,
-              in: snapshot
-            )
-            recoveredUnavailableKeys.remove(currentKey)
-            recoveredUnavailableKeys.remove(legacyKey)
-            if resolution.isUnavailable {
-              recoveredValues.removeValue(forKey: currentKey)
-              recoveredUnavailableKeys.insert(currentKey)
-            } else if let value = resolution.value {
-              recoveredValues[currentKey] = value
-              if resolution.usedLegacyValue {
-                legacyMigrationValues[currentKey] = value
-              }
-            } else {
-              recoveredValues.removeValue(forKey: currentKey)
-            }
-          }
-        }
-        let invalidKeys = AppSettingsCodec.invalidScalarSettingKeys(in: recoveredValues)
-        recoveredUnavailableKeys.formUnion(invalidKeys)
-        for key in invalidKeys {
-          legacyMigrationValues.removeValue(forKey: key)
-        }
-        let unavailableKeys =
-          recoveredUnavailableKeys
-          .intersection(domain.settingKeys)
+        let normalized = AppSettingsCodec.normalizeSettings(
+          try await settingsStore.settingsSnapshot(forKeys: readKeys))
+        let recoveredValues = normalized.snapshot.values
+        var legacyMigrationValues = normalized.migrations
+        let unavailableKeys = normalized.snapshot.unavailableKeys.intersection(domain.settingKeys)
         guard unavailableKeys.isEmpty else {
           throw ProviderSettingsPersistenceError.unavailableStoredSettings
         }
@@ -1013,7 +740,7 @@ extension AppModel {
             shouldApplyStoredModel: true
           )
           : nil
-        self.applyRecoveredScalarSettings(
+        self.applyScalarSettings(
           recoveredValues,
           in: domain,
           preservingLocalSpeechModel: localSpeechModelWasModifiedDuringRetry
@@ -1029,16 +756,13 @@ extension AppModel {
           {
             legacyMigrationValues[.localSpeechModel] = trustedLocalSpeechModelMigration
           }
-          self.persistLocalSpeechSettingMigrations(legacyMigrationValues)
         }
+        self.persistLocalSpeechSettingMigrations(legacyMigrationValues)
         self.settings.unavailableScalarSettingKeys.subtract(domain.settingKeys)
         if domain == .localSpeech {
           self.synchronizeLocalSpeechSettingsSource()
         }
         self.settings.retryingUnavailableScalarSettingsDomains.remove(domain)
-        self.append(
-          L10n.resource("run.savedSettingsAvailableAgain")
-        )
       } catch is CancellationError {
         return
       } catch {
@@ -1050,27 +774,24 @@ extension AppModel {
           return
         }
         self.settings.retryingUnavailableScalarSettingsDomains.remove(domain)
-        self.append(
-          L10n.resource("run.savedSettingsStillUnavailable")
-        )
       }
     }
     taskOwner.replaceActive(in: slot, id: taskID, with: task)
   }
 
-  public func retryOpenAICredentialLoad(for role: LanguageModelRole = .fast) {
+  public func retryOpenAICredentialLoad() {
     guard !hasBegunApplicationShutdown, !self.settings.isLoading else { return }
-    let domain = role.settingsDomain
-    self.settings.credentialLoadGenerations[role, default: 0] &+= 1
-    let generation = self.settings.credentialLoadGenerations[role, default: 0]
+    let domain: ScalarSettingsDomain = .openAI
+    self.settings.credentialLoadGeneration &+= 1
+    let generation = self.settings.credentialLoadGeneration
     guard let settingsStore, let credentialStore else {
-      self.settings.setCredentialAvailability(.inaccessible, for: role)
-      self.publishLanguageModelSettings(for: role)
+      self.settings.setCredentialAvailability(.inaccessible)
+      self.publishLanguageModelSettings()
       return
     }
 
-    self.settings.setCredentialAvailability(.loading, for: role)
-    self.publishLanguageModelSettings(for: role)
+    self.settings.setCredentialAvailability(.loading)
+    self.publishLanguageModelSettings()
     self.settings.retryingUnavailableScalarSettingsDomains.insert(domain)
     let slot = AppModelSettingsReadTaskSlot.scalarSettingsRetry(domain)
     let taskID = UUID()
@@ -1081,85 +802,62 @@ extension AppModel {
         taskOwner.isActive(in: slot, id: taskID),
         !Task.isCancelled,
         !self.hasBegunApplicationShutdown,
-        self.settings.credentialLoadGenerations[role, default: 0] == generation
+        self.settings.credentialLoadGeneration == generation
       else {
         return
       }
       do {
         let snapshot: SettingsStoreReadSnapshot
         let credential: String?
-        if role == .intelligent {
-          let loaded = try await AppSettingsCodec.loadStoredAppSettings(from: settingsStore, credentialStore: credentialStore)
-          guard loaded.intelligentCredentialAvailability != .inaccessible else {
-            throw ProviderSettingsPersistenceError.unavailableStoredSettings
-          }
-          snapshot = SettingsStoreReadSnapshot(
-            values: [
-              .intelligentBaseURL: loaded.intelligentBaseURL ?? OpenAISettings.defaultBaseURL,
-              .intelligentModel: loaded.intelligentModel ?? OpenAISettings.defaultModel,
-            ], unavailableKeys: loaded.unavailableSettingKeys.intersection(domain.settingKeys))
-          credential = loaded.intelligentAPIKey
-        } else {
-          async let settingsSnapshot = settingsStore.settingsSnapshot(forKeys: Array(domain.settingKeys))
-          async let storedCredential = credentialStore.credential(for: role.credentialKey)
-          (snapshot, credential) = try await (settingsSnapshot, storedCredential)
-        }
-        let unavailableKeys = snapshot.unavailableKeys
-          .union(AppSettingsCodec.invalidScalarSettingKeys(in: snapshot.values))
-          .intersection(domain.settingKeys)
+
+        async let settingsSnapshot = settingsStore.settingsSnapshot(forKeys: Array(domain.settingKeys))
+        async let storedCredential = credentialStore.credential(for: SecureCredentialKey.openAIAPIKey)
+        (snapshot, credential) = try await (settingsSnapshot, storedCredential)
+
+        let normalized = AppSettingsCodec.normalizeSettings(snapshot).snapshot
+        let unavailableKeys = normalized.unavailableKeys.intersection(domain.settingKeys)
         guard unavailableKeys.isEmpty else {
           throw ProviderSettingsPersistenceError.unavailableStoredSettings
         }
         guard taskOwner.isActive(in: slot, id: taskID),
           !Task.isCancelled,
           !self.hasBegunApplicationShutdown,
-          self.settings.credentialLoadGenerations[role, default: 0] == generation
+          self.settings.credentialLoadGeneration == generation
         else {
           return
         }
         let wasRestoringSettings = self.settings.isRestoringSettings
         self.settings.isRestoringSettings = true
-        if let baseURL = snapshot.values[role.baseURLKey] {
-          self.applyLanguageModelBaseURL(baseURL, for: role)
-        }
-        if let model = snapshot.values[role.modelKey] {
-          self.applyLanguageModelIdentifier(model, for: role)
-        }
-        self.applyLanguageModelAPIKey(credential ?? "", for: role)
+        self.applyScalarSettings(normalized.values, in: domain)
+        self.applyLanguageModelAPIKey(credential ?? "")
         self.settings.isRestoringSettings = wasRestoringSettings
         self.settings.unavailableScalarSettingKeys.subtract(
           domain.settingKeys
         )
         self.settings.retryingUnavailableScalarSettingsDomains.remove(domain)
-        self.settings.setCredentialAvailability(AppSettingsCodec.openAICredentialAvailability(for: credential), for: role)
-        self.publishLanguageModelSettings(for: role)
+        self.settings.setCredentialAvailability(AppSettingsCodec.openAICredentialAvailability(for: credential))
+        self.publishLanguageModelSettings()
         self.workflowLibraryChangedAction()
-        self.append(
-          L10n.resource("run.openAISettingsAvailableAgain")
-        )
       } catch is CancellationError {
         return
       } catch {
         guard taskOwner.isActive(in: slot, id: taskID),
           !Task.isCancelled,
           !self.hasBegunApplicationShutdown,
-          self.settings.credentialLoadGenerations[role, default: 0] == generation
+          self.settings.credentialLoadGeneration == generation
         else {
           return
         }
         self.settings.retryingUnavailableScalarSettingsDomains.remove(domain)
-        self.settings.setCredentialAvailability(.inaccessible, for: role)
-        self.publishLanguageModelSettings(for: role)
+        self.settings.setCredentialAvailability(.inaccessible)
+        self.publishLanguageModelSettings()
         self.workflowLibraryChangedAction()
-        self.append(
-          L10n.resource("run.openAISettingsStillUnavailable")
-        )
       }
     }
     taskOwner.replaceActive(in: slot, id: taskID, with: task)
   }
 
-  private func applyRecoveredScalarSettings(
+  private func applyScalarSettings(
     _ values: [AppSettingKey: String],
     in domain: ScalarSettingsDomain,
     preservingLocalSpeechModel: Bool = false
@@ -1175,6 +873,7 @@ extension AppModel {
       {
         applyLanguage(recoveredLanguage)
       }
+      didFinishVoiceSetup = values[.voiceSetupCompleted].flatMap(AppSettingsCodec.storedBooleanIfValid) ?? false
     case .systemClipboard:
       applyResolvedClipboardCapturePreference(
         enabled: values[.systemClipboardCaptureEnabled].flatMap(
@@ -1212,20 +911,19 @@ extension AppModel {
         applyLocalSpeechPrewarm(value)
       }
       normalizeTrustedLocalSpeechSelection()
-    case .openAI, .intelligent:
-      let role: LanguageModelRole = domain == .openAI ? .fast : .intelligent
-      if let baseURL = values[role.baseURLKey] {
-        applyLanguageModelBaseURL(baseURL, for: role)
+    case .openAI:
+
+      if let baseURL = values[AppSettingKey.openAIBaseURL] {
+        applyLanguageModelBaseURL(baseURL)
       }
-      if let model = values[role.modelKey] {
-        applyLanguageModelIdentifier(model, for: role)
+      if let model = values[AppSettingKey.openAIModel] {
+        applyLanguageModelIdentifier(model)
+      }
+    case .launcher:
+      if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
+        launcher.configureShortcut(enabled: enabled)
       }
     case .input:
-      if let rawValue = values[.builtinPushToTalkOutputMode],
-        let outputMode = BuiltinPushToTalkOutputMode(rawValue: rawValue)
-      {
-        applyBuiltinPushToTalkOutputMode(outputMode)
-      }
       if let rawValue = values[.longRecordingModeEnabled],
         let value = AppSettingsCodec.storedBooleanIfValid(rawValue)
       {
@@ -1248,18 +946,6 @@ extension AppModel {
     self.vocabulary.error = nil
     if shouldApplyStoredSetting(Self.vocabularyRulesSettingKey) {
       vocabulary.restore(collections: settings.vocabularyCollections, bindings: settings.vocabularyBindings)
-      if settings.workflowLibraryNeedsMigration
-        || settings.vocabularyLibraryNeedsMigration
-      {
-        self.workflowLibrary.workflowCustomizations = (self.workflowLibrary.customWorkflows + self.workflowLibrary.builtInWorkflows)
-          .filter { $0.plan.setup.speechRoute != nil }
-          .map {
-            WorkflowCustomization(
-              workflowID: $0.id,
-              vocabularyBindings: self.vocabulary.vocabularyCollectionBindings
-            )
-          }
-      }
       rebuildWorkflowLibrary()
     }
     if !settings.persistentSettingsStoreWasAvailable {
@@ -1397,9 +1083,6 @@ extension AppModel {
         }
         self.settings.isRetryingUnavailableSettingsDomains = false
         self.refreshUnavailableStoredSettingsDomainErrors()
-        self.append(
-          L10n.resource("run.protectedSettingsStillUnavailable")
-        )
       }
     }
     taskOwner.replaceActive(in: slot, id: taskID, with: task)
@@ -1419,42 +1102,16 @@ extension AppModel {
       refreshUnavailableStoredSettingsDomainErrors()
     }
 
-    var recoveredAnyDomain = false
-    if retryWorkflowLibrary,
-      let recoveredEnabledStates = recovered.workflowEnabledStates
-    {
-      if let workflowFiles = recovered.workflowFiles {
-        self.workflowLibrary.usesWorkflowFilesAsSource = true
-        self.workflowLibrary.customWorkflows = workflowFiles.records.map(\.workflow)
-        self.workflowLibrary.workflowFileSourcesByID = Dictionary(
-          uniqueKeysWithValues: workflowFiles.records.compactMap { record in
-            record.source.map { (record.workflow.id, $0) }
-          })
-        self.workflowLibrary.workflowFileIssues = workflowFiles.issues
-        self.workflowLibrary.invalidWorkflowFileIDs = Set(workflowFiles.issues.compactMap(\.workflowID))
-        self.workflowLibrary.workflowFileURLsByID = Dictionary(
-          uniqueKeysWithValues: workflowFiles.records.map {
-            ($0.workflow.id, $0.fileURL)
-          }
-        )
-      } else if let recoveredWorkflows = recovered.customWorkflows {
-        self.workflowLibrary.usesWorkflowFilesAsSource = false
-        self.workflowLibrary.customWorkflows = recoveredWorkflows
-      } else {
-        return
-      }
-      self.workflowLibrary.workflowEnabledStates = recoveredEnabledStates
-      for record in recovered.workflowFiles?.records ?? [] {
-        self.workflowLibrary.workflowEnabledStates[record.workflow.id] = record.isEnabled
-      }
+    if retryWorkflowLibrary {
+      guard let workflowFiles = recovered.workflowFiles else { return }
+      self.workflowLibrary.installFileLoad(workflowFiles, in: workflowFileStore?.configurationDirectoryURL)
       self.workflowLibrary.workflowLibraryAvailability = .available
       self.workflowLibrary.workflowLibraryErrorPresentation = { [weak self] language in
         guard let self else { return nil }
         return self.workflowFileIssueMessage(
-          recovered.workflowFiles?.issues ?? [], language: language)
+          workflowFiles.issues, language: language)
       }
       rebuildWorkflowLibrary()
-      recoveredAnyDomain = true
     }
     if retryDownloadedModelMetadata,
       let recoveredModels = recovered.downloadedLocalSpeechModels
@@ -1467,19 +1124,11 @@ extension AppModel {
         }
       self.voice.downloadedLocalSpeechModelsAvailability = .available
       self.voice.downloadedLocalSpeechModelsError = nil
-      recoveredAnyDomain = true
     }
     if retryVocabularyRules, let vocabularyRules = recovered.vocabularyRules {
       self.vocabulary.availability = .available
       self.vocabulary.error = nil
       vocabulary.restoreLegacyRules(vocabularyRules)
-      recoveredAnyDomain = true
-    }
-
-    if recoveredAnyDomain {
-      append(
-        L10n.resource("run.protectedSettingsReloaded")
-      )
     }
   }
 
@@ -1534,9 +1183,6 @@ extension AppModel {
           return
         }
         self.history.diagnosticsLoadState = .failed
-        self.append(
-          L10n.resource("run.diagnosticsRepositoryUnavailable")
-        )
       }
     }
     self.history.historyProjectionLoadTasks[taskID] = task
@@ -1546,13 +1192,6 @@ extension AppModel {
     persistStringSetting(
       self.settings.preferredSpeechEngine.rawValue,
       for: .preferredSpeechEngine
-    )
-  }
-
-  func persistBuiltinPushToTalkOutputModePreference() {
-    persistStringSetting(
-      self.settings.builtinPushToTalkOutputMode.rawValue,
-      for: .builtinPushToTalkOutputMode
     )
   }
 
@@ -1646,17 +1285,14 @@ extension AppModel {
     for credentialKey: SecureCredentialKey,
     taskKey: AppSettingKey
   ) {
-    let role = LanguageModelRole.allCases.first { $0.credentialKey == credentialKey }
+    let isLanguageModelCredential = credentialKey == .openAIAPIKey
     markSettingModifiedDuringInitialLoad(taskKey)
     guard !self.settings.isRestoringSettings else { return }
     guard let credentialStore else {
-      if let role {
-        self.settings.setCredentialAvailability(.inaccessible, for: role)
-        self.publishLanguageModelSettings(for: role)
+      if isLanguageModelCredential {
+        self.settings.setCredentialAvailability(.inaccessible)
+        self.publishLanguageModelSettings()
       }
-      append(
-        L10n.resource("run.credentialSaveFailed")
-      )
       return
     }
 
@@ -1673,22 +1309,19 @@ extension AppModel {
       guard let self else { return }
       switch result {
       case .success:
-        if let role {
-          self.settings.setCredentialAvailability(AppSettingsCodec.openAICredentialAvailability(for: value), for: role)
-          self.publishLanguageModelSettings(for: role)
+        if isLanguageModelCredential {
+          self.settings.setCredentialAvailability(AppSettingsCodec.openAICredentialAvailability(for: value))
+          self.publishLanguageModelSettings()
           self.workflowLibraryChangedAction()
         }
       case .failure(is CancellationError):
         break
       case .failure:
-        if let role {
-          self.settings.setCredentialAvailability(.inaccessible, for: role)
-          self.publishLanguageModelSettings(for: role)
+        if isLanguageModelCredential {
+          self.settings.setCredentialAvailability(.inaccessible)
+          self.publishLanguageModelSettings()
           self.workflowLibraryChangedAction()
         }
-        self.append(
-          L10n.resource("run.credentialSaveFailed")
-        )
       }
     }
   }
@@ -1699,19 +1332,11 @@ extension AppModel {
     debounceDuration: Duration = .zero,
     operation: @escaping SettingsStoreWriteOperation
   ) {
-    settings.submit(key: key, category: category, debounce: debounceDuration, operation: operation) { [weak self] in
-      self?.appendSettingsSaveFailureEvent()
-    }
+    settings.submit(key: key, category: category, debounce: debounceDuration, operation: operation)
   }
 
   public func retryUnsavedSettingsSave() {
-    settings.retry { [weak self] in self?.appendSettingsSaveFailureEvent() }
-  }
-
-  func appendSettingsSaveFailureEvent() {
-    append(
-      L10n.resource("run.settingsSaveFailedRetry")
-    )
+    settings.retry()
   }
 
   public func flushPendingPersistenceWrites() async {
@@ -1731,7 +1356,7 @@ extension AppModel {
     await self.workflowLibrary.workflowFileMonitorTask?.value
     self.workflowLibrary.workflowFileMonitorTask = nil
     self.settings.settingsLoadGeneration &+= 1
-    for role in LanguageModelRole.allCases { self.settings.credentialLoadGenerations[role, default: 0] &+= 1 }
+    do { self.settings.credentialLoadGeneration &+= 1 }
     for domain in ScalarSettingsDomain.allCases {
       self.settings.scalarSettingsRetryGenerations[domain, default: 0] &+= 1
     }
@@ -1742,11 +1367,11 @@ extension AppModel {
     self.settings.settingsKeysModifiedDuringInitialLoad.removeAll()
     self.voice.shouldPrepareLocalSpeechModelAfterInitialSettingsLoad = false
     self.settings.retryingUnavailableScalarSettingsDomains.removeAll()
-    for role in LanguageModelRole.allCases {
-      if self.settings.credentialAvailability(for: role) == .loading {
-        self.settings.setCredentialAvailability(.inaccessible, for: role)
+    do {
+      if self.settings.credentialAvailability() == .loading {
+        self.settings.setCredentialAvailability(.inaccessible)
       }
-      languageModelSettingsSource.update(nil, for: role)
+      languageModelSettingsSource.update(nil)
     }
     await self.settings.settingsReadTaskOwner.cancelAllAndDrain()
     await settings.waitForOpenAIVerificationTasks()
@@ -1848,6 +1473,13 @@ extension AppModel {
     guard !self.settings.privacyPolicySettings.cloudProcessingAuthorizations.isEmpty else { return }
     var policy = self.settings.privacyPolicySettings
     policy.cloudProcessingAuthorizations = []
+    applyPrivacyPolicySettings(policy)
+  }
+
+  func setClipboardSecretHandling(_ handling: SystemClipboardSecretHandling) {
+    guard privacySettingsAreEditable, settings.privacyPolicySettings.clipboardSecretHandling != handling else { return }
+    var policy = settings.privacyPolicySettings
+    policy.clipboardSecretHandling = handling
     applyPrivacyPolicySettings(policy)
   }
 
@@ -1975,44 +1607,8 @@ extension AppModel {
     }
   }
 
-  func persistWorkflowCompositionMigration(retiringLegacyWorkflows: [WorkflowDefinition]? = nil) {
-    guard !hasBegunApplicationShutdown, isWorkflowLibraryAvailable, areVocabularyRulesAvailable else { return }
-    let workflowDocument = WorkflowLibraryDocument(
-      customWorkflows: self.workflowLibrary.usesWorkflowFilesAsSource ? [] : self.workflowLibrary.customWorkflows,
-      customizations: self.workflowLibrary.workflowCustomizations
-    )
-    let vocabularyDocument = VocabularyLibraryDocument(
-      collections: self.vocabulary.vocabularyCollections, defaultBindings: self.vocabulary.vocabularyCollectionBindings
-    )
-    var values: [AppSettingKey: SettingsStringWrite] = [
-      Self.workflowLibrarySettingKey: .init(category: .workflows) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(workflowDocument), as: UTF8.self)
-      },
-      Self.vocabularyLibrarySettingKey: .init(category: .vocabulary) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(vocabularyDocument), as: UTF8.self)
-      },
-    ]
-    if let retiringLegacyWorkflows {
-      values[.customWorkflows] = .init(category: .workflows) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(retiringLegacyWorkflows), as: UTF8.self)
-      }
-    }
-    settings.submitAtomically(values) { [weak self] in
-      self?.appendSettingsSaveFailureEvent()
-    }
-  }
-
   func persistPrivacyPolicySettings() {
-    settings.persistPrivacyPolicySettings { [weak self] in
-      self?.append(
-        L10n.resource("run.privacySaveFailedRetry"))
-    }
+    settings.persistPrivacyPolicySettings()
   }
 
   func retryPrivacySettingsSave() {
@@ -2024,13 +1620,7 @@ extension AppModel {
     self.settings.isLoadingPrivacySettings = true
     workflowLibraryChangedAction()
     let settingsStore = self.settingsStore
-    let settingKeys: [AppSettingKey] = [
-      .privacySensitiveAppRules,
-      .privacyCloudConfirmationRequired,
-      .privacyCloudProcessingAuthorizations,
-      .privacyHistoryPreviewMode,
-      .privacySecureInputConservativeMode,
-    ]
+    let settingKeys = Array(AppSettingsCodec.privacySettingKeys)
     let slot = AppModelSettingsReadTaskSlot.privacySettingsRetry
     let taskID = UUID()
     let taskOwner = self.settings.settingsReadTaskOwner
@@ -2102,33 +1692,6 @@ extension AppModel {
     privacySettingsSource.update(defaults)
     workflowLibraryChangedAction()
     persistPrivacyPolicySettings()
-  }
-
-  func persistWorkflowEnabledStates() {
-    markSettingModifiedDuringInitialLoad(.workflowEnabledStates)
-    guard !self.settings.isRestoringSettings, isWorkflowLibraryAvailable else { return }
-    let enabledStates =
-      self.workflowLibrary.workflowEnabledStates
-      .reduce(into: [String: Bool]()) { partialResult, entry in
-        partialResult[entry.key.uuidString] = entry.value
-      }
-
-    persistRetryableSettingsStoreWrite(
-      for: .workflowEnabledStates,
-      category: .workflows
-    ) { settingsStore in
-      if enabledStates.isEmpty {
-        try await settingsStore.removeValue(forKey: .workflowEnabledStates)
-      } else {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(enabledStates)
-        try await settingsStore.setString(
-          String(decoding: data, as: UTF8.self),
-          forKey: .workflowEnabledStates
-        )
-      }
-    }
   }
 
   func persistDownloadedLocalSpeechModels() {

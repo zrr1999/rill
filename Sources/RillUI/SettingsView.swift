@@ -11,12 +11,15 @@ enum SettingsDestructiveConfirmation: Sendable {
 
 enum SettingsSheetDestination: Identifiable {
   case privacyNotice(PrivacyNoticeDocument)
+  case clipboardVault(SystemClipboardVaultSession)
   case corpusArchive
 
   var id: String {
     switch self {
     case .privacyNotice:
       return "privacy-notice"
+    case .clipboardVault:
+      return "clipboard-vault"
     case .corpusArchive:
       return "corpus-archive"
     }
@@ -122,9 +125,10 @@ struct SettingsPermissionPresentation: Equatable {
 }
 
 public struct SettingsView: View {
+  @Environment(UpdateSettings.self) private var updates: UpdateSettings?
   @Bindable var model: AppModel
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
   let privacyNoticeDocument: PrivacyNoticeDocument?
-  @State var selectedLanguageModelRole: LanguageModelRole = .fast
   @State var sensitiveAppBundleIdentifier = ""
   @State var sensitiveAppApplicationName = ""
   @State var editingSensitiveAppRuleID: UUID?
@@ -153,7 +157,7 @@ public struct SettingsView: View {
   ) {
     self.model = model
     self.pane = pane
-    _expandedSettingsSections = State(initialValue: Set(pane.sections))
+    _expandedSettingsSections = State(initialValue: pane == .models ? [] : Set(pane.sections))
     self.privacyNoticeDocument = privacyNoticeDocument
     let wakeWordSettings = model.wakeWordSettingsSnapshot
     _wakePhrasesText = State(
@@ -173,22 +177,31 @@ public struct SettingsView: View {
         switch pane {
         case .general:
           Section { languageSection }
+          if let updates { UpdateSettingsSection(updates: updates, language: model.settings.language) }
         case .input:
-          Section {
-            builtinPushToTalkSection
-            recordPanelSection
-          }
-          if let input = model.inputMethod { InputMethodSettingsView(input: input, language: model.settings.language) }
-        case .voice:
-          Section { speechEngineSection }
-          Section { apiProviderSettingsSection }
+          Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
+          Section { recordPanelSection }
+          launcherSettingsSection
+          if let input = model.inputMethod {
+            InputMethodSettingsView(
+              input: input, language: model.settings.language,
+              keyboardFocus: $focusedSettingsSection, accessibilityFocus: $accessibilityFocusedSettingsSection
+            )
+            .id(SettingsSection.inputMethod)
+          }
+        case .models:
+          Section { speechEngineSection }
+          Section { decisionProviderSettingsSection }
+          Section { llmProviderSettingsSection }
+          Section { ttsServiceSettingsSection }
         case .vocabulary:
           Section {
             vocabularySection
             if let memory = model.contextMemory {
               ContextMemorySettingsView(
-                memory: memory, workflows: model.workflowLibrary.workflows.filter(\.supportsContextualCorrection), language: model.settings.language,
+                memory: memory, workflows: model.workflowLibrary.workflows, language: model.settings.language,
+                openSource: model.showHistoryEntry,
                 isExpanded: settingsDisclosureBinding(for: .contextMemory)
               )
               .id(SettingsSection.contextMemory)
@@ -235,6 +248,8 @@ public struct SettingsView: View {
       switch destination {
       case .privacyNotice(let document):
         PrivacyNoticeSheet(document: document, language: model.settings.language)
+      case .clipboardVault(let session):
+        SystemClipboardVaultSheet(session: session, language: model.settings.language)
       case .corpusArchive:
         CorpusRecordingArchiveSheet(model: model.corpusArchive, language: model.settings.language)
       }
@@ -314,6 +329,33 @@ public struct SettingsView: View {
 }
 
 extension SettingsView {
+  var launcherSettingsSection: some View {
+    func text(_ key: LauncherText) -> String { L10n.launcher(key, language: model.settings.language) }
+    return Section(text(.title)) {
+      if model.settings.hasUnavailableScalarSettings(in: .launcher) {
+        unavailableScalarSettingsWarning(.launcher)
+      }
+      Group {
+        Toggle(
+          text(.shortcut),
+          isOn: Binding(get: { model.launcher.shortcutEnabled }, set: model.setLauncherShortcutEnabled)
+        )
+        .accessibilityIdentifier("settings.launcher.shortcut")
+        if model.launcher.shortcutUnavailable {
+          HStack {
+            Label(text(.conflict), systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
+              .font(.caption).foregroundStyle(.orange)
+            Spacer()
+            Button(text(.retry)) { model.launcher.configureShortcut(enabled: true) }
+          }
+        } else {
+          Text(text(.shortcutHelp)).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .disabled(!model.settings.canMutateScalarSettings(in: .launcher))
+    }
+  }
+
   private var recordPanelSection: some View {
     settingsDisclosure(.recordPanel) {
       if model.settings.hasUnavailableScalarSettings(in: .systemClipboard) {
@@ -444,7 +486,7 @@ extension SettingsView {
       }
       .contentShape(Rectangle())
     }
-    .buttonStyle(SettingsNavigationRowButtonStyle())
+    .buttonStyle(RillHoverButtonStyle(kind: .fill(cornerRadius: RillRadius.row)))
     .accessibilityIdentifier("settings.diagnostics.open")
     .id(SettingsSection.diagnostics)
     .focused($focusedSettingsSection, equals: .diagnostics)
@@ -505,7 +547,7 @@ extension SettingsView {
         ? L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language)
         : L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language) + " · " + name
     case .input:
-      return L10n.builtinPushToTalkOutputMode(model.settings.builtinPushToTalkOutputMode, language: model.settings.language)
+      return L10n.workflowExplanationCopy(.outputs, language: model.settings.language)
     case .language:
       return model.settings.language.displayName
     case .storage:
@@ -653,9 +695,15 @@ extension SettingsView {
       VStack(alignment: .leading, spacing: 4) {
         Text(title)
           .font(.subheadline.weight(.medium))
-        Text(presentation.detail)
-          .font(.caption)
-          .foregroundStyle(permissionColor(presentation.tone))
+        HStack(spacing: 4) {
+          if differentiateWithoutColor {
+            Image(systemName: permissionSymbol(presentation.tone).rawValue)
+              .accessibilityHidden(true)
+          }
+          Text(presentation.detail)
+        }
+        .font(.caption)
+        .foregroundStyle(permissionColor(presentation.tone))
       }
       Spacer()
       switch presentation.action {
@@ -838,22 +886,19 @@ extension SettingsView {
         .font(.caption)
         .foregroundStyle(.secondary)
 
-      Picker(
-        L10n.text(.builtinPushToTalkOutputMode, language: model.settings.language),
-        selection: Binding(
-          get: { model.settings.builtinPushToTalkOutputMode },
-          set: { model.setBuiltinPushToTalkOutputMode($0) }
-        )
-      ) {
-        ForEach(BuiltinPushToTalkOutputMode.allCases) { mode in
-          Text(L10n.builtinPushToTalkOutputMode(mode, language: model.settings.language)).tag(mode)
-        }
-      }
-      .pickerStyle(.segmented)
-      .disabled(!model.settings.canMutateScalarSettings(in: .input))
+      if let workflow = model.activeVoiceInputWorkflow { WorkflowOutputChoices(model: model, workflow: workflow) }
       Text(L10n.text(.settingsBuiltinPushToTalkDescription, language: model.settings.language))
         .font(.caption)
         .foregroundStyle(.secondary)
+    }
+  }
+
+  private func permissionSymbol(_ tone: SettingsPermissionTone) -> RillSystemSymbol {
+    switch tone {
+    case .success: .checkmarkCircle
+    case .secondary: .infoCircle
+    case .warning: .exclamationmarkTriangle
+    case .error: .exclamationmarkCircle
     }
   }
 
@@ -911,36 +956,5 @@ struct SettingsDisclosureStyle: DisclosureGroupStyle {
         .padding(.top, 8)
       }
     }
-  }
-}
-
-/// Hover feedback for plain navigation rows in settings, mirroring
-/// RillCardButtonStyle's pointer acknowledgement as a quiet fill instead of
-/// a stroke so the row's layout inside the grouped form stays untouched.
-private struct SettingsNavigationRowButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    SettingsNavigationRowButtonBody(configuration: configuration)
-  }
-}
-
-private struct SettingsNavigationRowButtonBody: View {
-  let configuration: ButtonStyleConfiguration
-
-  @State private var isHovering = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    configuration.label
-      .background {
-        RoundedRectangle(cornerRadius: RillRadius.row, style: .continuous)
-          .fill(
-            .quaternary.opacity(isHovering ? RillCardProminence.regular.fillOpacity : 0)
-          )
-      }
-      .animation(
-        reduceMotion ? nil : .easeInOut(duration: 0.15),
-        value: isHovering
-      )
-      .onHover { isHovering = $0 }
   }
 }

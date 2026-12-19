@@ -1,3 +1,4 @@
+import RillPlatform
 @testable import RillWorkflows
 import RillRecords
 import RillDomainTestSupport
@@ -6,10 +7,6 @@ import XCTest
 
 @testable import RillCore
 @testable import RillUI
-
-struct UITestContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
 
 struct UITestRecognizer: SpeechRecognizer {
   let id = "ui.test.recognizer"
@@ -38,7 +35,7 @@ struct UITestAction: OutputAction {
   let id: String
   let log: ProbeActionLog
 
-  init(id: String = "ui.test.action", log: ProbeActionLog) {
+  init(id: String = "system-clipboard.copy", log: ProbeActionLog) {
     self.id = id
     self.log = log
   }
@@ -54,7 +51,6 @@ struct SettingsStoreActivitySnapshot {
   let storage: [AppSettingKey: String]
   let singleReadCount: Int
   let batchReadCount: Int
-  let settingsSnapshotRequests: [[AppSettingKey]]
   let setCounts: [AppSettingKey: Int]
   let atomicWriteCount: Int
   let atomicSnapshots: [[AppSettingKey: String]]
@@ -65,6 +61,36 @@ enum UITestSettingsStoreError: Error {
   case requestedFailure
 }
 
+actor UITestRollbackFailingSettingsStore: SettingsStore {
+  private var storage: [AppSettingKey: String] = [:]
+  private let rollbackKey: AppSettingKey
+  private var writeCount = 0
+
+  init(rollbackKey: AppSettingKey) {
+    self.rollbackKey = rollbackKey
+  }
+
+  func string(forKey key: AppSettingKey) async throws -> String? { storage[key] }
+
+  func strings(forKeys keys: [AppSettingKey]) async throws -> [AppSettingKey: String] {
+    storage.filter { keys.contains($0.key) }
+  }
+
+  func setString(_ value: String, forKey key: AppSettingKey) async throws {
+    if key == rollbackKey {
+      writeCount += 1
+      if writeCount == 2 { throw UITestSettingsStoreError.requestedFailure }
+    }
+    storage[key] = value
+  }
+
+  func setStringsAtomically(_ values: [AppSettingKey: String]) async throws {
+    storage.merge(values) { _, latest in latest }
+  }
+
+  func removeValue(forKey key: AppSettingKey) async throws { storage.removeValue(forKey: key) }
+}
+
 actor UITestSettingsStore: SettingsStore {
   private var storage: [AppSettingKey: String]
   private let failingSetKeys: Set<AppSettingKey>
@@ -73,7 +99,6 @@ actor UITestSettingsStore: SettingsStore {
   private var shouldSuspendBatchReads: Bool
   private var singleReadCount = 0
   private var batchReadCount = 0
-  private var settingsSnapshotRequests: [[AppSettingKey]] = []
   private var setCounts: [AppSettingKey: Int] = [:]
   private var atomicSnapshots: [[AppSettingKey: String]] = []
   private var failNextAtomicWrite = false
@@ -129,7 +154,6 @@ actor UITestSettingsStore: SettingsStore {
   func settingsSnapshot(
     forKeys keys: [AppSettingKey]
   ) async throws -> SettingsStoreReadSnapshot {
-    settingsSnapshotRequests.append(keys)
     var values = try await strings(forKeys: keys)
     let requestedUnavailableKeys = unavailableKeys.intersection(Set(keys))
     for key in requestedUnavailableKeys {
@@ -199,7 +223,6 @@ actor UITestSettingsStore: SettingsStore {
       storage: storage,
       singleReadCount: singleReadCount,
       batchReadCount: batchReadCount,
-      settingsSnapshotRequests: settingsSnapshotRequests,
       setCounts: setCounts,
       atomicWriteCount: atomicSnapshots.count,
       atomicSnapshots: atomicSnapshots,
@@ -210,23 +233,18 @@ actor UITestSettingsStore: SettingsStore {
 
 struct SecureCredentialStoreActivitySnapshot {
   let storage: [SecureCredentialKey: String]
-  let readCounts: [SecureCredentialKey: Int]
   let setCounts: [SecureCredentialKey: Int]
-  let removeCounts: [SecureCredentialKey: Int]
 }
 
 actor UITestSecureCredentialStore: SecureCredentialStore {
   private var storage: [SecureCredentialKey: String]
-  private var readCounts: [SecureCredentialKey: Int] = [:]
   private var setCounts: [SecureCredentialKey: Int] = [:]
-  private var removeCounts: [SecureCredentialKey: Int] = [:]
 
   init(storage: [SecureCredentialKey: String] = [:]) {
     self.storage = storage
   }
 
   func credential(for key: SecureCredentialKey) async throws -> String? {
-    readCounts[key, default: 0] += 1
     return storage[key]
   }
 
@@ -237,15 +255,12 @@ actor UITestSecureCredentialStore: SecureCredentialStore {
 
   func removeCredential(for key: SecureCredentialKey) async throws {
     storage.removeValue(forKey: key)
-    removeCounts[key, default: 0] += 1
   }
 
   func activitySnapshot() -> SecureCredentialStoreActivitySnapshot {
     SecureCredentialStoreActivitySnapshot(
       storage: storage,
-      readCounts: readCounts,
-      setCounts: setCounts,
-      removeCounts: removeCounts
+      setCounts: setCounts
     )
   }
 }
@@ -363,18 +378,6 @@ actor RecordPanelProbe {
   }
 }
 
-actor ClipboardUseProbe {
-  private(set) var usedItemIDs: [UUID] = []
-
-  func record(itemID: UUID) {
-    usedItemIDs.append(itemID)
-  }
-
-  func snapshot() -> [UUID] {
-    usedItemIDs
-  }
-}
-
 actor LiveSubtitlePanelProbe {
   private(set) var updates: [(snapshot: LiveSubtitleSnapshot?, language: AppLanguage)] = []
 
@@ -474,15 +477,23 @@ private enum UITestWorkflowFileStoreError: Error {
 }
 
 actor UITestWorkflowFileStore: WorkflowFileStore {
-  nonisolated let configurationDirectoryURL = URL(
-    fileURLWithPath: "/tmp/rill-ui-test-workflows",
-    isDirectory: true
-  )
+  nonisolated let configurationDirectoryURL: URL
+  private nonisolated let onDecode: @Sendable () -> Void
 
+  private var issues: [WorkflowFileIssue]
   private var recordsByID: [UUID: WorkflowFileRecord]
+  private var afterNextDelete: (@Sendable () async -> Void)?
   private let rejectsSaves: Bool
 
-  init(records: [WorkflowFileRecord] = [], rejectsSaves: Bool = false) {
+  init(
+    records: [WorkflowFileRecord] = [], rejectsSaves: Bool = false,
+    issues: [WorkflowFileIssue] = [],
+    onDecode: @escaping @Sendable () -> Void = {},
+    configurationDirectoryURL: URL = URL(fileURLWithPath: "/tmp/rill-ui-test-workflows", isDirectory: true)
+  ) {
+    self.onDecode = onDecode
+    self.configurationDirectoryURL = configurationDirectoryURL
+    self.issues = issues
     recordsByID = Dictionary(
       uniqueKeysWithValues: records.map {
         ($0.workflow.id, $0)
@@ -496,8 +507,14 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
     }
     return WorkflowFileLoadResult(
       discoveredFileCount: records.count,
-      records: records
+      records: records,
+      issues: issues
     )
+  }
+
+  func replaceLoadResult(records: [WorkflowFileRecord], issues: [WorkflowFileIssue]) {
+    recordsByID = Dictionary(uniqueKeysWithValues: records.map { ($0.workflow.id, $0) })
+    self.issues = issues
   }
 
   func save(
@@ -514,13 +531,39 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
       workflow: workflow,
       isEnabled: isEnabled,
       fileURL: destination,
-      source: String(decoding: try JSONEncoder().encode(workflow), as: UTF8.self)
+      source: try WorkflowDocumentCodec().encode(.init(workflow: workflow, isEnabled: isEnabled))
     )
     guard !rejectsSaves else {
       // Simulate an atomic write that succeeded before a later metadata step failed.
       throw UITestWorkflowFileStoreError.rejectedSave
     }
     return destination
+  }
+
+  nonisolated func encodeDocument(_ document: WorkflowDocument) throws -> String { try WorkflowDocumentCodec().encode(document) }
+  nonisolated func decodeDocument(_ source: String) throws -> WorkflowDocument {
+    onDecode()
+    return try WorkflowDocumentCodec().decode(source)
+  }
+  func readSource(at url: URL) async throws -> String {
+    guard let source = recordsByID.values.first(where: { $0.fileURL == url })?.source else { throw WorkflowFileConflict.changed }
+    return source
+  }
+  func saveOutputState(_ state: WorkflowOutputState, for url: URL, expected: WorkflowFileExpectation, expectedDocument: String) async throws
+    -> WorkflowFileRecord
+  {
+    guard var record = recordsByID.values.first(where: { $0.fileURL == url }) else { throw WorkflowFileConflict.changed }
+    guard record.source == expectedDocument else { throw WorkflowFileConflict.changed }
+    try state.validate(for: record.workflow)
+    switch expected {
+    case .missing: guard record.outputStateSource == nil else { throw WorkflowFileConflict.changed }
+    case .source(let source): guard record.outputStateSource == source else { throw WorkflowFileConflict.changed }
+    case .overwrite: break
+    }
+    record.outputState = state
+    record.outputStateSource = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+    recordsByID[record.workflow.id] = record
+    return record
   }
 
   func saveDocument(_ document: WorkflowDocument, replacing fileURL: URL?, expected: WorkflowFileExpectation) async throws -> WorkflowFileRecord {
@@ -531,10 +574,16 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
     case .overwrite: break
     }
     let url = try await save(workflow: document.workflow, isEnabled: document.isEnabled, replacing: fileURL)
-    let source = String(decoding: try JSONEncoder().encode(document.workflow), as: UTF8.self)
-    let record = WorkflowFileRecord(workflow: document.workflow, isEnabled: document.isEnabled, fileURL: url, source: source)
+    let source = try WorkflowDocumentCodec().encode(document)
+    var record = WorkflowFileRecord(workflow: document.workflow, isEnabled: document.isEnabled, fileURL: url, source: source)
+    record.outputState = previous?.outputState ?? WorkflowOutputState(workflowID: document.workflow.id)
+    record.outputStateSource = try previous?.outputStateSource ?? String(decoding: JSONEncoder().encode(record.outputState), as: UTF8.self)
     recordsByID[document.workflow.id] = record
     return record
+  }
+
+  func onNextDelete(_ action: @escaping @Sendable () async -> Void) {
+    afterNextDelete = action
   }
 
   func delete(fileURL: URL, expected: WorkflowFileExpectation) async throws {
@@ -542,6 +591,9 @@ actor UITestWorkflowFileStore: WorkflowFileStore {
     if case .source(let source) = expected, record.source != source { throw WorkflowFileConflict.changed }
     if case .missing = expected { throw WorkflowFileConflict.changed }
     recordsByID.removeValue(forKey: record.workflow.id)
+    let action = afterNextDelete
+    afterNextDelete = nil
+    await action?()
   }
 
   func delete(fileURL: URL) async throws {
@@ -589,6 +641,7 @@ func makeHarness(
   permissionSnapshot: PermissionSnapshot = PermissionSnapshot(
     accessibility: .granted, microphone: .unknown),
   globalInputCapability: GlobalInputCapability = .available,
+  requestMicrophoneAction: @escaping () -> Void = {},
   prepareLocalSpeechAction:
     @escaping @Sendable (
       LocalSpeechSettings,
@@ -609,7 +662,7 @@ func makeHarness(
     @escaping @Sendable (WorkflowDefinition, TriggerBinding, BufferDraftInputIntent?) async throws -> Void = { _, _, _ in },
   finishWorkflowAudioRunAction: @escaping @Sendable () async throws -> Void = {},
   verifyOpenAIConfigurationAction:
-    @escaping @Sendable (OpenAISettings, LanguageModelRole) async throws -> Void = { _, _ in },
+    @escaping @Sendable (OpenAISettings) async throws -> Void = { _ in },
   retryFailedAudioRecoveryAction:
     @escaping @Sendable (
       UUID,
@@ -644,6 +697,7 @@ func makeHarness(
   writeClipboardTextAction: @escaping @MainActor (String) -> Void = { _ in },
   showRecordPanelAction: @escaping @Sendable () async -> Void = {},
   voiceResourceServices: VoiceResourceServices = makeVoiceResourceServicesForTesting(),
+  launcher: LauncherModel? = nil,
   recordInteractionServices: RecordInteractionServices = makeRecordInteractionServicesForTesting()
 ) -> AppModelTestHarness {
   let eventBus = EventBus()
@@ -657,7 +711,6 @@ func makeHarness(
     actions: [
       UITestAction(log: actionLog),
       UITestAction(id: "focused-application.insert", log: actionLog),
-      UITestAction(id: "system-clipboard.copy", log: actionLog),
       UITestAction(id: "record.store", log: actionLog),
       UITestAction(id: SpeechOutputActionID.speak, log: actionLog),
       UITestAction(id: ExternalOutputActionID.shortcutsRun, log: actionLog),
@@ -703,7 +756,7 @@ func makeHarness(
     localHistoryMaintenance: localHistoryMaintenance,
     diagnosticRepository: diagnosticRepository,
     settingsStore: resolvedSettingsStore,
-    workflowFileStore: workflowFileStore,
+    workflowFileStore: workflowFileStore ?? UITestWorkflowFileStore(),
     credentialStore: resolvedCredentialStore,
     localPersistenceStatus: localPersistenceStatus,
     vocabularyRuleSource: vocabularyRuleSource,
@@ -746,10 +799,11 @@ func makeHarness(
     permissionSnapshot: permissionSnapshot,
     refreshPermissionsAction: {},
     requestAccessibilityAction: {},
-    requestMicrophoneAction: {},
+    requestMicrophoneAction: requestMicrophoneAction,
     openAccessibilitySettingsAction: {},
     openMicrophoneSettingsAction: {}, requestGlobalInputAction: {}, retryGlobalInputAction: {}, workflowLibraryChangedAction: {},
     voiceResourceServices: voiceResourceServices,
+    launcher: launcher,
     recordInteractionServices: recordInteractionServices
   )
   model.installRecordPanelAction {
@@ -771,10 +825,7 @@ func makeDefaultWorkflow() -> WorkflowDefinition {
   WorkflowDefinition(
     name: "UI Test Workflow",
     titleKey: .directDemoClipboard,
-    pipeline: PipelineDeclaration(
-      recognizerID: "ui.test.recognizer",
-      outputActions: [OutputActionReference(id: "ui.test.action")]
-    ),
+    plan: makeTestAudioPlan(recognizerID: "ui.test.recognizer", actions: [OutputActionReference(id: "system-clipboard.copy")]),
     ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
   )
 }
@@ -785,20 +836,20 @@ func makeBuiltinPushToTalkWorkflow() -> WorkflowDefinition {
     name: "Speech to Text",
     titleKey: .pushToTalkCapture,
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(
-      recognizerID: AppModel.localSpeechRecognizerID,
-      postProcessSteps: [PostProcessStep(kind: .normalizeWhitespace)],
-      outputActions: [OutputActionReference(id: "focused-application.insert")]
-    ),
+    plan: {
+      var plan = WorkflowPlan(
+        setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: AppModel.localSpeechRecognizerID)),
+        process: WorkflowProcessPhase(
+          steps: [
+            WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+            WorkflowProcessStep(kind: .applyVocabulary),
+          ] + ([PostProcessStep(kind: .normalizeWhitespace)]).map(WorkflowProcessStep.init)),
+        output: WorkflowOutputPhase(actions: [OutputActionReference(id: "focused-application.insert")], deliveryPolicy: .init(strategy: .immediate)))
+      plan.setup.speechRoute?.selection = .automatic
+      return plan
+    }(),
     ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red"),
-    metadata: [
-      AppModel.workflowCatalogMetadataKey: AppModel.builtinWorkflowCatalogValue,
-      AppModel.triggerGestureMetadataKey: AppModel.fnHoldGestureValue,
-      WorkflowMetadataKey.builtinKind: AppModel.builtinPushToTalkKindValue,
-      WorkflowMetadataKey.recognizerSelectionMode: "auto",
-      WorkflowMetadataKey.settingsExposeOutputMode: "true",
-    ]
-  )
+    properties: .init(gesture: "fn-hold"))
 }
 
 func makeBuiltinPushToTalkPolishWorkflow() -> WorkflowDefinition {
@@ -807,28 +858,22 @@ func makeBuiltinPushToTalkPolishWorkflow() -> WorkflowDefinition {
     name: "Polish",
     titleKey: .pushToTalkPolish,
     trigger: .manual,
-    pipeline: PipelineDeclaration(
-      recognizerID: AppModel.localSpeechRecognizerID,
-      postProcessSteps: [
-        PostProcessStep(kind: .normalizeWhitespace),
-        PostProcessStep(
-          kind: .llmRewrite,
-          prompt: "Polish into a concise final message while preserving meaning and language."),
-      ],
-      outputActions: [OutputActionReference(id: "record.store")],
-      deliveryPolicy: .init(strategy: .collectionFirst)
-    ),
+    plan: WorkflowPlan(
+      setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: AppModel.localSpeechRecognizerID)),
+      process: WorkflowProcessPhase(
+        steps: [
+          WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+          WorkflowProcessStep(kind: .applyVocabulary),
+        ]
+          + ([
+            PostProcessStep(kind: .normalizeWhitespace),
+            PostProcessStep(
+              kind: .llmRewrite,
+              prompt: "Polish into a concise final message while preserving meaning and language.", reasoning: .some(.none)),
+          ]).map(WorkflowProcessStep.init)),
+      output: WorkflowOutputPhase(actions: [OutputActionReference(id: "record.store")], deliveryPolicy: .init(strategy: .collectionFirst))),
     ui: WorkflowUIConfig(symbolName: "wand.and.stars", accentColorName: "purple"),
-    metadata: [
-      AppModel.workflowCatalogMetadataKey: AppModel.builtinWorkflowCatalogValue,
-      WorkflowMetadataKey.builtinKind: AppModel.builtinPushToTalkPolishKindValue,
-      "eventType": WorkflowEditorDraft.EventType.groupItemCreated.rawValue,
-      "sourceGroupID": RecordCollection.voiceInputID.rawValue.uuidString,
-      "excludePolishTag": "true",
-      "groupActionKind": RecordCollectionActionKind.editRecord.rawValue,
-      "actionPrompt": "Polish into a concise final message while preserving meaning and language.",
-    ]
-  )
+    properties: .init())
 }
 
 func waitForListenerSetup(_ harness: AppModelTestHarness) async {

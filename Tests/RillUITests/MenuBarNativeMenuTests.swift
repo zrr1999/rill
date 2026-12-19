@@ -1,3 +1,5 @@
+import RillPlatform
+import RillInputMethodContracts
 import AppKit
 import SwiftUI
 import XCTest
@@ -7,6 +9,41 @@ import XCTest
 
 @MainActor
 final class MenuBarNativeMenuTests: XCTestCase {
+  func testInputMethodNoticeRoutesToUpdateWithoutInstallingAndDisappearsAfterward() async throws {
+    _ = NSApplication.shared
+    let settings = UITestSettingsStore()
+    let model = makeHarness(settingsStore: settings).model
+    await model.waitForInitialVoiceConfiguration()
+    var actual = InputMethodInstallationState.updateAvailable(installed: 3, bundled: 4)
+    let input = InputMethodFeatureModel(
+      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { source in
+        XCTAssertNil(source)
+        actual = .enabled
+      }, inspectInstallation: { actual })
+    model.inputMethod = input
+    let menu = NSHostingMenu(rootView: MenuBarStatusView(model: model))
+    menu.update()
+    let title = L10n.inputMethod(.updateNotice, language: model.settings.language)
+    let index = try XCTUnwrap(menu.items.firstIndex { $0.title == title })
+    menu.performActionForItem(at: index)
+    XCTAssertEqual(model.selectedSettingsPane, .input)
+    XCTAssertEqual(model.settingsNavigationRequest?.section, .inputMethod)
+    XCTAssertEqual(input.installationAction, .update)
+    XCTAssertEqual(actual, .updateAvailable(installed: 3, bundled: 4))
+    await input.installInputMethod()
+    XCTAssertEqual(input.installationState, .enabled)
+    XCTAssertEqual(input.installationAction, .repair)
+    XCTAssertTrue(try XCTUnwrap(input.status).simplifiedChinese.contains("已更新"))
+    for _ in 0..<12 where menu.items.contains(where: { $0.title == title }) {
+      await waitForMainRunLoopDefaultMode()
+      menu.update()
+    }
+    XCTAssertFalse(menu.items.contains { $0.title == title })
+    await input.shutdown()
+    await model.recordWorkspace.shutdown()
+  }
+
   func testNativeMenuKeepsActionIconsAndOneSettingsEntryInBothLanguages() async throws {
     _ = NSApplication.shared
     for language in AppLanguage.allCases {
@@ -21,10 +58,14 @@ final class MenuBarNativeMenuTests: XCTestCase {
 
       let firstAction = try XCTUnwrap(
         menu.items.firstIndex {
-          $0.title == L10n.string(.menuOpenDrafts, language: language)
+          $0.title == L10n.launcher(.menu, language: language)
         })
       let actions = menu.items[firstAction...].filter { !$0.isSeparatorItem }
-      XCTAssertEqual(actions.count, 11)
+      XCTAssertEqual(actions.count, 12)
+      var didShowLauncher = false
+      model.launcher.showPanel = { didShowLauncher = true }
+      menu.performActionForItem(at: firstAction)
+      XCTAssertTrue(didShowLauncher)
       for item in actions {
         XCTAssertNotNil(item.image, "Missing native menu icon: \(item.title)")
         XCTAssertNil(item.view, "Use native menu items: \(item.title)")
@@ -33,8 +74,9 @@ final class MenuBarNativeMenuTests: XCTestCase {
       XCTAssertEqual(settings.count, 1)
       XCTAssertEqual(settings.first?.keyEquivalent, ",")
       XCTAssertEqual(
-        actions.prefix(3).map(\.title),
+        actions.prefix(4).map(\.title),
         [
+          L10n.launcher(.menu, language: language),
           L10n.string(.menuOpenDrafts, language: language),
           L10n.workspace(.allRecords, language: language),
           L10n.text(.sidebarStream, language: language),
@@ -43,29 +85,28 @@ final class MenuBarNativeMenuTests: XCTestCase {
     }
   }
 
-  func testVoiceMenuSelectionsUseExistingSettingsCommands() async throws {
+  func testVoiceMenuUsesWorkflowOutputChoices() async throws {
     _ = NSApplication.shared
+    let workflows = try BuiltinWorkflowCatalog().manifest().workflows
     let model = makeHarness(
-      settingsStore: UITestSettingsStore(storage: [
-        .interfaceLanguage: AppLanguage.english.rawValue,
-        .longRecordingModeEnabled: "false",
-        .builtinPushToTalkOutputMode: BuiltinPushToTalkOutputMode.pasteIntoApp.rawValue,
-      ])
-    ).model
+      workflows: workflows, settingsStore: UITestSettingsStore(storage: [.interfaceLanguage: AppLanguage.english.rawValue, .longRecordingModeEnabled: "false"])
+    )
+    .model
     await model.waitForInitialVoiceConfiguration()
     let menu = NSHostingMenu(rootView: MenuBarStatusView(model: model))
     menu.update()
-    let voice = try XCTUnwrap(menu.items.first { $0.title == "Voice Input" }?.submenu)
+    let voice = try XCTUnwrap(menu.items.first { $0.title == L10n.string(.menuVoiceInput, language: .english) }?.submenu)
     voice.update()
-    XCTAssertEqual(voice.items.first { $0.title == "Hold to Talk" }?.state, .on)
-    XCTAssertEqual(voice.items.first { $0.title == "Collect in Drafts" }?.state, .off)
-
-    voice.performActionForItem(at: try XCTUnwrap(voice.items.firstIndex { $0.title == "Press Once to Start/Stop" }))
+    let pendingTitle = L10n.resource("models.output.pending").string(for: .english)
+    XCTAssertEqual(voice.items.first { $0.title == pendingTitle }?.state, .on)
+    voice.performActionForItem(at: try XCTUnwrap(voice.items.firstIndex { $0.title == L10n.string(.menuLongRecordingToggle, language: .english) }))
     XCTAssertTrue(model.settings.longRecordingModeEnabled)
     voice.update()
-    voice.performActionForItem(at: try XCTUnwrap(voice.items.firstIndex { $0.title == "Collect in Drafts" }))
-    XCTAssertEqual(model.settings.builtinPushToTalkOutputMode, .saveToVoiceGroup)
+    voice.performActionForItem(at: try XCTUnwrap(voice.items.firstIndex { $0.title == pendingTitle }))
     await model.flushPendingPersistenceWrites()
+    let workflow = try XCTUnwrap(model.activeVoiceInputWorkflow)
+    let action = try XCTUnwrap(workflow.plan.output.actions.last)
+    XCTAssertFalse(model.isWorkflowOutputEnabled(action, index: 2, workflow: workflow))
     await model.recordWorkspace.shutdown()
   }
 

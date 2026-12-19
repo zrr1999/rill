@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import Foundation
 import RillCore
 
@@ -11,7 +10,6 @@ struct LocalSpeechAudioStream: Sendable {
 protocol LocalSpeechAudioCaptureSource: AnyObject, Sendable {
   var meterRMS: [Float] { get }
 
-  func prepareStoppedFrontend() throws
   func setPendingHandoffID(_ id: UUID?)
   func startStreaming() -> LocalSpeechAudioStream
   func stop()
@@ -19,7 +17,6 @@ protocol LocalSpeechAudioCaptureSource: AnyObject, Sendable {
 }
 
 extension LocalSpeechAudioCaptureSource {
-  func prepareStoppedFrontend() throws {}
   func setPendingHandoffID(_: UUID?) {}
   func shutdown() {}
 }
@@ -227,10 +224,6 @@ final class AppleVoiceProcessingCaptureSource: LocalSpeechAudioCaptureSource,
     processor.meterRMS
   }
 
-  func prepareStoppedFrontend() throws {
-    try processor.prepareRecordingFrontend(inputDeviceID: nil)
-  }
-
   func startStreaming() -> LocalSpeechAudioStream {
     let terminalState = AppleVoiceProcessingPCMStreamTerminalState()
     let (stream, continuation) = processor.startStreamingRecordingLive(
@@ -254,7 +247,7 @@ final class AppleVoiceProcessingCaptureSource: LocalSpeechAudioCaptureSource,
 }
 
 actor LocalSpeechVoiceCaptureRuntime {
-  typealias PermissionRequester = @Sendable () async -> Bool
+  typealias PermissionCheck = @Sendable () async -> Bool
   typealias CaptureSourceFactory = @Sendable () -> any LocalSpeechAudioCaptureSource
   typealias ReadinessSleep = @Sendable (Duration) async throws -> Void
   typealias PCMInactivitySleep = @Sendable (Duration) async throws -> Void
@@ -276,7 +269,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     let recordingWriter: any LocalSpeechRecordingWriting
   }
 
-  private let permissionRequester: PermissionRequester
+  private let permissionCheck: PermissionCheck
   private let sourceFactory: CaptureSourceFactory
   private let recordingWriterFactory: LocalSpeechRecordingWriterFactory
   private let voiceActivityDetectorFactory: LocalSpeechVoiceActivityDetectorFactory
@@ -330,8 +323,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     Int(Double(SharedVoiceInputFrame.sampleRate) * 3)
 
   init(
-    permissionRequester: @escaping PermissionRequester =
-      LocalSpeechVoiceCaptureRuntime.requestMicrophonePermission,
+    permissionCheck: @escaping PermissionCheck = { PermissionGate.microphonePermission() == .granted },
     sourceFactory: @escaping CaptureSourceFactory = {
       AppleVoiceProcessingCaptureSource()
     },
@@ -356,7 +348,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     readinessCommitHook: (@Sendable () async -> Void)? = nil,
     startupTerminationRecordedHook: (@Sendable () async -> Void)? = nil
   ) {
-    self.permissionRequester = permissionRequester
+    self.permissionCheck = permissionCheck
     self.sourceFactory = sourceFactory
     self.recordingWriterFactory = recordingWriterFactory
     self.voiceActivityDetectorFactory = voiceActivityDetectorFactory
@@ -389,7 +381,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     }
     try throwIfPreparationCancelled(request: request, generation: generation)
 
-    let permissionGranted = await permissionRequester()
+    let permissionGranted = await permissionCheck()
     try throwIfPreparationCancelled(request: request, generation: generation)
     guard permissionGranted else {
       throw RealtimeAudioCaptureService.CaptureError.microphonePermissionDenied
@@ -507,7 +499,7 @@ actor LocalSpeechVoiceCaptureRuntime {
     startStreamingPreview(request: request, generation: generation)
 
     do {
-      try await readinessGate.wait(timeout: startupTimeout, sleep: readinessSleep)
+      try await readinessGate.wait(timeout: startupTimeout, timeoutFailure: .timedOut, sleep: readinessSleep)
       if let readinessCommitHook {
         await readinessCommitHook()
       }
@@ -935,9 +927,9 @@ actor LocalSpeechVoiceCaptureRuntime {
         pendingStartupTermination = failed ? .streamFailed : .streamEnded
       }
       if failed {
-        await readinessGate.signalStreamFailed()
+        await readinessGate.signalFailure(.streamFailed)
       } else {
-        await readinessGate.signalStreamEnded()
+        await readinessGate.signalFailure(.streamEnded)
       }
       if didRecordTermination, let startupTerminationRecordedHook {
         await startupTerminationRecordedHook()
@@ -1208,19 +1200,6 @@ actor LocalSpeechVoiceCaptureRuntime {
     )
   }
 
-  private static func requestMicrophonePermission() async -> Bool {
-    switch AVCaptureDevice.authorizationStatus(for: .audio) {
-    case .authorized:
-      return true
-    case .notDetermined:
-      return await AVCaptureDevice.requestAccess(for: .audio)
-    case .denied, .restricted:
-      return false
-    @unknown default:
-      return false
-    }
-  }
-
   private static func makeTemporaryRecordingURL(for runID: UUID) -> URL {
     FileManager.default.temporaryDirectory
       .appendingPathComponent("rill-local-\(runID.uuidString)")
@@ -1290,81 +1269,10 @@ struct LocalSpeechInputReadinessDetector: Sendable, Equatable {
   }
 }
 
-actor LocalSpeechCaptureReadinessGate {
-  enum Failure: Error, Sendable, Equatable {
-    case streamEnded
-    case streamFailed
-    case timedOut
-  }
+typealias LocalSpeechCaptureReadinessGate = CaptureReadinessGate<LocalSpeechCaptureReadinessFailure>
 
-  private enum Resolution: Sendable {
-    case ready
-    case failed(Failure)
-    case cancelled
-  }
-
-  private var resolution: Resolution?
-  private var waiters: [CheckedContinuation<Resolution, Never>] = []
-
-  func wait(
-    timeout: Duration,
-    sleep: @escaping @Sendable (Duration) async throws -> Void
-  ) async throws {
-    let timeoutTask = Task { [weak self] in
-      do {
-        try await sleep(timeout)
-      } catch {
-        return
-      }
-      await self?.resolve(.failed(.timedOut))
-    }
-    let result = await withTaskCancellationHandler {
-      await nextResolution()
-    } onCancel: {
-      Task { [weak self] in await self?.resolve(.cancelled) }
-    }
-    timeoutTask.cancel()
-    await timeoutTask.value
-    try Task.checkCancellation()
-
-    switch result {
-    case .ready:
-      return
-    case .failed(let failure):
-      throw failure
-    case .cancelled:
-      throw CancellationError()
-    }
-  }
-
-  func signalReady() {
-    resolve(.ready)
-  }
-
-  func signalStreamEnded() {
-    resolve(.failed(.streamEnded))
-  }
-
-  func signalStreamFailed() {
-    resolve(.failed(.streamFailed))
-  }
-
-  func cancel() {
-    resolve(.cancelled)
-  }
-
-  private func nextResolution() async -> Resolution {
-    if let resolution { return resolution }
-    return await withCheckedContinuation { waiters.append($0) }
-  }
-
-  private func resolve(_ result: Resolution) {
-    guard resolution == nil else { return }
-    resolution = result
-    let currentWaiters = waiters
-    waiters.removeAll()
-    for waiter in currentWaiters {
-      waiter.resume(returning: result)
-    }
-  }
+enum LocalSpeechCaptureReadinessFailure: Error, Sendable, Equatable {
+  case streamEnded
+  case streamFailed
+  case timedOut
 }

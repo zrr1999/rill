@@ -6,10 +6,6 @@ import RillDomainTestSupport
 import Foundation
 import XCTest
 
-private struct RegressionContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private actor RegressionActionProbe {
   private var values: [String] = []
 
@@ -42,20 +38,9 @@ private struct RegressionRecognizer: SpeechRecognizer {
   }
 }
 
-private actor StageBlockingDiagnosticRepository: DiagnosticRepository, DiagnosticHistoryMaintaining {
-  func deleteEvents(olderThan cutoff: Date) async throws -> Int {
+private actor StageBlockingDiagnosticRepository: NonMaintainingDiagnosticRepository {
+  func reportUnexpectedHistoryMaintenance() async {
     XCTFail("This recording test must not perform history maintenance.")
-    throw RunHistoryGenerationError.unsupported
-  }
-
-  func deleteAllEvents() async throws -> Int {
-    XCTFail("This recording test must not perform history maintenance.")
-    throw RunHistoryGenerationError.unsupported
-  }
-
-  func deleteEvents(obsoletedBy transition: RunHistoryClearTransition, preservingLegacyRowsAfter legacyUpperBound: Date?) async throws -> Int {
-    XCTFail("This recording test must not perform history maintenance.")
-    throw RunHistoryGenerationError.unsupported
   }
 
   func captureRunHistoryWriteGeneration() async throws -> RunHistoryWriteGeneration { .initial }
@@ -168,10 +153,7 @@ private func makeRegressionWorkflow(
 ) -> WorkflowDefinition {
   WorkflowDefinition(
     name: name,
-    pipeline: PipelineDeclaration(
-      recognizerID: recognizerID,
-      outputActions: [OutputActionReference(id: actionID)]
-    ),
+    plan: makeTestAudioPlan(recognizerID: recognizerID, actions: [OutputActionReference(id: actionID)]),
     ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
   )
 }

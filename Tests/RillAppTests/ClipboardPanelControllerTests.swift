@@ -26,10 +26,6 @@ private actor RecordPanelDeliveryProbe {
   }
 }
 
-private struct RecordPanelDigitTestContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private actor RecordPanelPasteProbe {
   struct Snapshot: Sendable {
     var restoredTargets: [FocusedApplicationTargetIdentity] = []
@@ -97,11 +93,13 @@ private actor RecordPanelOperationGate {
 
 @MainActor
 final class RecordPanelControllerTests: XCTestCase {
-  func testUnifiedPanelPreservesEditorUndoSearchAndCompositionAcrossModesAndCollapse() async throws {
+  func testDesktopUnifiedPanelPreservesEditorUndoAndCompositionAcrossModesAndReopening() async throws {
+    guard try await requireInteractiveDesktop() else { return }
     let workspace = RecordWorkspaceModel(store: RecordStore())
     let model = makeModel(recordWorkspace: workspace)
     let controller = RecordPanelController(pasteTargetProvider: { nil }, pasteTargetRestorer: { _ in false }, reduceMotionProvider: { true })
-    let existing = Set(NSApp.windows.map(\.windowNumber))
+    let application = NSApplication.shared
+    let existing = Set(application.windows.map(\.windowNumber))
     controller.show(
       model: model, mode: .drafts,
       deliverSelection: { _, _ in
@@ -111,24 +109,23 @@ final class RecordPanelControllerTests: XCTestCase {
     let editor = workspace.buffers.editor
     editor.newItem()
     await editor.waitForPendingWrites()
-    let window = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible && !existing.contains($0.windowNumber) })
-    let capsule = try XCTUnwrap(
-      NSApp.windows.first { $0.identifier?.rawValue == "record-panel.capsule" && $0.isVisible && !existing.contains($0.windowNumber) })
-    let capsuleFrame = capsule.frame
+    let window = try XCTUnwrap(
+      application.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible && !existing.contains($0.windowNumber) })
     let pageFrame = window.frame
     func nativeEditor(in view: NSView) -> NSTextView? {
       if let text = view as? NSTextView, text.accessibilityIdentifier() == "record-buffer.editor" { return text }
       return view.subviews.lazy.compactMap { nativeEditor(in: $0) }.first
     }
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
-    let native = try XCTUnwrap(nativeEditor(in: XCTUnwrap(window.contentView)))
+    let content = try XCTUnwrap(window.contentView)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while nativeEditor(in: content) == nil, ContinuousClock.now < deadline { await waitForMainRunLoopDefaultMode() }
+    let native = try XCTUnwrap(nativeEditor(in: content))
+    XCTAssertTrue(window.isKeyWindow)
     XCTAssertTrue(window.makeFirstResponder(native))
     native.insertText("保留这段编辑", replacementRange: NSRange(location: 0, length: 0))
     native.breakUndoCoalescing()
     XCTAssertTrue(native.undoManager?.canUndo == true)
-    controller.show(
-      model: model, mode: .collections, toggle: false, activate: false,
-      deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {})
+    workspace.buffers.message = L10n.bufferOutputMessage(.rejected)
     XCTAssertEqual(controller.presentation.mode, .drafts)
     XCTAssertTrue(
       window.firstResponder === native,
@@ -137,41 +134,37 @@ final class RecordPanelControllerTests: XCTestCase {
     controller.selectMode(.collections)
     controller.quickPanelModel?.setSearchText("保留")
     controller.selectMode(.drafts)
-    controller.collapse()
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
-    XCTAssertTrue(controller.isVisible)
-    XCTAssertTrue(controller.presentation.isCollapsed)
+    XCTAssertEqual(controller.quickPanelModel?.searchText, "保留")
+    controller.dismiss()
+    XCTAssertFalse(controller.isVisible)
     XCTAssertEqual(window.frame, pageFrame)
-    XCTAssertEqual(capsule.frame, capsuleFrame)
-    XCTAssertEqual(capsule.frame.size, NSSize(width: 260, height: 48))
     XCTAssertFalse(window.isVisible)
-    XCTAssertTrue(capsule.isVisible)
-    XCTAssertFalse(capsule.canBecomeKey)
-    XCTAssertFalse(window.isKeyWindow)
-    XCTAssertFalse(window.canBecomeKey)
     XCTAssertFalse(controller.digitSelectionHandler?(0) ?? true)
-    controller.expand(activate: false)
-    XCTAssertFalse(controller.isKey, "Hovering must not capture focus from the external app")
-    XCTAssertEqual(capsule.frame, capsuleFrame)
-    XCTAssertEqual(window.frame, pageFrame)
-    controller.selectMode(.drafts)
-    for _ in 0..<12 { await waitForMainRunLoopDefaultMode() }
+    controller.show(
+      model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {})
+    await editor.waitForPendingWrites()
+    let focusDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while (!window.isKeyWindow || window.firstResponder !== native || !native.isEditable), controller.isVisible, ContinuousClock.now < focusDeadline {
+      await waitForMainRunLoopDefaultMode()
+    }
+    XCTAssertTrue(controller.isVisible)
+    XCTAssertTrue(window.isKeyWindow)
+    XCTAssertTrue(window.firstResponder === native)
+    XCTAssertTrue(native.isEditable)
+    XCTAssertEqual(controller.presentation.mode, .drafts)
     XCTAssertTrue(nativeEditor(in: try XCTUnwrap(window.contentView)) === native)
     XCTAssertEqual(editor.session?.id, sessionID)
     XCTAssertEqual(native.string, "保留这段编辑")
-    XCTAssertEqual(controller.quickPanelModel?.searchText, "保留")
-    controller.moveFloatingPanels(by: NSPoint(x: -20, y: -20))
-    XCTAssertEqual(window.frame.size, pageFrame.size)
-    XCTAssertEqual(capsule.frame.size, capsuleFrame.size)
-    XCTAssertEqual(window.frame.minX - pageFrame.minX, capsule.frame.minX - capsuleFrame.minX)
-    XCTAssertEqual(window.frame.minY - pageFrame.minY, capsule.frame.minY - capsuleFrame.minY)
+    XCTAssertEqual(controller.quickPanelModel?.searchText, "")
+    XCTAssertEqual(window.frame, pageFrame)
     native.undoManager?.undo()
     XCTAssertEqual(native.string, "")
     native.setMarkedText("中文", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    XCTAssertTrue(native.hasMarkedText())
     controller.selectMode(.collections)
-    controller.collapse()
+    controller.dismiss()
     XCTAssertEqual(controller.presentation.mode, .drafts)
-    XCTAssertFalse(controller.presentation.isCollapsed)
+    XCTAssertTrue(controller.isVisible)
     XCTAssertTrue(native.hasMarkedText())
     native.unmarkText()
     await controller.shutdown()
@@ -210,17 +203,134 @@ final class RecordPanelControllerTests: XCTestCase {
       XCTAssertTrue(window.isKeyWindow)
       let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
       XCTAssertTrue(field.currentEditor() === editor)
-      let event = try XCTUnwrap(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-          windowNumber: window.windowNumber, context: nil, characters: "s",
-          charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
-      NSApp.sendEvent(event)
+      try press("s", keyCode: 1, in: window)
       XCTAssertEqual(field.stringValue, "s")
       XCTAssertEqual(controller.quickPanelModel?.searchText, "s")
       controller.dismiss()
     }
     await controller.shutdown()
+  }
+
+  func testDesktopReturnPastesTheHighlightedRecordFromSearchAndList() async throws {
+    guard try await requireInteractiveDesktop() else { return }
+    let target = try makeTarget(processIdentifier: 42, bundleIdentifier: "com.example.Editor")
+    let store = RecordStore()
+    for text in ["Earlier note", "Latest note"] {
+      _ = try await store.ingest(.init(payload: .text(text), provenance: .init(source: .init(kind: .systemClipboard))), into: [])
+    }
+    let workspace = RecordWorkspaceModel(store: store)
+    let model = makeModel(recordWorkspace: workspace)
+    let controller = RecordPanelController(
+      pasteTargetProvider: { target }, pasteTargetRestorer: { $0 == target }, reduceMotionProvider: { true })
+    addTeardownBlock {
+      await controller.shutdown()
+      await workspace.shutdown()
+    }
+
+    enum Input: CaseIterable { case search, click, list, keypad, doubleClick }
+    for input in Input.allCases {
+      let probe = RecordPanelDeliveryProbe()
+      let delivered = expectation(description: "Paste once from \(input)")
+      controller.show(
+        model: model,
+        deliverSelection: { subject, destination in
+          await probe.record(subject, target: destination)
+          delivered.fulfill()
+          return .delivered
+        }, onDeliveryAbort: { XCTFail("The original target is available") })
+      let session = try XCTUnwrap(controller.quickPanelModel)
+      await session.waitForSearch()
+      let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "record-panel.page" && $0.isVisible })
+      let table = try await resultsTable(in: panel)
+      XCTAssertTrue(panel.isKeyWindow)
+      let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+      XCTAssertEqual((editor.delegate as? NSSearchField)?.accessibilityIdentifier(), "records.quick-search")
+      let expected = try XCTUnwrap(session.subject(at: 1))
+      switch input {
+      case .search:
+        editor.setMarkedText("note", selectedRange: NSRange(location: 4, length: 0), replacementRange: editor.selectedRange())
+        await session.waitForSearch()
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertNotNil(session.selectedRecord)
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible, "Composition takes precedence over pasting")
+        editor.unmarkText()
+        editor.insertText("no such note", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible, "Return must not paste a result from a superseded query")
+        await session.waitForSearch()
+        XCTAssertNil(session.selectedRecord)
+        try press("\r", keyCode: 36, in: panel)
+        XCTAssertTrue(controller.isVisible)
+        editor.insertText("note", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        await session.waitForSearch()
+        try press("\u{F701}", keyCode: 125, in: panel)
+      case .click, .list, .keypad:
+        try clickResult(row: 1, in: table, panel: panel, count: 1)
+        // AppKit can leave focus in search after a click. Also exercise list focus explicitly.
+        if input != .click { XCTAssertTrue(panel.makeFirstResponder(table)) }
+      case .doubleClick:
+        try clickResult(row: 1, in: table, panel: panel, count: 2)
+      }
+      if input != .doubleClick {
+        XCTAssertEqual(session.selectedRecord?.reuseSubject, expected)
+        if input == .list || input == .search {
+          try press("\r", keyCode: 36, in: panel, modifiers: .shift)
+          XCTAssertTrue(controller.isVisible, "Shift-Return must not paste from \(input)")
+          try press("\r", keyCode: 36, in: panel, repeatKey: true)
+          XCTAssertTrue(controller.isVisible, "Key repeat must not paste from \(input)")
+        }
+        if input == .keypad {
+          try press("\u{3}", keyCode: 76, in: panel, modifiers: .numericPad)
+        } else {
+          try press("\r", keyCode: 36, in: panel)
+        }
+      }
+      await fulfillment(of: [delivered], timeout: 2)
+      XCTAssertFalse(controller.isVisible)
+      let result = await probe.snapshot()
+      XCTAssertEqual(result.subjects, [expected])
+      XCTAssertEqual(result.targets, [target])
+    }
+  }
+
+  private func press(_ characters: String, keyCode: UInt16, in panel: NSWindow, modifiers: NSEvent.ModifierFlags = [], repeatKey: Bool = false) throws {
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeatKey, keyCode: keyCode))
+    // Dequeue as the application event loop does so the field editor sees the current key.
+    NSApp.postEvent(event, atStart: true)
+    let key = try XCTUnwrap(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
+    NSApp.sendEvent(key)
+  }
+
+  private func resultsTable(in panel: NSWindow) async throws -> NSTableView {
+    func find(in view: NSView) -> NSTableView? {
+      if let table = view as? NSTableView, table.numberOfRows == 2 { return table }
+      return view.subviews.lazy.compactMap { find(in: $0) }.first
+    }
+    let content = try XCTUnwrap(panel.contentView)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while (find(in: content) == nil || !(panel.firstResponder is NSTextView)), ContinuousClock.now < deadline {
+      await waitForMainRunLoopDefaultMode()
+    }
+    return try XCTUnwrap(find(in: content))
+  }
+
+  private func clickResult(row: Int, in table: NSTableView, panel: NSWindow, count: Int) throws {
+    let rect = table.rect(ofRow: row)
+    let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    for click in 1...count {
+      func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: click, clickCount: click, pressure: type == .leftMouseDown ? 1 : 0))
+      }
+      panel.sendEvent(try mouseEvent(.leftMouseDown))
+      panel.sendEvent(try mouseEvent(.leftMouseUp))
+    }
   }
 
   func testMarkedTextPreventsBothPanelDigitDispatchPathsFromPasting() async throws {
@@ -278,22 +388,19 @@ final class RecordPanelControllerTests: XCTestCase {
     await controller.shutdown()
   }
 
-  func testAttachedSheetSuppressesAutoHideAndOwnsFirstEscape() {
-    XCTAssertFalse(
-      RecordPanelModalPolicy.shouldAutoHide(
-        isVisible: true,
-        hasAttachedSheet: true,
-        isSuppressed: false
-      )
-    )
-    XCTAssertEqual(
-      RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: true),
-      .attachedSheet
-    )
-    XCTAssertEqual(
-      RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: false),
-      .panel
-    )
+  func testAutoHideAndEscapeRespectPanelOwnership() {
+    for hasSheet in [false, true] {
+      XCTAssertEqual(RecordPanelModalPolicy.escapeDestination(hasAttachedSheet: hasSheet), hasSheet ? .attachedSheet : .panel)
+      for visible in [false, true] {
+        for suppressed in [false, true] {
+          XCTAssertEqual(
+            RecordPanelModalPolicy.shouldAutoHide(isVisible: visible, hasAttachedSheet: hasSheet, isSuppressed: suppressed),
+            visible && !hasSheet && !suppressed,
+            "visible=\(visible), sheet=\(hasSheet), suppressed=\(suppressed)"
+          )
+        }
+      }
+    }
   }
 
   func testCancelledFocusLossDelayCannotContinueToAutoHideDecision() async {
@@ -622,41 +729,6 @@ final class RecordPanelControllerTests: XCTestCase {
     await controller.shutdown()
   }
 
-  func testReopenedCapsuleObservesLanguageChangesAndReplacementModels() async throws {
-    let firstWorkspace = RecordWorkspaceModel(store: RecordStore())
-    let secondWorkspace = RecordWorkspaceModel(store: RecordStore())
-    let firstModel = makeModel(recordWorkspace: firstWorkspace)
-    let secondModel = makeModel(recordWorkspace: secondWorkspace)
-    let controller = RecordPanelController(
-      pasteTargetProvider: { nil }, pasteTargetRestorer: { _ in false }, reduceMotionProvider: { true })
-    let existing = Set(NSApp.windows.map(\.windowNumber))
-    func dragHandle(in view: NSView) -> NSView? {
-      if view.accessibilityIdentifier() == "record-panel.move-and-open" { return view }
-      return view.subviews.lazy.compactMap { dragHandle(in: $0) }.first
-    }
-    let visits: [(AppModel, AppLanguage)] = [
-      (firstModel, .english), (firstModel, .simplifiedChinese), (secondModel, .english),
-    ]
-    for (model, language) in visits {
-      model.applyLanguage(language)
-      controller.show(model: model, deliverSelection: { _, _ in .blocked }, onDeliveryAbort: {})
-      let capsule = try XCTUnwrap(
-        NSApp.windows.first { $0.identifier?.rawValue == "record-panel.capsule" && $0.isVisible && !existing.contains($0.windowNumber) })
-      for _ in 0..<4 { await waitForMainRunLoopDefaultMode() }
-      capsule.contentView?.layoutSubtreeIfNeeded()
-      let handle = try XCTUnwrap(dragHandle(in: XCTUnwrap(capsule.contentView)))
-      XCTAssertEqual(handle.accessibilityLabel(), L10n.recordPanel(.moveAndOpen, language: language))
-      controller.collapse()
-      XCTAssertTrue(controller.presentation.isCollapsed)
-      XCTAssertTrue(handle.accessibilityPerformPress())
-      XCTAssertFalse(controller.presentation.isCollapsed)
-      controller.dismiss()
-    }
-    await controller.shutdown()
-    await firstWorkspace.shutdown()
-    await secondWorkspace.shutdown()
-  }
-
   func testWarmPanelReadyToSearchWithTenThousandRecords() async throws {
     guard ProcessInfo.processInfo.environment["RILL_RECORD_STRESS"] == "1" else {
       throw XCTSkip("Set RILL_RECORD_STRESS=1 to validate native panel presentation with 10,000 summaries.")
@@ -666,7 +738,7 @@ final class RecordPanelControllerTests: XCTestCase {
 
   func testBenchmarkWarmPanelPresentation() async throws {
     guard let output = ProcessInfo.processInfo.environment["RILL_PANEL_BENCHMARK_OUTPUT"] else {
-      throw XCTSkip("Run just bench-performance panel to measure Release panel presentation.")
+      throw XCTSkip("Run mise exec -- scripts/build_benchmarks.sh panel to measure Release panel presentation.")
     }
     #if DEBUG
       XCTFail("Panel latency must be measured with a Release build.")
@@ -831,5 +903,4 @@ private struct LargePanelCatalogFixture: RecordCatalogPersistenceStore {
   func commitRecordCatalog(_ mutation: RecordCatalogMutation) async throws -> Int64 { throw RecordStoreError.persistenceUnavailable }
   func loadRecordGraph() async throws -> RecordGraphPersistenceReadSnapshot { .empty }
   func replaceRecordGraph(with snapshot: RecordGraphPersistenceWriteSnapshot) async throws -> Int64 { throw RecordStoreError.persistenceUnavailable }
-  func removeRecordGraph() async throws -> RecordGraphRemovalResult { throw RecordStoreError.persistenceUnavailable }
 }

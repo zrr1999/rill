@@ -150,9 +150,13 @@ struct SQLitePersistenceSession {
       }
     }
 
+    let snapshot = try SQLiteReadOnlySnapshot(databaseURL: databaseURL)
+    defer { snapshot.remove() }
+
+    // Let SQLite recreate missing WAL sidecars only in the private snapshot.
     var handle: OpaquePointer?
-    let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-    guard sqlite3_open_v2(databaseURL.path, &handle, flags, nil) == SQLITE_OK,
+    let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+    guard sqlite3_open_v2(snapshot.databaseURL.path, &handle, flags, nil) == SQLITE_OK,
       let handle
     else {
       let message = Self.lastErrorMessage(from: handle)
@@ -271,13 +275,6 @@ struct SQLitePersistenceSession {
           throw SQLitePersistenceError.clipboardPersistenceUnavailable
         }
         return .legacyClipboard(metadata: metadata, imageBlobs: [])
-      }
-    } catch let error as SQLitePersistenceError {
-      switch error {
-      case .clipboardPersistenceUnavailable:
-        throw error
-      default:
-        throw SQLitePersistenceError.clipboardPersistenceUnavailable
       }
     } catch {
       throw SQLitePersistenceError.clipboardPersistenceUnavailable
@@ -457,32 +454,6 @@ struct SQLitePersistenceSession {
     }
   }
 
-  func removeRecordGraph() throws -> RecordGraphRemovalResult {
-    do {
-      try withImmediateTransaction {
-        try execute("DELETE FROM record_catalog_nodes;")
-        try execute("DELETE FROM record_payload_blobs;")
-        try execute("DELETE FROM record_graph_metadata WHERE id = 1;")
-        try execute("DELETE FROM clipboard_image_blobs;")
-        try execute("DELETE FROM clipboard_metadata WHERE id = 1;")
-        try deleteLegacyClipboardRow()
-        try markDataProtectionCleanupPending()
-      }
-    } catch {
-      throw SQLitePersistenceError.clipboardPersistenceUnavailable
-    }
-    do {
-      try ensureSecureDeleteEnabled()
-      try truncateWriteAheadLog()
-      try execute("VACUUM;")
-      try truncateWriteAheadLog()
-      try Self.markDataProtectionCleanupCompleted(on: db)
-      return .removed
-    } catch {
-      return .removedCleanupPending
-    }
-  }
-
   /// Advances one replayable clear transition and deletes only older-generation
   /// rows in the same transaction. A schema-4 bridge first promotes rows whose
   /// timestamps prove that they were written after the legacy intent.
@@ -539,7 +510,6 @@ struct SQLitePersistenceSession {
   }
 
   private struct StoredClipboardMetadata {
-    let revision: Int64
     let protectedMetadata: Data
   }
 
@@ -554,13 +524,6 @@ struct SQLitePersistenceSession {
       self.byteCount = byteCount
     }
 
-    init(_ reference: LegacyRecordGraphBlobReference) {
-      self.init(
-        blobID: reference.blobID,
-        itemID: reference.itemID,
-        byteCount: reference.byteCount
-      )
-    }
   }
 
   private func storedClipboardMetadata() throws -> StoredClipboardMetadata? {
@@ -584,10 +547,7 @@ struct SQLitePersistenceSession {
       else {
         throw SQLitePersistenceError.clipboardPersistenceUnavailable
       }
-      return StoredClipboardMetadata(
-        revision: revision,
-        protectedMetadata: protectedMetadata
-      )
+      return StoredClipboardMetadata(protectedMetadata: protectedMetadata)
     default:
       throw SQLitePersistenceError.clipboardPersistenceUnavailable
     }
@@ -1183,18 +1143,6 @@ struct SQLitePersistenceSession {
       Self.clipboardStorageLimits.maximumImageByteCount
     case .files:
       Self.clipboardStorageLimits.maximumTotalFileURLUTF8ByteCount
-    }
-  }
-
-  private func markDataProtectionCleanupPending() throws {
-    let statement = try prepare(
-      "UPDATE local_data_protection SET cleanup_pending = 1 WHERE id = 1;"
-    )
-    defer { withExtendedLifetime(statement) {} }
-
-    try step(statement, expecting: SQLITE_DONE)
-    guard sqlite3_changes(db) == 1 else {
-      throw SQLitePersistenceError.clipboardPersistenceUnavailable
     }
   }
 

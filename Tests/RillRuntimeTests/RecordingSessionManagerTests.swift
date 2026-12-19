@@ -8,10 +8,6 @@ import XCTest
 @testable import RillPlatform
 @testable import RillWorkflows
 
-private struct RecordingTestContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private func makeRecordingTestPrivacyGate() -> PrivacyRunGate {
   PrivacyRunGate(
     settingsProvider: {
@@ -707,13 +703,16 @@ private struct RecordingFocusTargetFixture {
 private func makeRecordingFocusTargetFixture(
   initialFocus: FocusPrivacyIdentitySample,
   privacyRunGate: PrivacyRunGate = makeRecordingTestPrivacyGate(),
-  runPreflight: @escaping RecognitionRunPreflight = { _ in }
+  runPreflight: @escaping RecognitionRunPreflight = { _ in },
+  recognitionOptionsProvider:
+    @escaping @Sendable (WorkflowDefinition, ContextSnapshot)
+    async throws -> SpeechRecognitionRequestOptions = { _, _ in .empty }
 ) throws -> RecordingFocusTargetFixture {
   let eventBus = EventBus()
   let workflow = WorkflowDefinition(
     name: "Focus-bound recording",
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(recognizerID: "recording.recognizer", outputActions: []),
+    plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
     ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
   )
   let audio = try CapturedAudio(
@@ -750,6 +749,7 @@ private func makeRecordingFocusTargetFixture(
         ifFocusMatches: expectedFocus
       )
     },
+    recognitionOptionsProvider: recognitionOptionsProvider,
     runPreflight: runPreflight,
     liveAuthorizationMonitorInterval: .milliseconds(5),
     pushToTalkGestureStateProvider: { _ in false }
@@ -771,7 +771,7 @@ private func makeStreamHotkeyFinishingFixture(
   let workflow = WorkflowDefinition(
     name: "Stream Hotkey Finishing",
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(recognizerID: "recording.recognizer", outputActions: []),
+    plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
     ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
   )
   let audio = try CapturedAudio(
@@ -817,6 +817,7 @@ private func makeStreamHotkeyFinishingFixture(
 
 private func makeStreamHotkeyPreparationFixture(
   longRecordingModeEnabled: Bool,
+  selection: Result<[WorkflowDefinition], RecordingStartFailure>? = nil,
   cancellationGate: RecordingCancellationGate? = nil,
   pushToTalkGestureStateProvider:
     @escaping @Sendable (
@@ -828,7 +829,7 @@ private func makeStreamHotkeyPreparationFixture(
   let workflow = WorkflowDefinition(
     name: "Stream Hotkey Preparation",
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(recognizerID: "recording.recognizer", outputActions: []),
+    plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
     ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
   )
   let audio = try CapturedAudio(
@@ -862,7 +863,10 @@ private func makeStreamHotkeyPreparationFixture(
     eventBus: eventBus,
     diagnostics: diagnostics,
     privacyRunGate: makeRecordingTestPrivacyGate(),
-    workflowProvider: { await workflowProvider.load() },
+    workflowProvider: { () async throws(RecordingStartFailure) in
+      let workflows = await workflowProvider.load()
+      return try (selection ?? .success(workflows)).get()
+    },
     longRecordingModeProvider: { longRecordingModeEnabled },
     pushToTalkGestureStateProvider: pushToTalkGestureStateProvider
   )
@@ -878,15 +882,57 @@ private func makeStreamHotkeyPreparationFixture(
 }
 
 final class RecordingSessionManagerTests: XCTestCase {
+  func testRejectedHotkeyShowsOnlyTheCurrentAttemptsReasonWithoutStartingCapture() async throws {
+    for (toggle, cancelled) in [(false, false), (true, false), (true, true)] {
+      let fixture = try makeStreamHotkeyPreparationFixture(
+        longRecordingModeEnabled: toggle,
+        selection: toggle ? .failure(.missingAPIKey) : .success([])
+      )
+      let stream = await fixture.eventBus.stream()
+      await fixture.manager.processStreamHotkeyEvent(.pushToTalkPressed(.fnHold))
+      await fixture.workflowProvider.waitUntilEntered()
+      if cancelled {
+        await fixture.manager.processStreamHotkeyEvent(.pushToTalkReleased(.fnHold))
+        await fixture.manager.processStreamHotkeyEvent(.pushToTalkPressed(.fnHold))
+      }
+      await fixture.workflowProvider.release()
+      await fixture.manager.waitForHotkeyLifecycleTasksToDrainForTesting()
+      let state = await fixture.manager.currentState()
+      let starts = await fixture.audioCaptureService.startCalls()
+      let cues = await fixture.manager.completedStartCueCountForTesting
+      XCTAssertEqual(state, .idle)
+      XCTAssertEqual(starts, 0)
+      XCTAssertEqual(cues, 0)
+      await fixture.manager.stopForApplicationShutdown()
+      await fixture.queue.shutdown()
+      await publishRecordingEventMarker(named: "end", on: fixture.eventBus)
+      let events = await collectRecordingEvents(from: stream, untilDiagnosticNamed: "end")
+      let panels = events.compactMap { event -> LiveSubtitleSnapshot? in
+        guard case .liveSubtitleUpdated(let snapshot) = event else { return nil }
+        return snapshot
+      }
+      XCTAssertTrue(recordingRunFailures(in: events).isEmpty)
+      if cancelled {
+        XCTAssertTrue(panels.isEmpty)
+      } else {
+        XCTAssertEqual(panels.count, 1)
+        let snapshot = try XCTUnwrap(panels.first)
+        XCTAssertEqual(snapshot.phase, .failed)
+        XCTAssertEqual(snapshot.startFailure, toggle ? .missingAPIKey : .noWorkflow)
+        XCTAssertNil(snapshot.workflow)
+        XCTAssertTrue(snapshot.displayText.isEmpty)
+        let diagnostics = await fixture.diagnostics.snapshot()
+        XCTAssertTrue(diagnostics.contains { $0.name == .recordingFailure && $0.runID == snapshot.runID })
+      }
+    }
+  }
+
   func testWarmFnStartupDoesNotPublishSeparatePreparingSurface() async throws {
     let eventBus = EventBus()
     let workflow = WorkflowDefinition(
       name: "Warm Fn Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
     )
     let audioCaptureService = MockAudioCaptureService(
@@ -991,10 +1037,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Shutdown Recording",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
     )
     let workflowProvider = RecordingWorkflowProviderGate(workflow: workflow)
@@ -1463,10 +1506,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Interrupted Preparing Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
     )
     let audio = try CapturedAudio(
@@ -1748,13 +1788,13 @@ final class RecordingSessionManagerTests: XCTestCase {
     await fixture.queue.shutdown()
   }
 
-  func testReadyCaptureWithSynchronouslyRevokedLifetimeNeverPublishesRecordingOrCue() async throws {
+  func testReadyCaptureWithSynchronouslyRevokedLifetimeNeverPublishesRecording() async throws {
     let eventBus = EventBus()
     let audioCaptureService = LifetimeRevokingReadyAudioCaptureService()
     let workflow = WorkflowDefinition(
       name: "Revoked Ready Capture",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "recording.recognizer", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "red")
     )
     let coordinator = makeTestSessionCoordinator(
@@ -1797,7 +1837,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let finalState = await manager.currentState()
     let cueCount = await manager.completedStartCueCountForTesting
     XCTAssertEqual(finalState, .idle)
-    XCTAssertEqual(cueCount, 0)
+    XCTAssertEqual(cueCount, 1)
     XCTAssertEqual(failures.count, 1)
     if case .runFailed(_, _, let message)? = failures.first {
       XCTAssertEqual(message, HistoryFailureSanitizer.microphoneInputUnavailableMessage)
@@ -1914,10 +1954,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Queue Transfer Recording",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "blue")
     )
     let audio = try CapturedAudio(
@@ -2036,13 +2073,9 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Legacy Clipboard Automation",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "remote.speech",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "remote.speech"),
       ui: WorkflowUIConfig(symbolName: "bolt", accentColorName: "orange"),
-      metadata: ["eventType": "groupItemCreated"]
-    )
+      properties: .init(availability: .planned))
     let audio = try CapturedAudio(
       durationSeconds: 1,
       format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
@@ -2077,7 +2110,6 @@ final class RecordingSessionManagerTests: XCTestCase {
       eventBus: eventBus,
       privacyRunGate: gate,
       workflowProvider: { [workflow] },
-      contextProvider: { await ordering.readContext() },
       privacyContextProvider: { await ordering.readContext() },
       authorizedContextProvider: { _ in await ordering.readContext() },
       recognitionOptionsProvider: { _, _ in await ordering.resolveOptions() },
@@ -2108,7 +2140,7 @@ final class RecordingSessionManagerTests: XCTestCase {
       XCTAssertEqual(
         message,
         SessionCoordinator.SessionError.unsupportedWorkflow(
-          .legacyClipboardAutomationUnsupported
+          .plannedCapabilityUnavailable
         ).localizedDescription
       )
     } else {
@@ -2121,7 +2153,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Unavailable Cloud Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "remote.speech", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "remote.speech"),
       ui: WorkflowUIConfig(symbolName: "cloud", accentColorName: "blue")
     )
     let audio = try CapturedAudio(
@@ -2155,7 +2187,6 @@ final class RecordingSessionManagerTests: XCTestCase {
       eventBus: eventBus,
       privacyRunGate: gate,
       workflowProvider: { [workflow] },
-      contextProvider: { await ordering.readContext() },
       privacyContextProvider: { await ordering.readContext() },
       authorizedContextProvider: { _ in await ordering.readContext() },
       recognitionOptionsProvider: { _, _ in await ordering.resolveOptions() },
@@ -2332,89 +2363,42 @@ final class RecordingSessionManagerTests: XCTestCase {
   }
 
   func testCloudPrivacyBlockPreventsAudioCaptureFromStarting() async throws {
-    let eventBus = EventBus()
-    let diagnostics = DiagnosticsRecorder(eventBus: eventBus)
-    let workflow = WorkflowDefinition(
-      name: "Blocked Cloud Workflow",
-      trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "remote.speech", outputActions: []),
-      ui: WorkflowUIConfig(symbolName: "lock", accentColorName: "red")
-    )
-    let audio = try CapturedAudio(
-      durationSeconds: 1,
-      format: AudioFormat(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
-      fileURL: URL(fileURLWithPath: "/tmp/unused-privacy-block.caf")
-    )
-    let audioCaptureService = MockAudioCaptureService(audio: audio)
-    let coordinator = makeTestSessionCoordinator(
-
-      recognizerRegistry: SpeechRecognizerRegistry(recognizers: []),
-      transformerRegistry: TextTransformerRegistry(transformers: []),
-      actionRegistry: OutputActionRegistry(actions: []),
-      candidateResolver: CandidateResolver(eventBus: eventBus, diagnostics: diagnostics),
-      eventBus: eventBus,
-      diagnostics: diagnostics
-    )
-    let privacyRunGate = PrivacyRunGate(
-      settingsProvider: {
-        PrivacyPolicySettings(
-          sensitiveAppRules: [
-            SensitiveAppRule(
-              bundleIdentifier: "com.example.vault", applicationName: "Vault")
-          ]
-        )
-      },
-      cloudConfirmationProvider: { _, _, _, _ in true }
-    )
-    let optionsProbe = RecordingOptionsProbe()
-    let manager = makeTestRecordingSessionManager(
-      audioCaptureService: audioCaptureService,
-      hotkeyTap: HotkeyEventTap(),
-      capturedAudioProcessingQueue: makeCapturedAudioProcessingQueue(
-        sessionCoordinator: coordinator,
-        eventBus: eventBus,
-        diagnostics: diagnostics
-      ),
-      eventBus: eventBus,
-      diagnostics: diagnostics,
-      privacyRunGate: privacyRunGate,
-      workflowProvider: { [workflow] },
-      contextProvider: {
-        ContextSnapshot(
-          focus: FocusSnapshot(
-            applicationName: "Vault",
-            bundleIdentifier: "com.example.vault",
-            processIdentifier: nil,
-            focusedRole: nil,
-            selectedText: "",
-            secureInput: false
-          ),
-          clipboard: SystemClipboardSnapshot(plainText: "", changeCount: 1)
-        )
-      },
-      recognitionOptionsProvider: { _, _ in
-        await optionsProbe.resolve(
-          SpeechRecognitionRequestOptions(
-            hints: RecognitionHints(keyterms: ["must-not-be-resolved"])
+    let focus = makeRecordingFocusIdentitySample(
+      applicationName: "Vault", bundleIdentifier: "com.example.vault", activationRevision: 1)
+    for blocked in [false, true] {
+      let optionsProbe = RecordingOptionsProbe()
+      let gate = PrivacyRunGate(
+        settingsProvider: {
+          PrivacyPolicySettings(
+            sensitiveAppRules: blocked
+              ? [SensitiveAppRule(bundleIdentifier: "com.example.vault", applicationName: "Vault")]
+              : [],
+            cloudConfirmationRequired: false
           )
-        )
+        },
+        cloudConfirmationProvider: { _, _, _, _ in true },
+        destinationClassifier: { _ in .classified([.cloudSpeech]) }
+      )
+      let fixture = try makeRecordingFocusTargetFixture(
+        initialFocus: focus,
+        privacyRunGate: gate,
+        recognitionOptionsProvider: { _, _ in await optionsProbe.resolve(.empty) }
+      )
+
+      await fixture.manager.beginPushToTalk()
+
+      let request = await fixture.audioCaptureService.snapshot()
+      let optionsCallCount = await optionsProbe.callCount()
+      XCTAssertEqual(request == nil, blocked)
+      XCTAssertEqual(optionsCallCount, blocked ? 0 : 1)
+      if blocked {
+        let state = await fixture.manager.currentState()
+        XCTAssertEqual(state, .idle)
       }
-    )
 
-    await manager.beginPushToTalk()
-
-    let captureRequest = await audioCaptureService.snapshot()
-    let state = await manager.currentState()
-    var events = await diagnostics.snapshot(matching: DiagnosticQuery(subsystem: .platform))
-    for _ in 0..<100 where !events.contains(where: { $0.event == "recording.failure" }) {
-      await Task.yield()
-      events = await diagnostics.snapshot(matching: DiagnosticQuery(subsystem: .platform))
+      await fixture.manager.stopForApplicationShutdown()
+      await fixture.queue.shutdown()
     }
-    XCTAssertNil(captureRequest)
-    XCTAssertEqual(state, RecordingSessionManager.State.idle)
-    XCTAssertTrue(events.contains { $0.event == "recording.failure" })
-    let optionsCallCount = await optionsProbe.callCount()
-    XCTAssertEqual(optionsCallCount, 0)
   }
 
   func testPushToTalkReturnsToIdleBeforeBackgroundRunCompletes() async throws {
@@ -2427,10 +2411,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Queued Push to Talk Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.blocking-recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.blocking-recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -2504,10 +2485,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     var workflow = WorkflowDefinition(
       name: "Push to Talk Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     workflow.plan.setup.vocabularyBindings = vocabularyMigration.bindings
@@ -2597,10 +2575,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Manual Workflow",
       trigger: .manual,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -2642,19 +2617,13 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflowA = WorkflowDefinition(
       name: "Hotkey A",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let workflowB = WorkflowDefinition(
       name: "Hotkey B",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "orange")
     )
     let audio = try CapturedAudio(
@@ -2718,10 +2687,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Legacy Push to Talk Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -2789,10 +2755,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Preparing Push to Talk Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -2871,10 +2834,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Preparing Hotkey Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -2949,10 +2909,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Deferred Release Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -3023,7 +2980,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Interrupted Preparing Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "recording.recognizer", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -3109,10 +3066,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Fn Jitter Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "recording.recognizer",
-        outputActions: [OutputActionReference(id: "recording.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
       ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
     )
     let audio = try CapturedAudio(
@@ -3199,13 +3153,16 @@ final class RecordingSessionManagerTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Revocable Cloud Text Workflow",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(
-        recognizerID: "sherpa-onnx.local",
-        postProcessSteps: [
-          PostProcessStep(kind: .llmRewrite, prompt: "Rewrite")
-        ],
-        outputActions: []
-      ),
+      plan: WorkflowPlan(
+        setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: "sherpa-onnx.local")),
+        process: WorkflowProcessPhase(
+          steps: [
+            WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+            WorkflowProcessStep(kind: .applyVocabulary),
+          ]
+            + ([
+              PostProcessStep(kind: .llmRewrite, prompt: "Rewrite", reasoning: .some(.none))
+            ]).map(WorkflowProcessStep.init)), output: WorkflowOutputPhase(actions: [], deliveryPolicy: .init(strategy: .immediate))),
       ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
     )
     let audio = try CapturedAudio(

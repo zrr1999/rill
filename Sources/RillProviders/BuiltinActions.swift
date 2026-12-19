@@ -10,16 +10,21 @@ public struct RecordStoreAction: OutputAction {
   }
 
   public func execute(record: RecordDraft, context: ActionContext) async throws -> ActionResult {
-    _ = try await ingestion.ingest(
+    guard case .record(let collections, let buffer) = try context.configuration(for: id) else { return .failed("Record output configuration is invalid.") }
+    let stored = try await ingestion.ingest(
       RecordCaptureEnvelope(
         draft: record,
-        requestedCollectionIDs: context.workflow.targetRecordCollectionIDs,
-        bufferEntryID: context.bufferEntryID,
+        requestedCollectionIDs: collections,
+        optionalCollectionID: context.workflow.properties.isBuiltin && collections == [RecordCollection.voiceInputID] ? RecordCollection.voiceInputID : nil,
+        bufferEntryID: buffer ? context.bufferEntryID : nil,
         recognitionText: context.bufferEntryID == nil && context.bufferDraftInput == nil ? nil : context.recognitionResult.rawText,
-        draftInput: context.bufferDraftInput
+        draftInput: context.bufferDraftInput,
+        voiceCapture: context.capturedAudio.map {
+          VoiceUtteranceCapture(recognitionText: context.recognitionResult.bestText, audio: $0)
+        }
       )
     )
-    return .storedRecord
+    return .storedRecord(stored.id)
   }
 }
 

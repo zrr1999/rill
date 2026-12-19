@@ -19,9 +19,22 @@ xcuserdata/
 *.dSYM.zip
 *.dSYM
 
+# Rendered from Package.resolved + scripts/third_party_notices_manifest.json at pack time.
+/THIRD_PARTY_NOTICES.md
+
+# Pull request screenshots
+/.github/pr-screenshots/
+
 # Python tooling caches
 __pycache__/
 *.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+/tools/mutants/
 
 # Cloudflare local state and credentials
 /.wrangler/

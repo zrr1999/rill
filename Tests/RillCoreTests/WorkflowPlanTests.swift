@@ -10,7 +10,7 @@ final class WorkflowPlanTests: XCTestCase {
     var branch = WorkflowProcessStep(kind: .conditional)
     branch.condition = .comparison(field: .text, operation: .contains, value: "Rill")
     branch.thenSteps = [WorkflowProcessStep(kind: .normalizeWhitespace)]
-    branch.elseSteps = [WorkflowProcessStep(kind: .llmRewrite, prompt: "Polish")]
+    branch.elseSteps = [WorkflowProcessStep(kind: .llmRewrite, prompt: "Polish", reasoning: .some(.none))]
     plan.process.steps.append(branch)
     let original = plan
 
@@ -51,7 +51,7 @@ final class WorkflowPlanTests: XCTestCase {
     XCTAssertEqual(decoded, workflow)
   }
 
-  func testLegacyPipelineDecodesIntoThreePhasePlan() throws {
+  func testLegacyPipelineIsRejected() throws {
     let workflow = makeVoiceWorkflow()
     var object = try XCTUnwrap(
       JSONSerialization.jsonObject(
@@ -73,17 +73,10 @@ final class WorkflowPlanTests: XCTestCase {
       "deliveryPolicy": ["strategy": "clipboardOnly"],
     ]
 
-    let decoded = try JSONDecoder().decode(
-      WorkflowDefinition.self,
-      from: JSONSerialization.data(withJSONObject: object)
-    )
-
-    XCTAssertEqual(decoded.plan.setup.speechRoute?.recognizerID, "legacy.recognizer")
-    XCTAssertEqual(
-      decoded.plan.process.steps.map(\.kind),
-      [.recognizeSpeech, .applyVocabulary]
-    )
-    XCTAssertEqual(decoded.plan.output.actions.map(\.id), ["system-clipboard.copy"])
+    XCTAssertThrowsError(
+      try JSONDecoder().decode(
+        WorkflowDefinition.self,
+        from: JSONSerialization.data(withJSONObject: object)))
   }
 
   func testValidatorRejectsRecognitionOutsideFirstPosition() {
@@ -103,7 +96,7 @@ final class WorkflowPlanTests: XCTestCase {
     }
   }
 
-  func testValidatorAllowsTextOnlyPlanAndRejectsEmptyOutput() throws {
+  func testValidatorAllowsTextOnlyPlanAndEmptyOutput() throws {
     var plan = WorkflowPlan(
       setup: WorkflowSetupPhase(),
       process: WorkflowProcessPhase(
@@ -116,11 +109,7 @@ final class WorkflowPlanTests: XCTestCase {
 
     XCTAssertNoThrow(try WorkflowPlanValidator.validate(plan, input: .text))
     plan.output.actions = []
-    XCTAssertThrowsError(
-      try WorkflowPlanValidator.validate(plan, input: .text)
-    ) { error in
-      XCTAssertEqual(error as? WorkflowPlanValidationError, .missingOutput)
-    }
+    XCTAssertNoThrow(try WorkflowPlanValidator.validate(plan, input: .text))
   }
 
   func testBindingConditionsAreAndWithinBindingAndOrAcrossBindings() {
@@ -139,14 +128,14 @@ final class WorkflowPlanTests: XCTestCase {
     let bindings = [
       VocabularyCollectionBinding(
         collectionID: collectionID,
-        condition: WorkflowBindingCondition(
+        condition: VocabularyRuleScope(
           bundleIdentifier: "com.example.editor",
           locale: "zh-CN"
         )
       ),
       VocabularyCollectionBinding(
         collectionID: collectionID,
-        condition: WorkflowBindingCondition(locale: "en-US")
+        condition: VocabularyRuleScope(locale: "en-US")
       ),
     ]
 
@@ -189,6 +178,7 @@ final class WorkflowPlanTests: XCTestCase {
       caseSensitive: true,
       scope: VocabularyRuleScope(
         bundleIdentifier: "com.openai.codex",
+        recordCollectionID: UUID(uuidString: "44444444-1111-2222-3333-555555555555")!,
         locale: "zh-CN"
       ),
       priority: 7,
@@ -201,13 +191,8 @@ final class WorkflowPlanTests: XCTestCase {
     XCTAssertEqual(first, second)
     XCTAssertEqual(first.collections[0].entries[0].id, scopedID)
     XCTAssertFalse(first.collections[0].entries[0].enabled)
-    XCTAssertEqual(
-      first.bindings[0].condition,
-      WorkflowBindingCondition(
-        bundleIdentifier: "com.openai.codex",
-        locale: "zh-CN"
-      )
-    )
+    XCTAssertEqual(first.bindings[0].condition, rule.scope)
+    XCTAssertEqual(VocabularyLegacyMigrator.project(first.collections, bindings: first.bindings), [rule])
   }
 
   private func makeVoiceWorkflow() -> WorkflowDefinition {

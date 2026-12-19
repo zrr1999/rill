@@ -267,6 +267,7 @@ public actor WorkflowRunReceiptRecorder {
     runID: UUID,
     actionIndex: Int,
     result: WorkflowActionResultCode,
+    storedRecordID: RecordID? = nil,
     failureDisposition: OutputFailureDisposition? = nil
   ) throws {
     var run = try mutablePendingRun(runID: runID)
@@ -304,20 +305,11 @@ public actor WorkflowRunReceiptRecorder {
       run.detailsTruncated = true
     }
     run.nextActionIndex += 1
+    if let storedRecordID, run.correctionSource?.storedRecordID == nil {
+      run.correctionSource?.storedRecordID = storedRecordID
+    }
     run.activeAction = nil
     pendingRuns[runID] = run
-  }
-
-  public func finishAction(
-    runID: UUID,
-    actionIndex: Int,
-    result: ActionResult
-  ) throws {
-    try finishAction(
-      runID: runID,
-      actionIndex: actionIndex,
-      result: WorkflowActionResultCode(result)
-    )
   }
 
   @discardableResult

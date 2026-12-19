@@ -5,8 +5,7 @@ description: Change Rill workflow TOML, built-in definitions, parsing, validatio
 
 # Rill Workflow Change
 
-Carry the requested behavior from its authoritative definition through the real
-execution path. Respond in the user's language.
+Respond in the user's language.
 
 ## Locate the contract
 
@@ -33,7 +32,7 @@ limits, or supported provider lists into new code or instructions.
   effect boundaries when privacy or target identity can change; a frozen plan
   does not freeze permission to perform an effect.
 - Preserve workflow and step identity when editing. Duplication, imports,
-  activation, invalid overrides, and legacy normalization must follow the
+  activation and invalid overrides must follow the
   documented lifecycle. Do not silently repair malformed structure into an
   executable plan or rewrite a user's file merely by reading it.
 - Replay and text-input projection must reuse `WorkflowPlan.acceptingTextInput()`
@@ -48,9 +47,9 @@ capture new context or request permissions merely to evaluate a condition.
 
 Built-in voice input and cleanup store final text before insertion; the voice
 assistant stores its answer before speech. Edit
-[BuiltinWorkflows.toml](../../../Sources/RillApp/Resources/BuiltinWorkflows.toml)
-and regenerate through the commands in
-[CONTRIBUTING.md](../../../CONTRIBUTING.md), never by editing generated output.
+[built-in workflow resources](../../../Sources/RillPlatform/Resources/BuiltinWorkflows/)
+and validate through the commands in
+[CONTRIBUTING.md](../../../CONTRIBUTING.md), using the same new v1 codec as user files.
 General user workflows retain their declared output order; do not inject
 `record.store` into every workflow.
 
@@ -66,7 +65,8 @@ Select checks for the actual change: codec and validation for syntax; compiler
 and production registration for new steps; controlled provider/sink failures for
 ordered effects; file-store tests for external edits and invalid reloads. Include
 the failure or cancellation path that would invalidate the requested behavior.
-Use the repository's locked Swift wrapper and generator checks from CONTRIBUTING.
+Use the repository's locked Swift wrapper and generator checks in
+[the development reference](../../../docs/development.md).
 
 Report the behavior changed, relevant compatibility effects, checks run, and
 remaining native interaction evidence. Use macOS QA only when the change crosses

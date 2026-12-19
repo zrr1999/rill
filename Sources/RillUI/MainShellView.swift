@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import RillCore
+import RillInputMethodContracts
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Sendable {
   case stream
@@ -39,13 +40,18 @@ private struct SidebarFocusTaskIdentity: Hashable {
   let typedDetailOwnsFocus: Bool
 }
 
-struct GlobalHistorySearchTaskIdentity: Hashable {
+struct GlobalHistorySearchTaskIdentity: Equatable {
+  struct WorkflowName: Equatable {
+    let id: UUID
+    let presentation: WorkflowPresentation
+  }
+
   let isPresented: Bool
   let query: String
   let language: String
   let previewMode: String
   let retentionPeriod: String
-  let workflowSearchSnapshot: [String]
+  let workflowSearchSnapshot: [WorkflowName]
   let retryGeneration: Int
   var recordRevision: UInt64 = 0
 }
@@ -172,9 +178,12 @@ public struct MainShellView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.colorSchemeContrast) private var contrast
   @Bindable private var model: AppModel
   @AccessibilityFocusState private var accessibilityFocusedSidebarDestination: SidebarDestination?
   @State private var search = GlobalSearchModel()
+  @State private var recordCorrection: RecordCorrectionRequest?
+  @State private var pendingInputMethodUpdate: InputMethodInstallationState?
   @State private var isGlobalSearchPresented = false
   @State private var globalHistorySearchRetryGeneration = 0
   @State private var globalSearchFocusRequest = 0
@@ -261,9 +270,11 @@ public struct MainShellView: View {
         .background(DetailFocusAnchor(coordinator: sidebarFocusCoordinator))
 
         if isGlobalSearchPresented {
+          let request = globalHistorySearchTaskIdentity
+          let results = searchResults(for: request)
           GlobalSearchResultsView(
             query: $search.query,
-            results: filteredGlobalSearchResults,
+            results: results,
             selectedResultID: search.selectedID,
             historySearchState: search.historyState,
             recordSearchState: search.recordState,
@@ -285,6 +296,10 @@ public struct MainShellView: View {
             onHighlight: { search.selectedID = $0 },
             onSelect: commitGlobalSearchDestination
           )
+          .onChange(of: results.map(\.id)) { _, _ in
+            search.selectedID = GlobalSearchSelection.reconcile(currentID: search.selectedID, results: results)
+          }
+          .task(id: request) { await updateGlobalHistorySearch(for: request) }
           .transition(.opacity)
           .zIndex(1)
         }
@@ -294,7 +309,11 @@ public struct MainShellView: View {
       if model.isApplicationShuttingDown {
         ZStack {
           Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.ultraThinMaterial))
+            .fill(
+              reduceTransparency || contrast == .increased
+                ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor))
+                : AnyShapeStyle(.ultraThinMaterial)
+            )
 
           VStack(spacing: MainShellLayoutMetrics.shutdownOverlaySpacing) {
             ProgressView()
@@ -329,25 +348,38 @@ public struct MainShellView: View {
     .sheet(
       isPresented: Binding(
         get: { model.voiceSetupPresentation == .presented },
-        set: { if !$0 { model.voiceSetupPresentation = .dismissed } }
+        set: { if !$0, model.voiceSetupPresentation == .presented { model.voiceSetupPresentation = .dismissed } }
       )
     ) {
-      VStack(alignment: .leading, spacing: 16) {
-        ViewThatFits(in: .vertical) {
-          VoiceSetupView(model: model).fixedSize(horizontal: false, vertical: true)
-          ScrollView { VoiceSetupView(model: model) }
-        }
-        .frame(maxHeight: 360)
-        HStack {
-          Spacer()
-          Button(L10n.surface(.setUpLater, language: model.settings.language)) {
-            model.voiceSetupPresentation = .dismissed
-          }.keyboardShortcut(.cancelAction)
-        }
+      VoiceSetupView(model: model)
+        .presentationSizing(.fitted)
+        .accessibilityIdentifier("voice-setup.initial")
+    }
+    .sheet(item: $recordCorrection) { request in
+      VocabularyCorrectionSheet(model: model, source: request.source, recordID: request.id)
+    }
+    .sheet(item: $model.startupCloudConfirmation) { request in
+      StartupCloudConfirmationView(request: request, language: model.settings.language) { remember in
+        model.resolveStartupCloudConfirmation(request, remember: remember)
       }
-      .padding(20).frame(width: 540)
-      .fixedSize(horizontal: false, vertical: true)
-      .accessibilityIdentifier("voice-setup.initial")
+      .presentationSizing(.fitted)
+    }
+    .onChange(of: scenePhase == .active && recordCorrection == nil && model.canPresentStartupCloudConfirmation, initial: true) { _, ready in
+      if ready { model.considerStartupCloudConfirmation() }
+    }
+    .sheet(
+      isPresented: Binding(
+        get: { model.shouldPresentInputMethodUpdate && recordCorrection == nil },
+        set: { if !$0 { model.inputMethod?.remindOnNextLaunch() } }),
+      onDismiss: startPendingInputMethodUpdate
+    ) {
+      if let input = model.inputMethod {
+        InputMethodUpdatePrompt(input: input, language: model.settings.language) {
+          pendingInputMethodUpdate = input.installationState
+          input.remindOnNextLaunch()
+        }
+        .presentationSizing(.fitted)
+      }
     }
     .onChange(of: model.isShowingSettings) { _, isShowing in
       if isShowing {
@@ -372,42 +404,27 @@ public struct MainShellView: View {
         )
       }
     }
-    .background(SettingsWindowCloseObserver { model.discardComparisonReturn() })
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if let input = model.inputMethod, input.updatePhase != nil || input.showsUpdateCompletion {
+        InputMethodUpdateProgress(input: input, language: model.settings.language)
+      }
+    }
+    .background(
+      SettingsWindowCloseObserver {
+        model.discardComparisonReturn()
+        model.inputMethod?.cancelUpdate()
+        model.inputMethod?.showsUpdateCompletion = false
+      }
+    )
     .onChange(of: model.voiceSetupReadiness, initial: true) { _, _ in
       model.considerInitialVoiceSetup()
     }
     .toolbar {
-      if !model.voiceSetupReadiness.isComplete, model.voiceSetupPresentation != .waiting {
-        ToolbarItem(id: "rill.voice-setup", placement: .primaryAction) {
-          Button {
-            model.voiceSetupPresentation = .presented
-          } label: {
-            Label(L10n.surface(.finishSetup, language: model.settings.language), systemImage: RillSystemSymbol.checklist.rawValue)
-          }
-          .labelStyle(.titleAndIcon)
-          .accessibilityIdentifier("voice-setup.resume")
-        }
+      if model.voiceSetupPresentation != .waiting, !model.voiceSetupReadiness.isComplete || !model.didFinishVoiceSetup {
+        voiceSetupToolbarItem
       }
       ToolbarSpacer(.fixed, placement: .primaryAction)
-      ToolbarItem(id: "rill.global-search", placement: .primaryAction) {
-        Button(action: presentGlobalSearch) {
-          Image(systemName: RillSystemSymbol.magnifyingglass.rawValue)
-        }
-        .help(GlobalSearchText.searchCommand(language: model.settings.language))
-        .accessibilityLabel(GlobalSearchText.searchCommand(language: model.settings.language))
-        .accessibilityIdentifier("global-search.open")
-        .disabled(
-          !MainShellInteractionPolicy.allowsToolbarInteraction(
-            isGlobalSearchPresented: isGlobalSearchPresented
-          )
-        )
-        .accessibilityHidden(
-          !MainShellInteractionPolicy.allowsToolbarInteraction(
-            isGlobalSearchPresented: isGlobalSearchPresented
-          )
-        )
-      }
-
+      globalSearchToolbarItem
     }
     .onAppear {
       model.refreshPermissions()
@@ -421,17 +438,8 @@ public struct MainShellView: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         model.refreshPermissions()
+        model.inputMethod?.refreshInstallationState()
       }
-    }
-    .onChange(of: filteredGlobalSearchResults.map(\.id)) { _, _ in
-      search.selectedID = GlobalSearchSelection.reconcile(
-        currentID: search.selectedID,
-        results: filteredGlobalSearchResults
-      )
-    }
-    .task(id: globalHistorySearchTaskIdentity) {
-      let request = globalHistorySearchTaskIdentity
-      await updateGlobalHistorySearch(for: request)
     }
     .task(id: sidebarFocusRequestGeneration) {
       await restoreSidebarFocusForRequestGeneration()
@@ -443,6 +451,95 @@ public struct MainShellView: View {
 }
 
 extension MainShellView {
+  private func startPendingInputMethodUpdate() {
+    guard let offered = pendingInputMethodUpdate else { return }
+    pendingInputMethodUpdate = nil
+    // Detach the sheet before showing progress. Only a failure needs the settings form.
+    Task {
+      await waitForMainRunLoopDefaultMode()
+      guard !model.isApplicationShuttingDown, let input = model.inputMethod,
+        input.hasComponentUpdate, input.installationState == offered
+      else { return }
+      await input.installInputMethod()
+      if input.error != nil, !model.isApplicationShuttingDown {
+        model.showSettings(.inputMethod)
+      }
+    }
+  }
+
+  // This back-deployed modifier is first declared by the Xcode 27 SDK.
+  @ToolbarContentBuilder
+  private var voiceSetupToolbarItem: some ToolbarContent {
+    #if compiler(>=6.4)
+      if #available(macOS 26.1, *) {
+        ToolbarItem(id: "rill.voice-setup", placement: .primaryAction) {
+          voiceSetupButton
+        }
+        .visibilityPriority(.low)
+      } else {
+        ToolbarItem(id: "rill.voice-setup", placement: .primaryAction) {
+          voiceSetupButton
+        }
+      }
+    #else
+      ToolbarItem(id: "rill.voice-setup", placement: .primaryAction) {
+        voiceSetupButton
+      }
+    #endif
+  }
+
+  @ToolbarContentBuilder
+  private var globalSearchToolbarItem: some ToolbarContent {
+    #if compiler(>=6.4)
+      if #available(macOS 26.1, *) {
+        ToolbarItem(id: "rill.global-search", placement: .primaryAction) {
+          globalSearchButton
+        }
+        .visibilityPriority(.high)
+      } else {
+        ToolbarItem(id: "rill.global-search", placement: .primaryAction) {
+          globalSearchButton
+        }
+      }
+    #else
+      ToolbarItem(id: "rill.global-search", placement: .primaryAction) {
+        globalSearchButton
+      }
+    #endif
+  }
+
+  private var voiceSetupButton: some View {
+    Button {
+      model.voiceSetupPresentation = .presented
+    } label: {
+      Label(
+        L10n.surface(.finishSetup, language: model.settings.language),
+        systemImage: RillSystemSymbol.checklist.rawValue
+      )
+    }
+    .labelStyle(.titleAndIcon)
+    .accessibilityIdentifier("voice-setup.resume")
+  }
+
+  private var globalSearchButton: some View {
+    Button(action: presentGlobalSearch) {
+      Image(systemName: RillSystemSymbol.magnifyingglass.rawValue)
+    }
+    .help(GlobalSearchText.searchCommand(language: model.settings.language))
+    .accessibilityLabel(GlobalSearchText.searchCommand(language: model.settings.language))
+    .accessibilityIdentifier("global-search.open")
+    .disabled(
+      !MainShellInteractionPolicy.allowsToolbarInteraction(
+        isGlobalSearchPresented: isGlobalSearchPresented
+      )
+    )
+    .accessibilityHidden(
+      !MainShellInteractionPolicy.allowsToolbarInteraction(
+        isGlobalSearchPresented: isGlobalSearchPresented
+      )
+    )
+  }
+
   @ViewBuilder
   private var contentSidebar: some View {
     List(selection: sidebarSelection) {
@@ -465,9 +562,19 @@ extension MainShellView {
     }
     .background(SidebarFocusAnchor(coordinator: sidebarFocusCoordinator))
     .safeAreaBar(edge: .bottom, spacing: 0) {
-      sidebarSettingsFooter
+      VStack(spacing: 0) {
+        InputMethodUpdateButton(model: model) {
+          sidebarFocusCoordinator.cancelActiveRouteFocusClaim()
+          model.showSettings(.inputMethod)
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .padding(.horizontal, MainShellLayoutMetrics.sidebarFooterRowHorizontalPadding)
+        sidebarSettingsFooter
+      }
     }
     .scrollEdgeEffectStyle(.soft, for: .bottom)
+    .listStyle(.sidebar)
     .navigationSplitViewColumnWidth(
       min: MainShellLayoutMetrics.sidebarColumnMinWidth,
       ideal: MainShellLayoutMetrics.sidebarColumnIdealWidth,
@@ -497,20 +604,25 @@ extension MainShellView {
         .accessibilityIdentifier("settings.back")
       }
       Section {
-        ForEach(SettingsPane.allCases) { pane in
-          Label {
-            Text(pane.title(language: model.settings.language))
-              .lineLimit(2)
-              .fixedSize(horizontal: false, vertical: true)
-          } icon: {
-            Image(systemName: pane.symbolName)
-          }
-          .tag(pane)
-          .accessibilityIdentifier("settings.pane.\(pane.rawValue)")
-        }
+        settingsPaneRows(SettingsPane.allCases)
       }
     }
+    .listStyle(.sidebar)
     .navigationSplitViewColumnWidth(min: 160, ideal: 176, max: 220)
+  }
+
+  private func settingsPaneRows(_ panes: [SettingsPane]) -> some View {
+    ForEach(panes) { pane in
+      Label {
+        Text(pane.title(language: model.settings.language))
+          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
+      } icon: {
+        Image(systemName: pane.symbolName)
+      }
+      .tag(pane)
+      .accessibilityIdentifier("settings.pane.\(pane.rawValue)")
+    }
   }
 
   private var settingsPaneSelection: Binding<SettingsPane?> {
@@ -535,7 +647,9 @@ extension MainShellView {
       case .records:
         RecordWorkspaceView(
           workspace: model.recordWorkspace, language: model.settings.language,
-          copySelection: model.copyRecord)
+          copySelection: model.copyRecord,
+          correctSelection: model.settings.privacyPolicySettings.historyPreviewMode == .disabled
+            ? nil : { @MainActor @Sendable request in recordCorrection = request })
       case .diagnostics:
         DiagnosticsView(model: model)
       }
@@ -612,13 +726,13 @@ extension MainShellView {
     )
   }
 
-  private var filteredGlobalSearchResults: [GlobalSearchResult] {
+  private func searchResults(for request: GlobalHistorySearchTaskIdentity) -> [GlobalSearchResult] {
     GlobalSearchIndex.filter(
-      GlobalSearchIndex.makeStaticResults(
+      search.navigationResults(
         language: model.settings.language,
         workflows: model.workflowLibrary.workflows
       ) + GlobalSearchIndex.collectionResults(model.recordWorkspace.snapshot.collections, language: model.settings.language)
-        + search.results(matching: globalHistorySearchTaskIdentity),
+        + search.results(matching: request),
       query: search.query
     )
   }
@@ -631,7 +745,7 @@ extension MainShellView {
       previewMode: model.settings.privacyPolicySettings.historyPreviewMode.rawValue,
       retentionPeriod: model.history.runHistoryRetentionPeriod.rawValue,
       workflowSearchSnapshot: model.workflowLibrary.workflows.map {
-        "\($0.id.uuidString):\(L10n.workflowName($0.presentation, language: model.settings.language))"
+        .init(id: $0.id, presentation: $0.presentation)
       },
       retryGeneration: globalHistorySearchRetryGeneration,
       recordRevision: model.recordWorkspace.snapshot.revision
@@ -640,7 +754,7 @@ extension MainShellView {
 
   private var selectedGlobalSearchResult: GlobalSearchResult? {
     guard let selectedID = search.selectedID else { return nil }
-    return filteredGlobalSearchResults.first { $0.id == selectedID }
+    return searchResults(for: globalHistorySearchTaskIdentity).first { $0.id == selectedID }
   }
 
   private var globalHistoryLoadFailurePresentation: HistoryLoadFailurePresentation {
@@ -668,7 +782,7 @@ extension MainShellView {
     if transition.shouldInitializeSelection {
       search.selectedID = GlobalSearchSelection.reconcile(
         currentID: nil,
-        results: filteredGlobalSearchResults
+        results: searchResults(for: globalHistorySearchTaskIdentity)
       )
       // The overlay's `.transition(.opacity)` needs an explicit
       // animation transaction; Reduce Motion presents it instantly.
@@ -688,7 +802,7 @@ extension MainShellView {
     search.selectedID = GlobalSearchSelection.move(
       currentID: search.selectedID,
       offset: offset,
-      results: filteredGlobalSearchResults
+      results: searchResults(for: globalHistorySearchTaskIdentity)
     )
   }
 
@@ -820,7 +934,7 @@ extension MainShellView {
     HStack(spacing: RillSpacing.dense) {
       Label(L10n.collectionName(collection, language: model.settings.language), systemImage: RillSystemSymbol.squareStack3dUp.rawValue)
       Spacer(minLength: 8)
-      Text("\(collectionRecordCount(collection.id))")
+      Text("\(model.recordWorkspace.recordCount(in: collection.id))")
         .font(.caption2.monospacedDigit())
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
@@ -868,14 +982,6 @@ extension MainShellView {
   private func selectSettingsFromSidebarFooter() {
     sidebarFocusCoordinator.cancelActiveRouteFocusClaim()
     model.presentSettings()
-  }
-
-  private func collectionRecordCount(_ collectionID: RecordCollectionID) -> Int {
-    model.recordWorkspace.snapshot.records.reduce(into: 0) { count, record in
-      if record.memberships.contains(where: { $0.collectionID == collectionID }) {
-        count += 1
-      }
-    }
   }
 
   private func restoreSidebarFocusForRequestGeneration() async {

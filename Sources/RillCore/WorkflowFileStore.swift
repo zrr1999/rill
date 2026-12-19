@@ -9,6 +9,8 @@ public struct WorkflowFileRecord: Sendable, Equatable {
   public var isEnabled: Bool
   public var fileURL: URL
   public var source: String?
+  public var outputState: WorkflowOutputState?
+  public var outputStateSource: String?
 
   public init(
     workflow: WorkflowDefinition,
@@ -23,7 +25,7 @@ public struct WorkflowFileRecord: Sendable, Equatable {
   }
 }
 
-/// A bounded, display-safe parse or validation failure for one TOML file.
+/// A bounded, display-safe file or configuration-directory diagnostic.
 public struct WorkflowFileIssue: Sendable, Equatable {
   public enum Reason: Sendable, Equatable {
     case directoryUnreadable
@@ -33,16 +35,37 @@ public struct WorkflowFileIssue: Sendable, Equatable {
     case invalidDocument
   }
 
+  public enum Target: Sendable, Equatable {
+    case file
+    case configurationDirectory
+  }
+
   public var reason: Reason
   public var filename: String
   public var message: String
   public var workflowID: UUID?
+
+  public var target: Target {
+    switch reason {
+    case .directoryUnreadable, .fileLimit, .file(.configurationPathIsNotDirectory):
+      .configurationDirectory
+    case .duplicateID, .file, .invalidDocument:
+      .file
+    }
+  }
 
   public init(filename: String, message: String, reason: Reason = .invalidDocument, workflowID: UUID? = nil) {
     self.reason = reason
     self.filename = filename
     self.message = message
     self.workflowID = workflowID
+  }
+
+  public func resolvedURL(in configurationDirectory: URL) -> URL {
+    switch target {
+    case .file: configurationDirectory.appendingPathComponent(filename)
+    case .configurationDirectory: configurationDirectory
+    }
   }
 }
 
@@ -86,6 +109,8 @@ public protocol WorkflowFileStore: Sendable {
   func encodeDocument(_ document: WorkflowDocument) throws -> String
   func readSource(at fileURL: URL) async throws -> String
   func saveDocument(_ document: WorkflowDocument, replacing fileURL: URL?, expected: WorkflowFileExpectation) async throws -> WorkflowFileRecord
+  func saveOutputState(_ state: WorkflowOutputState, for fileURL: URL, expected: WorkflowFileExpectation, expectedDocument: String) async throws
+    -> WorkflowFileRecord
   func changes() async -> AsyncStream<Void>
   func versions(for workflowID: UUID) async throws -> [WorkflowFileVersion]
 }
@@ -114,6 +139,11 @@ public struct WorkflowFileVersion: Identifiable, Sendable, Equatable {
 }
 
 public extension WorkflowFileStore {
+  func saveOutputState(_ state: WorkflowOutputState, for fileURL: URL, expected: WorkflowFileExpectation, expectedDocument: String) async throws
+    -> WorkflowFileRecord
+  {
+    throw WorkflowDocumentError("state", "Output state storage is unavailable.")
+  }
   func delete(fileURL: URL, expected: WorkflowFileExpectation) async throws {
     throw WorkflowDocumentError("", "Conflict-aware document deletion is unavailable.")
   }

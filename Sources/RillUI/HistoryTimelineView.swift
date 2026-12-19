@@ -260,6 +260,23 @@ public struct HistoryTimelineView: View {
         equals: .scopeSummary
       )
 
+      if case .failed = model.history.runReceiptLoadState {
+        HStack(alignment: .firstTextBaseline, spacing: RillSpacing.dense) {
+          Label(
+            L10n.resource("history.receiptLoadFailed").string(for: model.settings.language),
+            systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue
+          )
+          .font(.callout)
+          .foregroundStyle(.orange)
+          Spacer()
+          Button(L10n.text(.historyRetryLoad, language: model.settings.language)) {
+            model.retryRunReceiptLoad()
+          }
+          .accessibilityIdentifier("history.receipts.retry")
+        }
+        .accessibilityIdentifier("history.receipts.error")
+      }
+
       if let error = model.voice.failedAudioRecoveryError {
         Label(error, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
           .font(.callout)
@@ -537,15 +554,17 @@ public struct HistoryTimelineView: View {
   }
 
   private var emptyState: some View {
-    RillEmptyState(
-      title: L10n.text(
-        model.history.usesPagedRunHistory && model.history.canLoadNewerRunHistoryPage
-          ? .historyPageEmpty
-          : emptyKey,
-        language: model.settings.language
-      ),
-      symbol: .clockArrowCirclepath
-    )
+    ContentUnavailableView {
+      Label(
+        L10n.text(
+          model.history.usesPagedRunHistory && model.history.canLoadNewerRunHistoryPage
+            ? .historyPageEmpty
+            : emptyKey,
+          language: model.settings.language
+        ),
+        systemImage: RillSystemSymbol.clockArrowCirclepath.rawValue
+      )
+    }
     .frame(maxWidth: .infinity, minHeight: Self.stateMinHeight)
   }
 
@@ -688,7 +707,10 @@ public struct HistoryTimelineView: View {
       }
 
       if let references = entry.record?.correctionSource?.references {
-        CorrectionReferenceView(receipt: references, language: model.settings.language)
+        CorrectionReferenceView(
+          receipt: references, memories: model.contextMemory?.memories ?? [], workflows: model.workflowLibrary.workflows,
+          previewMode: model.settings.privacyPolicySettings.historyPreviewMode, language: model.settings.language,
+          manageMemories: { model.showSettings(.contextMemory) })
       }
       if let record = entry.record {
         if VocabularyCorrectionDraft.isEligible(

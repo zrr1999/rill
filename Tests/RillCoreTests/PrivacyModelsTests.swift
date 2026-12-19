@@ -2,15 +2,88 @@ import XCTest
 @testable import RillCore
 
 final class PrivacyModelsTests: XCTestCase {
+  func testModelBoundAuthorizationMatchesSavedScopeWithoutRetainingCredentials() throws {
+    let workflow = makeWorkflow(recognizerID: "sherpa-onnx.local")
+    let destinations: [PrivacyProcessingDestination] = [.localSpeech, .cloudText]
+    let settings = OpenAISettings(apiKey: "test|key", baseURL: " https://example.com/v1 ", model: " test-model ")
+    let identity = [LLMTextProcessing.providerID, "https://example.com/v1", "test-model", "test|key"]
+      .map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    let saved = try CloudProcessingAuthorization(
+      workflow: workflow, processingDestinations: destinations, providerIdentities: [identity])
+    func proposal(_ model: OpenAISettings) throws -> CloudProcessingAuthorization {
+      try XCTUnwrap(
+        CloudProcessingAuthorization(
+          workflow: workflow, processingDestinations: destinations, modelSnapshot: .init(languageModel: model)))
+    }
+
+    let candidate = try proposal(settings)
+    XCTAssertTrue(saved.hasSameScope(as: candidate))
+    XCTAssertFalse(String(decoding: try JSONEncoder().encode(candidate), as: UTF8.self).contains(settings.apiKey))
+    for key in [\OpenAISettings.apiKey, \.baseURL, \.model] {
+      var changed = settings
+      changed[keyPath: key] += "2"
+      XCTAssertFalse(saved.hasSameScope(as: try proposal(changed)))
+    }
+    XCTAssertNil(CloudProcessingAuthorization(workflow: workflow, processingDestinations: destinations, modelSnapshot: nil))
+    XCTAssertNil(CloudProcessingAuthorization(workflow: workflow, processingDestinations: [.localSpeech], modelSnapshot: nil))
+    let speech = try XCTUnwrap(
+      CloudProcessingAuthorization(
+        workflow: workflow, processingDestinations: [.cloudSpeech], modelSnapshot: nil))
+    XCTAssertTrue(
+      speech.authorizes(
+        workflow: workflow, processingDestinations: [.cloudSpeech], providerIdentities: ["12:cloud-speech|17:sherpa-onnx.local"]))
+  }
+
+  func testRememberedCloudAuthorizationSurvivesVocabularySetReconstruction() throws {
+    var workflow = makeWorkflow(recognizerID: "sherpa-onnx.local")
+    workflow.plan.process.steps.append(
+      WorkflowProcessStep(kind: .llmRewrite, prompt: "Polish", reasoning: .some(.none))
+    )
+    workflow.plan.setup.vocabularyBindings = [VocabularyCollectionBinding(collectionID: UUID())]
+    let destinations: [PrivacyProcessingDestination] = [.localSpeech, .cloudText]
+    let providers = ["openai.responses|https://api.openai.com/v1|gpt-5-mini"]
+    let authorization = try CloudProcessingAuthorization(
+      workflow: workflow, processingDestinations: destinations, providerIdentities: providers)
+    let savedAuthorization = try JSONEncoder().encode(authorization)
+    let restoredAuthorization = try JSONDecoder().decode(CloudProcessingAuthorization.self, from: savedAuthorization)
+    let savedWorkflow = try JSONEncoder().encode(workflow)
+
+    // Set storage and iteration order can change when an identical workflow is reloaded.
+    for capacity in 0..<32 {
+      for insertionOrder: [VocabularyBindingUse] in [[.textReplacement, .recognitionHints], [.recognitionHints, .textReplacement]] {
+        var reloadedWorkflow = try JSONDecoder().decode(WorkflowDefinition.self, from: savedWorkflow)
+        var uses = Set<VocabularyBindingUse>(minimumCapacity: capacity)
+        for use in insertionOrder { uses.insert(use) }
+        reloadedWorkflow.plan.setup.vocabularyBindings[0].uses = uses
+        XCTAssertEqual(reloadedWorkflow, workflow)
+        XCTAssertTrue(
+          restoredAuthorization.authorizes(
+            workflow: reloadedWorkflow, processingDestinations: destinations, providerIdentities: providers),
+          "An unchanged workflow lost its remembered authorization with Set capacity \(capacity)"
+        )
+      }
+    }
+
+    var changedWorkflow = workflow
+    changedWorkflow.plan.setup.vocabularyBindings[0].uses.remove(.textReplacement)
+    XCTAssertFalse(
+      restoredAuthorization.authorizes(
+        workflow: changedWorkflow, processingDestinations: destinations, providerIdentities: providers)
+    )
+  }
+
   func testCloudProcessingAuthorizationIsScopedToWorkflowAndProviderConfiguration() throws {
     let workflow = WorkflowDefinition(
       id: UUID(uuidString: "D74E1D72-32B2-4499-8A4F-A9F967A1BEE8")!,
       name: "Voice Assistant",
-      pipeline: PipelineDeclaration(
-        recognizerID: "sherpa-onnx.local",
-        postProcessSteps: [PostProcessStep(kind: .llmRewrite)],
-        outputActions: [OutputActionReference(id: "speech.speak")]
-      ),
+      plan: WorkflowPlan(
+        setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: "sherpa-onnx.local")),
+        process: WorkflowProcessPhase(
+          steps: [
+            WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+            WorkflowProcessStep(kind: .applyVocabulary),
+          ] + ([PostProcessStep(kind: .llmRewrite, reasoning: .some(.none))]).map(WorkflowProcessStep.init)),
+        output: WorkflowOutputPhase(actions: [OutputActionReference(id: "speech.speak")], deliveryPolicy: .init(strategy: .immediate))),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "teal")
     )
     let authorization = try CloudProcessingAuthorization(
@@ -399,10 +472,12 @@ private func makeContext(
 private func makeWorkflow(recognizerID: String) -> WorkflowDefinition {
   WorkflowDefinition(
     name: "Privacy Test Workflow",
-    pipeline: PipelineDeclaration(
-      recognizerID: recognizerID,
-      outputActions: [OutputActionReference(id: "clipboard.capture")]
-    ),
+    plan: WorkflowPlan(
+      setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: recognizerID)),
+      process: WorkflowProcessPhase(steps: [
+        WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+        WorkflowProcessStep(kind: .applyVocabulary),
+      ]), output: WorkflowOutputPhase(actions: [OutputActionReference(id: "clipboard.capture")], deliveryPolicy: .init(strategy: .immediate))),
     ui: WorkflowUIConfig(symbolName: "lock", accentColorName: "blue")
   )
 }

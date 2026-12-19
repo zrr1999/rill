@@ -12,6 +12,13 @@ public struct AuthorizedPrivacyContext: Sendable, Equatable {
   }
 }
 
+public struct CloudTextConfirmation: Identifiable, Sendable {
+  public let workflow: WorkflowPresentation
+  public let serviceHost: String
+  public let authorization: CloudProcessingAuthorization
+  public var id: UUID { authorization.id }
+}
+
 public struct PrivacyRunGate: Sendable {
   public var modelSnapshotProvider: @Sendable (WorkflowDefinition) throws -> WorkflowModelSnapshot = { _ in .init() }
   private var modelSnapshot: WorkflowModelSnapshot?
@@ -19,7 +26,38 @@ public struct PrivacyRunGate: Sendable {
   private func bindingModels(for workflow: WorkflowDefinition) throws -> Self {
     var gate = self
     gate.modelSnapshot = try modelSnapshotProvider(workflow)
+    let skipped = gate.modelSnapshot?.skippedStepIDs ?? []
+    let classify = destinationClassifier
+    gate.destinationClassifier = { workflow, invocation in
+      var active = workflow
+      func available(_ steps: [WorkflowProcessStep]) -> [WorkflowProcessStep] {
+        steps.filter { !skipped.contains($0.id) }.map { original in
+          var step = original
+          step.thenSteps = step.thenSteps.map(available)
+          step.elseSteps = step.elseSteps.map(available)
+          return step
+        }
+      }
+      active.plan.process.steps = available(active.plan.process.steps)
+      return classify(active, invocation)
+    }
     return gate
+  }
+
+  /// Prepare the disclosure without capturing context or authorizing a run.
+  /// A webhook or cloud recognizer needs a different disclosure.
+  public func cloudTextConfirmation(for workflow: WorkflowDefinition) -> CloudTextConfirmation? {
+    guard workflow.inputKind == .audio,
+      !workflow.plan.output.actions.contains(where: { $0.id == ExternalOutputActionID.webhookPost }),
+      let gate = try? bindingModels(for: workflow),
+      let destinations = gate.destinationClassifier(workflow, .capture).destinations,
+      destinations.contains(.cloudText), !destinations.contains(.cloudSpeech),
+      let settings = gate.modelSnapshot?.languageModel,
+      let host = URLComponents(string: settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+      let authorization = CloudProcessingAuthorization(
+        workflow: workflow, processingDestinations: destinations, modelSnapshot: gate.modelSnapshot)
+    else { return nil }
+    return CloudTextConfirmation(workflow: workflow.presentation, serviceHost: host, authorization: authorization)
   }
 
   public var prepareLiveRecognition:
@@ -125,7 +163,7 @@ public struct PrivacyRunGate: Sendable {
       [PrivacyProcessingDestination],
       WorkflowModelSnapshot?
     ) async -> Bool
-  private let destinationClassifier:
+  private var destinationClassifier:
     @Sendable (
       WorkflowDefinition,
       WorkflowRunInvocation
@@ -170,26 +208,6 @@ public struct PrivacyRunGate: Sendable {
     self.destinationClassifier = { workflow, _ in
       destinationClassifier(workflow)
     }
-  }
-
-  init(
-    settingsProvider: @escaping @Sendable () async throws -> PrivacyPolicySettings,
-    cloudConfirmationProvider:
-      @escaping @Sendable (
-        WorkflowDefinition,
-        PrivacyPolicyDecision,
-        [PrivacyProcessingDestination],
-        WorkflowModelSnapshot?
-      ) async -> Bool,
-    invocationDestinationClassifier:
-      @escaping @Sendable (
-        WorkflowDefinition,
-        WorkflowRunInvocation
-      ) -> WorkflowPrivacyDestinationClassification
-  ) {
-    self.settingsProvider = settingsProvider
-    self.cloudConfirmationProvider = cloudConfirmationProvider
-    destinationClassifier = invocationDestinationClassifier
   }
 
   public func authorize(
@@ -383,6 +401,7 @@ public struct PrivacyRunGate: Sendable {
       ) async throws -> SpeechRecognitionRequestOptions,
     workflow: WorkflowDefinition
   ) async throws -> AuthorizedWorkflowRunContext {
+    guard workflow.inputKind != .record else { throw GateError.recordOperationUnsupported }
     let gate = try bindingModels(for: workflow)
     let authorization = try await gate.captureAuthorizedContext(
       privacyContextProvider: privacyContextProvider,
@@ -401,42 +420,6 @@ public struct PrivacyRunGate: Sendable {
     )
   }
 
-  public func captureAuthorizedRecordRunContext(
-    subject: RecordDeliverySubject,
-    operation: RecordWorkflowOperation,
-    privacyContextProvider: @Sendable () async -> ContextSnapshot,
-    contextProvider: @Sendable (PrivacyPolicyDecision) async -> ContextSnapshot,
-    workflow: WorkflowDefinition
-  ) async throws -> AuthorizedWorkflowRunContext {
-    guard subject.payloadKind == .text else {
-      throw GateError.recordContentUnsupported
-    }
-    guard !subject.captureTags.contains(.excludeFromWorkflowCapture) else {
-      throw GateError.recordExcludedFromWorkflowCapture
-    }
-    if let issue = WorkflowExecutionPolicy.issue(for: workflow) {
-      throw SessionCoordinator.SessionError.unsupportedWorkflow(issue)
-    }
-    let invocation = WorkflowRunInvocation.record(
-      subject: subject,
-      operation: operation
-    )
-    let gate = try bindingModels(for: workflow)
-    let capture = try await gate.captureAuthorizedPolicyContext(
-      privacyContextProvider: privacyContextProvider,
-      contextProvider: contextProvider,
-      workflow: workflow,
-      invocation: invocation
-    )
-    return AuthorizedWorkflowRunContext(
-      workflow: workflow,
-      contextSnapshot: capture.authorizedContext,
-      recognitionOptions: .empty,
-      invocation: invocation,
-      modelSnapshot: gate.modelSnapshot
-    )
-  }
-
   /// Authorizes capture and issues a one-shot lease for deferred processing.
   /// The queue must claim the lease before resolving the capture and finalize
   /// that claim against the same gate before recognizing the captured audio.
@@ -451,7 +434,8 @@ public struct PrivacyRunGate: Sendable {
       ) async throws -> SpeechRecognitionRequestOptions,
     workflow: WorkflowDefinition
   ) async throws -> AuthorizedAudioProcessingLease {
-    try await issueAudioProcessingLease(
+    let gate = try bindingModels(for: workflow)
+    return try await gate.issueAudioProcessingLease(
       runID: runID,
       privacyContextProvider: privacyContextProvider,
       contextProvider: contextProvider,
@@ -482,9 +466,10 @@ public struct PrivacyRunGate: Sendable {
         LiveAudioAuthorizationRevocationReason
       ) async -> Void
   ) async throws -> AuthorizedLiveAudioSession {
+    let gate = try bindingModels(for: workflow)
     let liveAuthorizationState = LiveAudioSessionAuthorizationState()
     let audioLifetime = AudioCaptureLifetime(runID: runID)
-    let lease = try await issueAudioProcessingLease(
+    let lease = try await gate.issueAudioProcessingLease(
       runID: runID,
       privacyContextProvider: privacyContextProvider,
       contextProvider: contextProvider,
@@ -495,14 +480,13 @@ public struct PrivacyRunGate: Sendable {
     )
     return AuthorizedLiveAudioSession(
       runID: runID,
-      workflow: workflow,
       audioLifetime: audioLifetime,
       processingLease: lease,
       authorizationState: liveAuthorizationState,
       monitorInterval: monitorInterval,
-      validation: { [self] in
+      validation: { [gate] in
         let context = await privacyContextProvider()
-        return await self.liveAudioRevocationReason(
+        return await gate.liveAudioRevocationReason(
           context: context,
           workflow: workflow,
           expectedDestinations: lease.processingDestinationsAtIssuance,
@@ -529,22 +513,21 @@ public struct PrivacyRunGate: Sendable {
     if let issue = WorkflowExecutionPolicy.issue(for: workflow) {
       throw SessionCoordinator.SessionError.unsupportedWorkflow(issue)
     }
-    let gate = try bindingModels(for: workflow)
+    let gate = self
     let capture = try await gate.captureAuthorizedPolicyContext(
       privacyContextProvider: privacyContextProvider,
       contextProvider: contextProvider,
       workflow: workflow
     )
-    var recognitionOptions = try await recognitionOptionsProvider(
+    let recognitionOptions = try await recognitionOptionsProvider(
       workflow,
       capture.authorizedContext
     )
-    let preparedRecognition: PreparedRecognitionContext?
+    var preparedRecognition: PreparedRecognitionContext?
     if let audioLifetime {
       preparedRecognition = try await prepareLiveRecognition(
         runID, workflow, capture.authorizedContext, recognitionOptions, audioLifetime
       )
-      if let preparedRecognition { recognitionOptions = preparedRecognition.options }
     } else {
       preparedRecognition = nil
     }
@@ -552,7 +535,7 @@ public struct PrivacyRunGate: Sendable {
     defer {
       if !preparationTransferred { preparedRecognition?.hotwordPreparation?.cancel() }
     }
-    let finalPolicy = try await evaluatePolicy(
+    let finalPolicy = try await gate.evaluatePolicy(
       context: capture.sourcePrivacyContext,
       workflow: workflow
     )
@@ -562,8 +545,18 @@ public struct PrivacyRunGate: Sendable {
     let contextPreparation: RunContextPreparation?
     if let audioLifetime {
       contextPreparation = try await prepareCorrectionContext(
-        runID, workflow, capture.authorizedContext, recognitionOptions, preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
+        runID, workflow, capture.authorizedContext, preparedRecognition?.options ?? recognitionOptions,
+        preparedRecognition?.plan.vocabularyCandidates ?? [], audioLifetime, gate.modelSnapshot)
       try Task.checkCancellation()
+      // A conditional rewrite might not run. Defer terms only to an admitted, unconditional cleanup.
+      if let prepared = preparedRecognition,
+        workflow.plan.process.steps.contains(where: {
+          $0.kind == .llmRewrite && $0.preservesContent && gate.modelSnapshot?.skippedStepIDs.contains($0.id) != true
+        })
+      {
+        let hints = contextPreparation?.recognitionHints(excludingReferenceTermsFrom: prepared.options.hints) ?? prepared.options.hints
+        preparedRecognition = prepared.preparingDictation(with: hints)
+      }
     } else {
       contextPreparation = nil
     }
@@ -574,7 +567,7 @@ public struct PrivacyRunGate: Sendable {
         workflow: workflow,
         sourcePrivacyContext: capture.sourcePrivacyContext,
         authorizedContext: capture.authorizedContext,
-        recognitionOptions: recognitionOptions,
+        recognitionOptions: preparedRecognition?.options ?? recognitionOptions,
         policySettings: finalPolicy.settings,
         decision: finalPolicy.decision,
         processingDestinations: finalPolicy.processingDestinations,

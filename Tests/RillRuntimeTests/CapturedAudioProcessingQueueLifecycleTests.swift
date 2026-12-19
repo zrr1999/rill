@@ -8,13 +8,8 @@ import Foundation
 import XCTest
 
 private actor AudioLifecycleExecutionProbe {
-  private var contextCount = 0
   private var recognitionCount = 0
   private var actionCount = 0
-
-  func recordContext() {
-    contextCount += 1
-  }
 
   func recordRecognition() {
     recognitionCount += 1
@@ -24,8 +19,8 @@ private actor AudioLifecycleExecutionProbe {
     actionCount += 1
   }
 
-  func snapshot() -> (context: Int, recognition: Int, action: Int) {
-    (contextCount, recognitionCount, actionCount)
+  func snapshot() -> (recognition: Int, action: Int) {
+    (recognitionCount, actionCount)
   }
 }
 
@@ -216,15 +211,6 @@ private final class DeferredCancellationCleanupProbe: @unchecked Sendable {
   }
 }
 
-private struct AudioLifecycleContextProvider: ContextProvider {
-  let probe: AudioLifecycleExecutionProbe
-
-  func captureContext() async -> ContextSnapshot {
-    await probe.recordContext()
-    return .empty
-  }
-}
-
 private struct AudioLifecycleRecognizer: SpeechRecognizer {
   enum TestError: Error {
     case recognitionFailed
@@ -244,7 +230,7 @@ private struct AudioLifecycleRecognizer: SpeechRecognizer {
 }
 
 private struct AudioLifecycleAction: OutputAction {
-  let id = "audio-lifecycle.action"
+  let id = RecordActionID.store
   let probe: AudioLifecycleExecutionProbe
   var recordStore: RecordStore?
 
@@ -252,11 +238,11 @@ private struct AudioLifecycleAction: OutputAction {
     let text = try record.requireText(for: id)
     await probe.recordAction()
     if let recordStore {
-      _ = try await recordStore.ingest(
+      let stored = try await recordStore.ingest(
         .init(payload: .text(text), provenance: .init(source: .init(kind: .voiceInput))),
         into: [], fulfilling: context.bufferEntryID
       )
-      return .storedRecord
+      return .storedRecord(stored.id)
     }
     return .copiedToClipboard
   }
@@ -379,7 +365,9 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let store = RecordStore()
     let queue = await makeQueue(recognitionShouldFail: false, recordStore: store)
     var workflow = makeWorkflow()
-    workflow.metadata[WorkflowMetadataKey.collectSpeech] = "true"
+    for index in workflow.plan.output.actions.indices where workflow.plan.output.actions[index].id == RecordActionID.store {
+      workflow.plan.output.actions[index].configuration.buffer = "speech"
+    }
     let runIDs = [UUID(), UUID()]
     for runID in runIDs {
       await queue.enqueue(
@@ -410,7 +398,11 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       let store = RecordStore()
       let queue = await makeQueue(recognitionShouldFail: fails, recordStore: store)
       var workflow = makeWorkflow()
-      if collects { workflow.metadata[WorkflowMetadataKey.collectSpeech] = "true" }
+      if collects {
+        for index in workflow.plan.output.actions.indices where workflow.plan.output.actions[index].id == RecordActionID.store {
+          workflow.plan.output.actions[index].configuration.buffer = "speech"
+        }
+      }
       let file = try makeAudioFile()
       defer { try? FileManager.default.removeItem(at: file) }
       await queue.enqueue(
@@ -440,7 +432,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       executionProbe: executionProbe
     )
     var workflow = makeWorkflow()
-    workflow.metadata["eventType"] = "groupItemCreated"
+    workflow.properties.availability = .planned
 
     await queue.enqueue(
       authorizationLease: makeAudioProcessingTestLease(
@@ -460,7 +452,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let pendingCount = await queue.pendingCount
     XCTAssertEqual(pendingCount, 0)
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-    XCTAssertEqual(counts.context, 0)
     XCTAssertEqual(counts.recognition, 0)
     XCTAssertEqual(counts.action, 0)
     XCTAssertTrue(preservedBytes.isEmpty)
@@ -489,7 +480,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       }
     )
     var workflow = makeWorkflow()
-    workflow.metadata["eventType"] = "groupItemCreated"
+    workflow.properties.availability = .planned
 
     await queue.enqueue(
       authorizationLease: makeAudioProcessingTestLease(
@@ -519,7 +510,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     XCTAssertEqual(pendingCount, 0)
     XCTAssertEqual(rejectedCleanupCount, 0)
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
     XCTAssertEqual(preserveCallCount, 0)
@@ -546,7 +536,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       }
     )
     var workflow = makeWorkflow()
-    workflow.metadata["eventType"] = "groupItemCreated"
+    workflow.properties.availability = .planned
 
     await queue.enqueue(
       authorizationLease: makeAudioProcessingTestLease(
@@ -568,7 +558,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       [.milliseconds(1), .milliseconds(2), .milliseconds(2), .milliseconds(2)]
     )
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
   }
@@ -627,7 +616,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     XCTAssertEqual(cleanup.attempts, 0)
     XCTAssertTrue(cleanup.delays.isEmpty)
     XCTAssertEqual(rejectedCleanupCount, 0)
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
     XCTAssertEqual(preserveCallCount, 0)
@@ -931,7 +919,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     XCTAssertEqual(transfer, .rejected)
     XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
     let execution = await executionProbe.snapshot()
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
 
@@ -940,46 +927,47 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
   }
 
   func testCancellationAfterAuthorizationClaimCleansUnresolvedCapture() async throws {
-    let fileURL = try makeAudioFile()
-    defer { try? FileManager.default.removeItem(at: fileURL) }
-    let executionProbe = AudioLifecycleExecutionProbe()
-    let cleanupProbe = RejectedCleanupRetryProbe(failuresBeforeSuccess: 0)
-    let queue = await makeQueue(
-      recognitionShouldFail: false,
-      executionProbe: executionProbe,
-      rejectedCapturedAudioRemoval: { capturedAudio in
-        try await cleanupProbe.remove(capturedAudio)
-      }
-    )
-    let claimReturned = expectation(description: "Authorization succeeds while the drain task is cancelled")
-    let transfer = await queue.enqueue(
-      authorizationLease: makeAudioProcessingTestLease(
-        runID: UUID(),
-        workflow: makeWorkflow(),
-        beforeClaimReturns: {
-          withUnsafeCurrentTask { $0?.cancel() }
-          claimReturned.fulfill()
+    for ownership: CapturedAudioFileOwnership in [.managedTemporary, .callerManaged] {
+      let fileURL = try makeAudioFile()
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+      let executionProbe = AudioLifecycleExecutionProbe()
+      let cleanupProbe = RejectedCleanupRetryProbe(failuresBeforeSuccess: 0)
+      let queue = await makeQueue(
+        recognitionShouldFail: false,
+        executionProbe: executionProbe,
+        rejectedCapturedAudioRemoval: { capturedAudio in
+          try await cleanupProbe.remove(capturedAudio)
         }
-      ),
-      triggerEvent: nil,
-      deferredCapture: .resolved(
-        try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
       )
-    )
-    XCTAssertEqual(transfer, .accepted)
-    await fulfillment(of: [claimReturned], timeout: 2)
+      let claimReturned = expectation(description: "Authorization succeeds while the drain task is cancelled")
+      let transfer = await queue.enqueue(
+        authorizationLease: makeAudioProcessingTestLease(
+          runID: UUID(),
+          workflow: makeWorkflow(),
+          beforeClaimReturns: {
+            withUnsafeCurrentTask { $0?.cancel() }
+            claimReturned.fulfill()
+          }
+        ),
+        triggerEvent: nil,
+        deferredCapture: .resolved(
+          try makeCapturedAudio(fileURL: fileURL, ownership: ownership)
+        )
+      )
+      XCTAssertEqual(transfer, .accepted)
+      await fulfillment(of: [claimReturned], timeout: 2)
 
-    await queue.shutdown()
+      await queue.shutdown()
 
-    XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-    let pendingCount = await queue.pendingCount
-    let cleanup = await cleanupProbe.snapshot()
-    let execution = await executionProbe.snapshot()
-    XCTAssertEqual(pendingCount, 0)
-    XCTAssertEqual(cleanup.attempts, 1)
-    XCTAssertEqual(execution.context, 0)
-    XCTAssertEqual(execution.recognition, 0)
-    XCTAssertEqual(execution.action, 0)
+      XCTAssertEqual(FileManager.default.fileExists(atPath: fileURL.path), ownership == .callerManaged)
+      let pendingCount = await queue.pendingCount
+      let cleanup = await cleanupProbe.snapshot()
+      let execution = await executionProbe.snapshot()
+      XCTAssertEqual(pendingCount, 0)
+      XCTAssertEqual(cleanup.attempts, 1)
+      XCTAssertEqual(execution.recognition, 0)
+      XCTAssertEqual(execution.action, 0)
+    }
   }
 
   func testRunCancellationDuringAcceptedTransferWindowCleansExactlyOnce() async throws {
@@ -1023,7 +1011,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     XCTAssertEqual(pendingCount, 0)
     XCTAssertEqual(cleanup.attempts, 1)
     let execution = await executionProbe.snapshot()
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
 
@@ -1038,6 +1025,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: fileURL) }
     let runID = UUID()
     let transferGate = QueueOwnershipTransferGate()
+    let cancellationProbe = DeferredCancellationCleanupProbe(fileURL: fileURL)
     let executionProbe = AudioLifecycleExecutionProbe()
     let queue = await makeQueue(
       recognitionShouldFail: false,
@@ -1046,9 +1034,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
         await transferGate.suspendAfterTransfer()
       }
     )
-    let deferredCapture = DeferredCapturedAudio.resolved(
-      try makeCapturedAudio(fileURL: fileURL, ownership: .managedTemporary)
-    )
+    let deferredCapture = cancellationProbe.makeDeferredCapture()
     let authorizationLease = makeAudioProcessingTestLease(
       runID: runID,
       workflow: makeWorkflow()
@@ -1066,6 +1052,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     async let secondShutdown: Void = queue.shutdown()
     _ = await (firstShutdown, secondShutdown)
 
+    XCTAssertEqual(cancellationProbe.cancellations, 1)
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     let pendingCount = await queue.pendingCount
     let cleanupCount = await queue.rejectedCleanupCount
@@ -1075,7 +1062,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let transfer = await enqueueTask.value
     XCTAssertEqual(transfer, .accepted)
     let execution = await executionProbe.snapshot()
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
   }
@@ -1108,7 +1094,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let pendingCount = await queue.pendingCount
     XCTAssertEqual(pendingCount, 0)
     let execution = await executionProbe.snapshot()
-    XCTAssertEqual(execution.context, 0)
     XCTAssertEqual(execution.recognition, 0)
     XCTAssertEqual(execution.action, 0)
   }
@@ -1128,7 +1113,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       }
     )
     var unsupportedWorkflow = makeWorkflow()
-    unsupportedWorkflow.metadata["eventType"] = "groupItemCreated"
+    unsupportedWorkflow.properties.availability = .planned
     let transfer = await queue.enqueue(
       authorizationLease: makeAudioProcessingTestLease(
         runID: UUID(),
@@ -1252,10 +1237,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
   private func makeWorkflow() -> WorkflowDefinition {
     WorkflowDefinition(
       name: "Audio Lifecycle Workflow",
-      pipeline: PipelineDeclaration(
-        recognizerID: "audio-lifecycle.recognizer",
-        outputActions: [OutputActionReference(id: "audio-lifecycle.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: "audio-lifecycle.recognizer", actions: [OutputActionReference(id: RecordActionID.store)]),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
   }

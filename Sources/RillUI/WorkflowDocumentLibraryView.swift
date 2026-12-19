@@ -9,6 +9,7 @@ struct WorkflowDocumentLibraryView: View {
   @State private var showsCompactList = true
   @State private var pendingDeletion: WorkflowDefinition?
   @State private var explanation: WorkflowExplanationSheetRequest?
+  @State private var legacyExportFailed = false
 
   private var selection: WorkflowDefinition? { model.workflowLibrary.workflows.first { $0.id == selectedID } }
 
@@ -17,6 +18,31 @@ struct WorkflowDocumentLibraryView: View {
       if let error = model.workflowLibrary.workflowLibraryError {
         Label(error, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
           .font(.callout).foregroundStyle(.orange).textSelection(.enabled).padding()
+      }
+      if model.workflowLibrary.legacyWorkflowSettingsPresent {
+        HStack(alignment: .firstTextBaseline, spacing: RillSpacing.dense) {
+          Label(
+            L10n.resource("workflow.legacySettingsFound").string(for: model.settings.language),
+            systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue
+          )
+          .font(.callout)
+          .foregroundStyle(.orange)
+          Spacer()
+          Button(L10n.resource("workflow.exportLegacySettings").string(for: model.settings.language)) {
+            exportLegacyWorkflowSettings()
+          }
+          .accessibilityIdentifier("workflow.legacy.export")
+        }
+        .padding(RillSpacing.panel)
+        .accessibilityIdentifier("workflow.legacy.warning")
+      }
+      if legacyExportFailed {
+        Label(
+          L10n.resource("workflow.exportLegacySettingsFailed").string(for: model.settings.language),
+          systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue
+        )
+        .foregroundStyle(.red)
+        .padding(.horizontal, RillSpacing.panel)
       }
       GeometryReader { geometry in
         if geometry.size.width >= 700 {
@@ -97,7 +123,7 @@ struct WorkflowDocumentLibraryView: View {
           Image(systemName: RillSystemSymbol.resolvedName(workflow.ui.symbolName)).frame(width: 24)
           VStack(alignment: .leading, spacing: RillSpacing.compact) {
             Text(model.localizedWorkflowName(for: workflow)).font(.headline)
-            Text(L10n.workflowTrigger(workflow.trigger, metadata: workflow.metadata, language: model.settings.language))
+            Text(L10n.workflowTrigger(workflow.trigger, gesture: workflow.properties.gesture, language: model.settings.language))
               .font(.caption).foregroundStyle(.secondary)
           }
           Spacer(minLength: 0)
@@ -109,14 +135,29 @@ struct WorkflowDocumentLibraryView: View {
         }.padding(.vertical, RillSpacing.row).tag(workflow.id)
       }
       ForEach(Array(model.workflowLibrary.workflowFileIssues.enumerated()), id: \.offset) { _, issue in
-        Button {
-          if let directory = model.workflowConfigurationDirectoryURL { openFile(directory.appendingPathComponent(issue.filename)) }
-        } label: {
+        VStack(alignment: .leading, spacing: RillSpacing.row) {
           Label(issue.filename, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
-            .foregroundStyle(.orange)
-        }.help(L10n.workflowFileIssue(issue, language: model.settings.language))
+            .font(.headline).foregroundStyle(.orange)
+          Text(L10n.workflowFileIssue(issue, language: model.settings.language))
+            .font(.callout).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+          if let directory = model.workflowConfigurationDirectoryURL {
+            Button(L10n.workflowDocument(issue.target == .file ? .labelOpenFile : .labelShowConfigurationLocation, language: model.settings.language)) {
+              let url = issue.resolvedURL(in: directory)
+              if issue.target == .file { openFile(url) } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+          }
+        }
+        .padding(.vertical, RillSpacing.row)
+        .accessibilityIdentifier("workflow.document.issue.\(issue.filename)")
       }
     }.listStyle(.inset(alternatesRowBackgrounds: false))
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        Text(L10n.workflowDocument(.newWorkflowReviewHint, language: model.settings.language))
+          .font(.caption).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(RillSpacing.panel)
+      }
   }
 
   @ViewBuilder private var workflowDetail: some View {
@@ -136,13 +177,25 @@ struct WorkflowDocumentLibraryView: View {
             Label(readiness, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue).foregroundStyle(.orange)
           }
           LabeledContent(L10n.workflowExplanationCopy(.trigger, language: model.settings.language)) {
-            Text(L10n.workflowTrigger(workflow.trigger, metadata: workflow.metadata, language: model.settings.language))
+            Text(L10n.workflowTrigger(workflow.trigger, gesture: workflow.properties.gesture, language: model.settings.language))
+          }
+          if let speechRoute = workflow.plan.setup.speechRoute,
+            !speechRoute.recognizerID.isEmpty
+          {
+            LabeledContent(L10n.resource("workflow.declaredSpeechRoute").string(for: model.settings.language)) {
+              Text(speechRoute.recognizerID)
+                .font(.callout.monospaced())
+                .textSelection(.enabled)
+            }
+            if let speechLanguage = speechRoute.language, !speechLanguage.isEmpty {
+              LabeledContent(L10n.resource("workflow.declaredSpeechLanguage").string(for: model.settings.language)) {
+                Text(speechLanguage).font(.callout)
+              }
+            }
           }
           VStack(alignment: .leading, spacing: RillSpacing.row) {
             Text(L10n.workflowExplanationCopy(.outputs, language: model.settings.language)).font(.headline)
-            ForEach(Array(workflow.plan.output.actions.enumerated()), id: \.offset) { index, action in
-              Text("\(index + 1). " + L10n.actionName(action.id, language: model.settings.language))
-            }
+            WorkflowOutputChoices(model: model, workflow: workflow)
           }
           Toggle(
             L10n.workflowDocument(.labelEnabled, language: model.settings.language),
@@ -161,6 +214,10 @@ struct WorkflowDocumentLibraryView: View {
               }
             }.frame(maxWidth: .infinity, alignment: .leading)
           }.id(workflow.id)
+          if workflow.inputKind == .record {
+            Text(L10n.resource("workflow.record-input.required").string(for: model.settings.language))
+              .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
           Text(L10n.workflowDocument(.labelEditExternally, language: model.settings.language)).font(.caption).foregroundStyle(.secondary)
         }.padding(RillSpacing.page).frame(maxWidth: .infinity, alignment: .topLeading)
       }
@@ -177,46 +234,78 @@ struct WorkflowDocumentLibraryView: View {
   }
 
   private func workflowActions(_ workflow: WorkflowDefinition) -> some View {
-    HStack {
-      Button(L10n.workflowDocument(workflow.inputKind == .audio ? .labelRun : .labelRunClipboardText, language: model.settings.language)) {
-        if workflow.inputKind == .audio {
-          model.runWorkflow(workflow)
-        } else if let text = NSPasteboard.general.string(forType: .string) {
-          model.runWorkflowText(text, workflow: workflow)
-        }
-      }.disabled(!model.isWorkflowEnabled(workflow) || model.voice.isRunning || model.workflowLibrary.invalidWorkflowFileIDs.contains(workflow.id))
-        .buttonStyle(.glassProminent)
-      Button(L10n.workflowDocument(.labelOpenFile, language: model.settings.language)) { open(workflow) }
-        .buttonStyle(.glass)
-        .accessibilityIdentifier("workflow.document.open.\(workflow.id)")
-      Menu {
-        Button(L10n.workflowExplanationCopy(.button, language: model.settings.language)) {
-          model.workflowLibrary.explainWorkflowBeforeRun(workflow)
-          explanation = .init(workflowID: workflow.id)
-        }
-        Button(L10n.workflowDocument(.labelDuplicate, language: model.settings.language)) { open(workflow, duplicate: true) }
-        Button(
-          L10n.workflowDocument(
-            model.workflowLibrary.builtInWorkflows.contains(where: { $0.id == workflow.id }) ? .labelRestoreDefault : .labelDelete,
-            language: model.settings.language), role: .destructive
-        ) { pendingDeletion = workflow }
-      } label: {
-        Image(systemName: RillSystemSymbol.ellipsisCircle.rawValue)
+    ViewThatFits(in: .horizontal) {
+      HStack {
+        runButton(workflow)
+        fileAndExplanationActions(workflow)
       }
-      .help(L10n.workflowDocument(.labelMoreActions, language: model.settings.language))
-      .accessibilityLabel(L10n.workflowDocument(.labelMoreActions, language: model.settings.language))
-      .buttonStyle(.glass)
-      .menuIndicator(.hidden)
-      .buttonBorderShape(.circle)
+      VStack(alignment: .leading, spacing: RillSpacing.row) {
+        runButton(workflow)
+        HStack { fileAndExplanationActions(workflow) }
+      }
     }
   }
 
+  private func runButton(_ workflow: WorkflowDefinition) -> some View {
+    Button(L10n.workflowDocument(workflow.inputKind == .audio ? .labelRun : .labelRunClipboardText, language: model.settings.language)) {
+      if workflow.inputKind == .audio {
+        model.runWorkflow(workflow)
+      } else if workflow.inputKind == .text {
+        Task {
+          guard let text = await model.readClipboardTextAction() else { return }
+          model.runWorkflowText(text, workflow: workflow)
+        }
+      }
+    }.disabled(
+      workflow.inputKind == .record || !model.isWorkflowEnabled(workflow) || model.voice.isRunning
+        || model.workflowLibrary.invalidWorkflowFileIDs.contains(workflow.id)
+    )
+    .buttonStyle(.glassProminent)
+  }
+
+  @ViewBuilder private func fileAndExplanationActions(_ workflow: WorkflowDefinition) -> some View {
+    Button(L10n.workflowDocument(.labelOpenFile, language: model.settings.language)) { open(workflow) }
+      .buttonStyle(.glass)
+      .accessibilityIdentifier("workflow.document.open.\(workflow.id)")
+    Button(L10n.workflowExplanationCopy(.button, language: model.settings.language)) {
+      model.workflowLibrary.explainWorkflowBeforeRun(workflow)
+      explanation = .init(workflowID: workflow.id)
+    }
+    .buttonStyle(.glass)
+    .accessibilityIdentifier("workflow.document.explain.\(workflow.id)")
+    Menu {
+      Button(L10n.workflowDocument(.labelDuplicate, language: model.settings.language)) { open(workflow, duplicate: true) }
+      Button(
+        L10n.workflowDocument(
+          model.workflowLibrary.builtInWorkflows.contains(where: { $0.id == workflow.id }) ? .labelRestoreDefault : .labelDelete,
+          language: model.settings.language), role: .destructive
+      ) { pendingDeletion = workflow }
+    } label: {
+      Image(systemName: RillSystemSymbol.ellipsisCircle.rawValue)
+    }
+    .help(L10n.workflowDocument(.labelMoreActions, language: model.settings.language))
+    .accessibilityLabel(L10n.workflowDocument(.labelMoreActions, language: model.settings.language))
+    .buttonStyle(.glass)
+    .menuIndicator(.hidden)
+    .buttonBorderShape(.circle)
+  }
+
   @ViewBuilder private var libraryActions: some View {
-    Button {
-      Task { if let url = await model.newWorkflowFile() { openFile(url) } }
+    Menu {
+      Button(L10n.workflowDocument(.labelGeneralTemplate, language: model.settings.language)) {
+        Task { if let url = await model.newWorkflowFile() { openFile(url) } }
+      }
+      Divider()
+      ForEach(model.workflowLibrary.builtInWorkflows) { workflow in
+        Button(L10n.workflowDocument(.labelNewFrom, language: model.settings.language) + model.localizedWorkflowName(for: workflow)) {
+          open(workflow, duplicate: true)
+        }
+      }
     } label: {
       Label(L10n.workflowDocument(.labelNewWorkflow, language: model.settings.language), systemImage: RillSystemSymbol.plus.rawValue)
     }
+    .labelStyle(.titleAndIcon)
+    .accessibilityIdentifier("workflow.document.new")
     .disabled(model.settings.isLoading || !model.isWorkflowLibraryAvailable)
     Menu {
       Button(L10n.workflowDocument(.labelImportTOML, language: model.settings.language), action: importFile)
@@ -226,12 +315,6 @@ struct WorkflowDocumentLibraryView: View {
         }
       }
       Button(L10n.workflowDocument(.labelReloadFiles, language: model.settings.language)) { Task { await model.reloadWorkflowFiles() } }
-      Divider()
-      ForEach(model.workflowLibrary.builtInWorkflows) { workflow in
-        Button(L10n.workflowDocument(.labelNewFrom, language: model.settings.language) + model.localizedWorkflowName(for: workflow)) {
-          open(workflow, duplicate: true)
-        }
-      }
     } label: {
       Label(L10n.workflowDocument(.labelMoreActions, language: model.settings.language), systemImage: RillSystemSymbol.ellipsisCircle.rawValue)
     }
@@ -249,6 +332,27 @@ struct WorkflowDocumentLibraryView: View {
         [url], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
         configuration: NSWorkspace.OpenConfiguration()
       )
+    }
+  }
+
+  private func exportLegacyWorkflowSettings() {
+    Task { @MainActor in
+      do {
+        let data = try await model.legacyWorkflowSettingsBackup()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "rill-retired-workflow-settings.json"
+        panel.begin { response in
+          guard response == .OK, let url = panel.url else { return }
+          do {
+            try data.write(to: url, options: .atomic)
+          } catch {
+            Task { @MainActor in legacyExportFailed = true }
+          }
+        }
+      } catch {
+        legacyExportFailed = true
+      }
     }
   }
 

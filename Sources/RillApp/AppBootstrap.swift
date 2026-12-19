@@ -29,18 +29,21 @@ struct AppContainer {
 @MainActor
 enum AppBootstrap {
   static func recordingCueAction(
-    playSound: @escaping @MainActor @Sendable (RecordingInteractionCue) -> Void
+    playSound: @escaping @MainActor @Sendable (RecordingInteractionCue) -> RecordingCuePlayback?
   ) -> @Sendable (RecordingInteractionCue, RecordingCueToken) async -> Void {
     { cue, token in
-      await MainActor.run {
+      let playback = await MainActor.run {
+        var playback: RecordingCuePlayback?
         token.performIfValid {
-          playSound(cue)
+          playback = playSound(cue)
           NSHapticFeedbackManager.defaultPerformer.perform(
             cue == .started ? .alignment : .generic,
             performanceTime: .now
           )
         }
+        return playback
       }
+      await playback?.wait()
     }
   }
 
@@ -110,8 +113,8 @@ enum AppBootstrap {
     return models
   }
 
-  static func makeContainer() -> AppContainer {
-    AppContainerFactory.makeContainer()
+  static func makeContainer(launchSmoke: PersistenceBackends? = nil) -> AppContainer {
+    AppContainerFactory.makeContainer(launchSmoke: launchSmoke)
   }
 
   nonisolated static let speechWorkerExecutableName = "RillSpeechWorker"
@@ -327,7 +330,7 @@ enum AppBootstrap {
     for workflow: WorkflowDefinition,
     isEnabled: Bool
   ) -> RecordCollectionWorkflowRegistration? {
-    guard let configuration = try? workflow.parseRecordCollectionAutomationConfiguration() else {
+    guard let configuration = workflow.properties.automation else {
       return nil
     }
     return RecordCollectionWorkflowRegistration(
@@ -429,254 +432,6 @@ enum AppBootstrap {
   }
 }
 
-private struct PersistenceBackends {
-  let localPersistenceStatus: LocalPersistenceStatus
-  let diagnosticRepository: any DiagnosticRepository & DiagnosticHistoryMaintaining
-  let historyRepository: any HistoryRepository & HistoryMaintaining
-  /// The single snapshot/keyset boundary used by History and global search.
-  /// It is unavailable when durable SQLite persistence failed to initialize;
-  /// callers must surface that state instead of rebuilding a lossy projection
-  /// from independent repository reads.
-  let runHistoryBrowser: (any RunHistoryBrowsing)?
-  /// `nil` means terminal receipts cannot be durably stored. The app must
-  /// not substitute an ephemeral repository and publish it as durable truth.
-  let runReceiptRepository: (any WorkflowRunReceiptRepository & WorkflowRunReceiptMaintaining)?
-  let settingsStore: (any SettingsStore)?
-  let recordGraphPersistenceStore: (any RecordGraphPersistenceStore)?
-  let residuePurger: (any StorageResiduePurging)?
-  let temporaryFileCleanupService: RillTemporaryFileCleanupService
-  let failedAudioRecoveryStore: (any FailedAudioRecoveryStore)?
-  let corpusRecordingArchiveStore: (any CorpusRecordingArchiveStore & CorpusRecordingArchiveReading)?
-  let startupDiagnostic: DiagnosticEvent?
-}
-
-private struct UnavailableWorkflowRunReceiptRepository: WorkflowRunReceiptRepository {
-  func insertTerminal(_ receipt: WorkflowRunReceipt) async throws { throw RunHistoryGenerationError.unsupported }
-  func receipts(matching query: WorkflowRunReceiptQuery) async throws -> [WorkflowRunReceipt] { throw RunHistoryGenerationError.unsupported }
-  func captureRunHistoryWriteGeneration() async throws -> RunHistoryWriteGeneration { throw RunHistoryGenerationError.unsupported }
-  func insertTerminal(_ receipt: WorkflowRunReceipt, generation: RunHistoryWriteGeneration) async throws { throw RunHistoryGenerationError.unsupported }
-}
-
-private struct UnavailableRunHistoryBrowser: RunHistoryBrowsing {
-  private enum UnavailableError: Error {
-    case durableStorageUnavailable
-  }
-
-  func page(_ request: RunHistoryPageRequest) async throws -> RunHistoryPage {
-    throw UnavailableError.durableStorageUnavailable
-  }
-
-  func page(
-    containing entryID: UUID,
-    in session: RunHistoryReadSession,
-    limit: Int
-  ) async throws -> RunHistoryPage? {
-    throw UnavailableError.durableStorageUnavailable
-  }
-
-  func page(
-    containing entryID: UUID,
-    scope: RunHistoryBrowseScope,
-    retentionCutoff: Date?,
-    contentAccess: RunHistoryContentAccess,
-    limit: Int
-  ) async throws -> RunHistoryPage? {
-    throw UnavailableError.durableStorageUnavailable
-  }
-}
-
-private struct CoreServices {
-  let eventBus: EventBus
-  let persistence: PersistenceBackends
-  let diagnostics: DiagnosticsRecorder
-  let runReceiptRecorder: WorkflowRunReceiptRecorder
-  let recordCollectionEventScheduler: RecordCollectionEventScheduler
-  let recordStore: RecordStore
-  let recordIngestion: RecordIngestionCoordinator
-  let recordDelivery: RecordDeliveryCoordinator
-  let localHistoryMaintenance: (any LocalHistoryMaintaining)?
-  let candidateResolver: CandidateResolver
-  let vocabularyRuleSource: VocabularyRuleSource
-  let privacySettingsSource: PrivacyPolicySettingsSource
-}
-
-private struct PlatformServices {
-  let focusTracker: FocusTracker
-  let pasteboard: SystemClipboardPort
-  let hotkeyTap: HotkeyEventTap
-  let injectionEngine: TextInjectionEngine
-  let cursorTextPreviewCoordinator: CursorTextPreviewCoordinator
-  let permissionGate: PermissionGate
-  let contextProvider: BuiltinContextProvider
-  let credentialStore: any SecureCredentialStore
-  let recordingCuePlayer: RecordingInteractionCuePlayer
-}
-
-private struct ProviderServices {
-  let textRewriteTransformer: OpenAITextRewriteTransformer
-  let jevSessionSettings: DecisionModelSettingsSource
-  let jevPolishingGate: DecisionTextPolishingGate
-  let hotwordSelection: HotwordSelection
-  let diagnosticsAudioCaptureService: AVAudioCaptureService
-  let managedTemporaryAudioCleanupOwner: ManagedTemporaryAudioCleanupOwner
-  let markdownFileAppendCoordinator: MarkdownFileAppendCoordinator
-  let languageModelSettingsSource: LanguageModelSettingsSource
-  let localSpeechSettingsSource: LocalSpeechSettingsSource
-  let openAISettingsProvider: @Sendable () async throws -> OpenAISettings
-  let localSpeechAvailability: LocalSpeechAvailability
-  let trustedLocalSpeechModels: [LocalSpeechModelDescriptor]
-  let defaultLocalSpeechModelIdentifier: String?
-  let localSpeechStartupDiagnostic: DiagnosticEvent
-  let speechWorkerSupervisor: SpeechWorkerSupervisor
-  let ttsSpeechWorkerSupervisor: SpeechWorkerSupervisor
-  let recordEmbedder: RecordWorkerEmbedder
-  let mlxAudioSwiftRecognizer: MLXAudioSwiftWorkerRecognizer
-  let localSpeechRecognizer: RoutedLocalSpeechRecognizer
-  let streamingPreviewService: SpeechWorkerStreamingPreviewService
-  let workflowAudioCaptureService: RealtimeAudioCaptureService
-  let wakeWordTriggerSource: WakeWordTriggerSource?
-  let speechOutputAction: any OutputAction
-  let qwen3TTSSynthesizer: Qwen3TTSSpeechSynthesizer
-  let ttsModelSelectionSource: SpeechSynthesisModelSelectionSource
-  let speechPlaybackService: AVSpeechPlaybackService
-  let ttsMemoryPressureSource: DispatchSourceMemoryPressure
-  let speechModelPoolPresentationBridge: SpeechModelPoolPresentationBridge
-}
-
-private struct Registries {
-  let recognizerRegistry: SpeechRecognizerRegistry
-  let transformerRegistry: TextTransformerRegistry
-  let actionRegistry: OutputActionRegistry
-}
-
-private struct RuntimeServices {
-  let contextMemoryController: ContextMemoryController?
-  let coordinator: SessionCoordinator
-  let capturedAudioProcessingQueue: CapturedAudioProcessingQueue
-  let assistantAudioProcessingQueue: CapturedAudioProcessingQueue
-  let globalInputOwner: GlobalInputOwner
-  let systemClipboardCaptureController: SystemClipboardCaptureController
-  let recordingSessionManager: RecordingSessionManager
-  let workflowAudioRunController: WorkflowAudioRunController
-  let wakeWordCoordinator: WakeWordCoordinator?
-  let cursorTextPreviewLifecycleCoordinator: CursorTextPreviewLifecycleCoordinator
-  let failedAudioRecoveryController: FailedAudioRecoveryController?
-  let corpusRecordingArchiveController: CorpusRecordingArchiveController?
-  let privacyRunGate: PrivacyRunGate
-  let authorizeWorkflowRunAction:
-    @Sendable (
-      WorkflowDefinition
-    ) async throws -> AuthorizedWorkflowRunContext
-  let workflowSelectionBridge: WorkflowSelectionBridge
-  let systemClipboardCaptureControlBridge: SystemClipboardCaptureControlBridge
-  let globalInputCapabilityBridge: GlobalInputCapabilityBridge
-  let workflowManifestStartupDiagnostic: DiagnosticEvent
-  let workflows: [WorkflowDefinition]
-}
-
-@MainActor
-private final class SystemClipboardCaptureControlBridge {
-  weak var model: AppModel?
-  private var latestRevision: UInt64?
-
-  func update(_ snapshot: SystemClipboardCaptureControlSnapshot) {
-    guard let model else { return }
-    if let latestRevision, snapshot.revision <= latestRevision { return }
-    latestRevision = snapshot.revision
-    model.updateSystemClipboardCaptureControlState(snapshot)
-  }
-}
-
-@MainActor
-private final class GlobalInputCapabilityBridge {
-  weak var model: AppModel?
-  private var latestCapability: GlobalInputCapability = .checking
-
-  func update(_ capability: GlobalInputCapability) {
-    latestCapability = capability
-    model?.updateGlobalInputCapability(capability)
-  }
-
-  func attach(_ model: AppModel) {
-    self.model = model
-    model.updateGlobalInputCapability(latestCapability)
-  }
-}
-
-@MainActor
-private final class SpeechPlaybackPresentationBridge {
-  weak var model: AppModel?
-  private var isActive = false
-
-  func update(isActive: Bool) {
-    self.isActive = isActive
-    model?.updateSpeechPlaybackState(isActive: isActive)
-  }
-
-  func attach(_ model: AppModel) {
-    self.model = model
-    model.updateSpeechPlaybackState(isActive: isActive)
-  }
-}
-
-@MainActor
-private final class SpeechModelPoolPresentationBridge {
-  weak var model: AppModel?
-  private var isDegraded = false
-  private var measuredPeakByteCounts: [String: UInt64] = [:]
-
-  func update(isDegraded: Bool) {
-    self.isDegraded = isDegraded
-    model?.updateSpeechModelPoolMemoryPressureDegradation(isDegraded)
-  }
-
-  func recordMeasuredPeak(modelID: String, peakByteCount: UInt64) {
-    guard peakByteCount > (measuredPeakByteCounts[modelID] ?? 0) else { return }
-    measuredPeakByteCounts[modelID] = peakByteCount
-    model?.recordMeasuredSpeechModelPeak(
-      modelID: modelID,
-      peakByteCount: peakByteCount
-    )
-  }
-
-  func attach(_ model: AppModel) {
-    self.model = model
-    model.updateSpeechModelPoolMemoryPressureDegradation(isDegraded)
-    for (modelID, peakByteCount) in measuredPeakByteCounts {
-      model.recordMeasuredSpeechModelPeak(
-        modelID: modelID,
-        peakByteCount: peakByteCount
-      )
-    }
-  }
-}
-
-@MainActor
-private final class CloudProcessingAuthorizationBridge {
-  weak var model: AppModel?
-
-  func attach(_ model: AppModel) {
-    self.model = model
-  }
-
-  func grant(_ authorization: CloudProcessingAuthorization) -> Bool {
-    model?.grantCloudProcessingAuthorization(authorization) ?? false
-  }
-}
-
-@MainActor
-private final class LiveAudioCancellationPresentationBridge {
-  weak var model: AppModel?
-
-  func attach(_ model: AppModel) {
-    self.model = model
-  }
-
-  func markStoppedByUser(runID: UUID) {
-    model?.markLiveAudioRunStoppedByUser(runID: runID)
-  }
-}
-
 @MainActor
 private enum AppContainerFactory {
   private typealias RecognitionOptionsProvider =
@@ -686,16 +441,18 @@ private enum AppContainerFactory {
     ) async throws -> SpeechRecognitionRequestOptions
 
   private static let keychainServiceIdentifier = "dev.zrr.Rill.credentials"
-  private static let webhookKeychainServiceIdentifier = "dev.zrr.Rill.webhook-configuration"
   private static let localDataKeychainServiceIdentifier = "dev.zrr.Rill.local-data-protection"
 
-  static func makeContainer() -> AppContainer {
+  static func makeContainer(launchSmoke: PersistenceBackends?) -> AppContainer {
     let workflowSelectionBridge = WorkflowSelectionBridge()
     let speechPlaybackPresentationBridge = SpeechPlaybackPresentationBridge()
     let speechModelPoolPresentationBridge = SpeechModelPoolPresentationBridge()
     let cloudProcessingAuthorizationBridge = CloudProcessingAuthorizationBridge()
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
+      persistence: launchSmoke
+        ?? AppPersistence.makeBackends(
+          localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier),
       workflowSelectionBridge: workflowSelectionBridge
     )
     let platform = makePlatformServices(core: core)
@@ -711,7 +468,7 @@ private enum AppContainerFactory {
       providers: providers
     )
     let contextMemoryController: ContextMemoryController?
-    if let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
+    if launchSmoke == nil, let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
       let settingsStore = core.persistence.settingsStore
     {
       contextMemoryController = ContextMemoryController(
@@ -734,12 +491,19 @@ private enum AppContainerFactory {
       liveAudioCancellationPresentationBridge: liveAudioCancellationPresentationBridge
     )
     let model = AppModelFactory.makeModel(
+      isolated: launchSmoke != nil,
       core: core,
       platform: platform,
       providers: providers,
       registries: registries,
       runtime: runtime
     )
+    // Keep the normal model and shutdown path, but never start system integrations or cleanup tasks.
+    if launchSmoke != nil {
+      return makeContainer(
+        model: model, core: core, platform: platform, providers: providers, runtime: runtime,
+        startupTaskCoordinator: ApplicationStartupTaskCoordinator(operations: []))
+    }
     contextMemoryController?.installRuntimeIdleCheck {
       [
         weak coordinator = runtime.coordinator, weak recording = runtime.recordingSessionManager,
@@ -754,6 +518,17 @@ private enum AppContainerFactory {
       return true
     }
     contextMemoryController?.attach(model)
+    if let settings = core.persistence.settingsStore {
+      let sync = ICloudSyncModel(
+        settings: settings, transport: CloudKitSyncTransport.available(),
+        replicas: [
+          .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
+          .vocabulary: model.vocabulary,
+          .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
+        ])
+      model.iCloudSync = sync
+      sync.start()
+    }
     let inputMethodInstaller = RimeProfileInstaller(
       helperBundle: Bundle.main.bundleURL.appendingPathComponent(
         "Contents/Helpers/RillInputMethod.app"))
@@ -762,6 +537,7 @@ private enum AppContainerFactory {
       install: { source in
         try await inputMethodInstaller.install(from: source)
       },
+      update: { try await inputMethodInstaller.update($0) },
       inspectInstallation: { inputMethodInstaller.installationState() })
     runtime.workflowSelectionBridge.model = model
     runtime.systemClipboardCaptureControlBridge.model = model
@@ -769,6 +545,7 @@ private enum AppContainerFactory {
     speechPlaybackPresentationBridge.attach(model)
     speechModelPoolPresentationBridge.attach(model)
     cloudProcessingAuthorizationBridge.attach(model)
+    model.makeCloudTextConfirmation = runtime.privacyRunGate.cloudTextConfirmation(for:)
     liveAudioCancellationPresentationBridge.attach(model)
     model.updatePermissionSnapshot(platform.permissionGate.snapshot)
     let startupTaskCoordinator = startBackgroundServices(
@@ -789,13 +566,9 @@ private enum AppContainerFactory {
   }
 
   private static func makeCoreServices(
-    workflowSelectionBridge: WorkflowSelectionBridge
+    persistence: PersistenceBackends, workflowSelectionBridge: WorkflowSelectionBridge
   ) -> CoreServices {
     let eventBus = EventBus()
-    let persistence = AppPersistence.makeBackends(
-      webhookKeychainServiceIdentifier: webhookKeychainServiceIdentifier,
-      localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier
-    )
     let diagnostics = DiagnosticsRecorder(
       eventBus: eventBus,
       repository: persistence.diagnosticRepository
@@ -816,6 +589,7 @@ private enum AppContainerFactory {
     )
     let recordStore = RecordStore(
       persistence: persistence.recordGraphPersistenceStore,
+      correctionHistory: persistence.historyRepository,
       collectionEventSink: recordCollectionEventScheduler
     )
     let recordIngestion = RecordIngestionCoordinator(store: recordStore)
@@ -987,7 +761,7 @@ private enum AppContainerFactory {
     let localSpeechSettingsSource = LocalSpeechSettingsSource()
     let languageModelSettingsSource = LanguageModelSettingsSource()
     let openAISettingsProvider: @Sendable () async throws -> OpenAISettings = {
-      try languageModelSettingsSource.currentSettings(for: .fast)
+      try languageModelSettingsSource.currentSettings()
     }
     let speechWorkerSupervisor = SpeechWorkerSupervisor(
       configuration: .init(executableURL: speechWorkerExecutableURL)
@@ -1056,7 +830,7 @@ private enum AppContainerFactory {
     )
     let ttsMemoryPressureSource = DispatchSource.makeMemoryPressureSource(
       eventMask: [.warning, .critical],
-      queue: .global(qos: .utility)
+      queue: .main
     )
     ttsMemoryPressureSource.setEventHandler {
       let pressure = ttsMemoryPressureSource.data
@@ -1226,7 +1000,7 @@ private enum AppContainerFactory {
         collections: vocabulary?.collections ?? [],
         context: VocabularyRuleContext(
           contextSnapshot: context,
-          recordCollectionID: workflow.legacyTargetRecordCollectionID,
+          recordCollectionID: workflow.targetRecordCollectionIDs.first?.rawValue,
           locale: options.language))
       options.hints = VocabularyRecognitionHintResolver().resolve(rules: resolved.hotwordRules).hints
       return options
@@ -1487,6 +1261,7 @@ private enum AppContainerFactory {
       hotkeyTap: platform.hotkeyTap,
       pasteboard: platform.pasteboard,
       recordStore: core.recordStore,
+      vault: core.persistence.clipboardVault,
       delivery: coordinator,
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
@@ -1524,13 +1299,8 @@ private enum AppContainerFactory {
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
       privacyRunGate: privacyRunGate,
-      workflowProvider: {
-        await MainActor.run {
-          bridge.enabledWorkflows(for: .hotkey)
-        }
-      },
-      contextProvider: {
-        await platform.contextProvider.captureContext()
+      workflowProvider: { () async throws(RecordingStartFailure) in
+        try await bridge.recordingWorkflows()
       },
       privacyContextProvider: {
         await platform.contextProvider.capturePrivacyContext()
@@ -1553,6 +1323,14 @@ private enum AppContainerFactory {
           bridge.longRecordingModeEnabled()
         }
       },
+      practiceWorkflowProvider: { focus, runID in
+        await MainActor.run {
+          guard focus.focus.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+            NSApp.isActive, PermissionGate.microphonePermission() == .granted
+          else { return nil }
+          return bridge.model?.beginVoiceSetupPractice(runID: runID)
+        }
+      },
       recognizerDurationProvider: { recognizerID in
         recognizerRegistry.recognizer(for: recognizerID)?
           .capabilities.maximumAudioDurationSeconds
@@ -1572,84 +1350,43 @@ private enum AppContainerFactory {
         try core.privacySettingsSource.currentSettings()
       },
       cloudConfirmationProvider: { workflow, _, processingDestinations, modelSnapshot in
-        var providerIdentities: [String] = []
-        if processingDestinations.contains(.cloudText) {
-          guard let bindings = modelSnapshot?.languageModels,
-            workflow.languageModelRoles.isSubset(of: Set(bindings.keys))
-          else { return false }
-          for role in workflow.languageModelRoles.sorted(by: { $0.rawValue < $1.rawValue }) {
-            guard let settings = bindings[role] else { return false }
-            providerIdentities.append(
-              cloudAuthorizationScopeIdentity([
-                LLMTextProcessing.providerID, role.rawValue,
-                settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                settings.model.trimmingCharacters(in: .whitespacesAndNewlines), settings.apiKey,
-              ]))
+        guard
+          let authorization = CloudProcessingAuthorization(
+            workflow: workflow, processingDestinations: processingDestinations, modelSnapshot: modelSnapshot)
+        else { return false }
+
+        return await MainActor.run {
+          guard let settings = try? core.privacySettingsSource.currentSettings() else { return false }
+          if settings.cloudProcessingAuthorizations.contains(where: { $0.hasSameScope(as: authorization) }) {
+            return true
           }
-        }
-        if processingDestinations.contains(.cloudSpeech) {
-          let route = workflow.plan.setup.speechRoute
-          providerIdentities.append(
-            cloudAuthorizationScopeIdentity([
-              "cloud-speech",
-              route?.recognizerID ?? "unavailable",
-            ])
-          )
-        }
-
-        let authorization = try? CloudProcessingAuthorization(
-          workflow: workflow,
-          processingDestinations: processingDestinations,
-          providerIdentities: providerIdentities
-        )
-        if let settings = try? core.privacySettingsSource.currentSettings(),
-          settings.cloudProcessingAuthorizations.contains(where: {
-            $0.authorizes(
-              workflow: workflow,
-              processingDestinations: processingDestinations,
-              providerIdentities: providerIdentities
-            )
-          })
-        {
-          return true
-        }
-
-        let response = await MainActor.run {
-          CloudPrivacyConfirmation.confirm(
+          guard authorizationBridge.model?.beginRunCloudConfirmation(for: workflow, isActive: NSApp.isActive) != false
+          else { return false }
+          switch CloudPrivacyConfirmation.confirm(
             workflow: workflow,
             processingDestinations: processingDestinations,
             language: authorizationBridge.model?.settings.language ?? .preferred
-          )
-        }
-        switch response {
-        case .cancel:
-          return false
-        case .allowOnce:
-          return true
-        case .alwaysAllow:
-          guard let authorization else { return true }
-          _ = await MainActor.run {
-            authorizationBridge.grant(authorization)
+          ) {
+          case .cancel:
+            return false
+          case .allowOnce:
+            return true
+          case .alwaysAllow:
+            _ = authorizationBridge.grant(authorization)
+            return true
           }
-          return true
         }
       }
     )
     gate.modelSnapshotProvider = { workflow in
-      var snapshot = try providers.languageModelSettingsSource.snapshot(for: workflow.languageModelRoles)
-      snapshot.speechSynthesisModelID = providers.ttsModelSelectionSource.currentModelIdentifier()
-      snapshot.decisionAuthorization = providers.jevSessionSettings.currentAuthorization()
-      return snapshot
+      let ttsID = providers.ttsModelSelectionSource.currentModelIdentifier()
+      let ttsEnabled = (try? providers.localSpeechSettingsSource.currentSettings().enabledModelIDs.contains(ttsID)) == true
+      return try providers.languageModelSettingsSource.snapshot(
+        for: workflow,
+        decisionAuthorization: providers.jevSessionSettings.currentAuthorization(),
+        speechSynthesis: ttsEnabled ? .localModel(ttsID) : .system)
     }
     return gate
-  }
-
-  nonisolated private static func cloudAuthorizationScopeIdentity(
-    _ components: [String]
-  ) -> String {
-    components
-      .map { "\($0.utf8.count):\($0)" }
-      .joined(separator: "|")
   }
 
   private static func startBackgroundServices(
@@ -1861,6 +1598,7 @@ private enum AppContainerFactory {
           )
         },
         stopSettingsReads: {
+          await model.iCloudSync?.stop()
           await model.inputMethod?.shutdown()
           await runtime.contextMemoryController?.shutdown()
           await model.stopSettingsReadTasksForApplicationShutdown()
@@ -1949,13 +1687,25 @@ private enum AppContainerFactory {
 @MainActor
 private enum AppModelFactory {
   private static func makeRecordInteractionServices(
-    platform: PlatformServices, runtime: RuntimeServices
+    platform: PlatformServices, runtime: RuntimeServices, isolated: Bool, vault: (any SystemClipboardVault)?
   ) -> RecordInteractionServices {
     RecordInteractionServices(
+      makeVaultSession: vault.map { store in
+        {
+          SystemClipboardVaultSession(
+            store: store,
+            authenticate: platform.permissionGate.authenticateDeviceOwner(reason:),
+            copyText: { text in
+              NSApp.isActive && platform.pasteboard.copyVaultText(text)
+            }
+          )
+        }
+      },
       copy: { subject in
         await runtime.systemClipboardCaptureController.recordDelivery.reuseRecord(subject, copyOnly: true)
       },
       setCaptureEnabled: { isEnabled, preferenceRevision in
+        guard !isolated else { return }
         Task {
           await runtime.systemClipboardCaptureController.setSystemClipboardCaptureEnabled(
             isEnabled,
@@ -2033,6 +1783,7 @@ private enum AppModelFactory {
   }
 
   static func makeModel(
+    isolated: Bool,
     core: CoreServices,
     platform: PlatformServices,
     providers: ProviderServices,
@@ -2040,6 +1791,7 @@ private enum AppModelFactory {
     runtime: RuntimeServices
   ) -> AppModel {
     weak var model: AppModel?
+    let launcherShortcut = LauncherShortcut()
     let resolvedModel = AppModel(
       workflows: runtime.workflows,
       eventBus: core.eventBus,
@@ -2063,8 +1815,8 @@ private enum AppModelFactory {
       localHistoryMaintenance: core.localHistoryMaintenance,
       diagnosticRepository: core.persistence.diagnosticRepository,
       settingsStore: core.persistence.settingsStore,
-      workflowFileStore: XDGWorkflowFileStore(),
-      credentialStore: platform.credentialStore,
+      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(),
+      credentialStore: isolated ? nil : platform.credentialStore,
       localPersistenceStatus: core.persistence.localPersistenceStatus,
       vocabularyRuleSource: core.vocabularyRuleSource,
       privacySettingsSource: core.privacySettingsSource,
@@ -2108,6 +1860,7 @@ private enum AppModelFactory {
         }
       },
       synchronizeResidentSpeechModelsAction: { addedModelIDs, removedModelIDs in
+        guard !isolated else { return }
         var hadFailure = false
         for modelID in removedModelIDs.sorted() {
           if MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID) {
@@ -2116,6 +1869,8 @@ private enum AppModelFactory {
             try? await providers.ttsSpeechWorkerSupervisor.releaseTTSModel(modelID: modelID)
           }
         }
+
+        await providers.retireUnpinnedSpeechWorkers(affectedBy: removedModelIDs)
 
         for modelID in addedModelIDs.sorted() {
           do {
@@ -2173,12 +1928,7 @@ private enum AppModelFactory {
             let remainsResident = residentModelIDs.contains(modelID)
             if !remainsResident {
               try? await providers.ttsSpeechWorkerSupervisor.releaseTTSModel(modelID: modelID)
-              let residentTTSModelIDs = residentModelIDs.intersection(
-                SpeechSynthesisModelCatalog.supportedModelIdentifiers
-              )
-              if residentTTSModelIDs.isEmpty {
-                try? await providers.ttsSpeechWorkerSupervisor.releaseLoadedModel()
-              }
+              await providers.retireUnpinnedSpeechWorkers(affectedBy: [modelID])
             }
           }
         } catch is CancellationError {
@@ -2234,10 +1984,10 @@ private enum AppModelFactory {
       finishWorkflowAudioRunAction: {
         try await runtime.workflowAudioRunController.finishRun()
       },
-      verifyOpenAIConfigurationAction: { settings, role in
+      verifyOpenAIConfigurationAction: { settings in
         try await OpenAIConfigurationVerifier.verify(
           settings: settings,
-          role: role,
+
           diagnosticReporter: { event in
             await core.diagnostics.record(event)
           }
@@ -2299,14 +2049,25 @@ private enum AppModelFactory {
           await platform.contextProvider.capturePrivacyContext()
         }
       ),
-      writeClipboardTextAction: { text in
-        _ = platform.pasteboard.writePlainText(text)
+      readClipboardTextAction: { await platform.pasteboard.readWorkflowText() },
+      writeClipboardTextAction: { [pasteboard = platform.pasteboard] text in
+        let generation = pasteboard.currentChangeCount()
+        Task {
+          guard pasteboard.currentChangeCount() == generation else { return }
+          do {
+            try await pasteboard.writePlainText(text)
+          } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {
+            NSSound.beep()
+          } catch {
+            // Cancellation or a newer copy wins.
+          }
+        }
       },
       deliverNextRecordAction: {
         model?.recordWorkspace.buffers.outputAction(nil)
       },
       permissionSnapshot: platform.permissionGate.snapshot,
-      language: .preferred,
+      language: isolated ? .english : .preferred,
       refreshPermissionsAction: {
         platform.permissionGate.refresh()
         model?.updatePermissionSnapshot(platform.permissionGate.snapshot)
@@ -2337,10 +2098,20 @@ private enum AppModelFactory {
         Task { await runtime.globalInputOwner.retryInstallation() }
       },
       workflowLibraryChangedAction: {
+        guard !isolated else { return }
         Task { await runtime.wakeWordCoordinator?.reconcile() }
       },
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
-      recordInteractionServices: makeRecordInteractionServices(platform: platform, runtime: runtime)
+      launcher: LauncherModel(
+        applications: { isolated ? [] : try await ApplicationLauncher.applications() },
+        perform: { command in
+          guard !isolated else { throw CancellationError() }
+          try await ApplicationLauncher.perform(command)
+        },
+        setShortcut: { !isolated && launcherShortcut.update($0) }),
+      recordInteractionServices: makeRecordInteractionServices(
+        platform: platform, runtime: runtime, isolated: isolated, vault: isolated ? nil : core.persistence.clipboardVault
+      )
     )
     model = resolvedModel
     if let wakeWordTriggerSource = providers.wakeWordTriggerSource {
@@ -2372,7 +2143,6 @@ private enum AppModelFactory {
 
 private enum AppPersistence {
   static func makeBackends(
-    webhookKeychainServiceIdentifier: String,
     localDataKeychainServiceIdentifier: String
   ) -> PersistenceBackends {
     let temporaryFileCleanupService = RillTemporaryFileCleanupService()
@@ -2485,22 +2255,14 @@ private enum AppPersistence {
         startupDiagnosticMessage =
           "SQLite persistence is active with an alternate protection key retained for safety."
       }
-      let protectedSettingsStore = WebhookProtectingSettingsStore(
-        settingsStore: store,
-        secureStore: KeychainWebhookConfigurationStore(
-          service: webhookKeychainServiceIdentifier
-        ),
-        eventReporter: { event in
-          try? await store.save(DiagnosticEventSanitizer.sanitize(event.diagnosticEvent))
-        }
-      )
       return PersistenceBackends(
         localPersistenceStatus: localPersistenceStatus,
         diagnosticRepository: store,
         historyRepository: store,
         runHistoryBrowser: store,
         runReceiptRepository: store,
-        settingsStore: protectedSettingsStore,
+        settingsStore: store,
+        clipboardVault: store,
         recordGraphPersistenceStore: store,
         residuePurger: RillStorageResiduePurger(
           rawStoragePurger: store,
@@ -2553,6 +2315,7 @@ private enum AppPersistence {
       runHistoryBrowser: UnavailableRunHistoryBrowser(),
       runReceiptRepository: nil,
       settingsStore: nil,
+      clipboardVault: nil,
       recordGraphPersistenceStore: nil,
       residuePurger: nil,
       temporaryFileCleanupService: temporaryFileCleanupService,
@@ -2665,7 +2428,7 @@ enum WorkflowManifestResource {
     actionRegistry: OutputActionRegistry
   ) -> LoadResult {
     load(
-      manifestURL: url(),
+      manifestURL: nil,
       recognizerRegistry: recognizerRegistry,
       transformerRegistry: transformerRegistry,
       actionRegistry: actionRegistry
@@ -2678,98 +2441,18 @@ enum WorkflowManifestResource {
     transformerRegistry: TextTransformerRegistry,
     actionRegistry: OutputActionRegistry
   ) -> LoadResult {
-    let fallback = BuiltinWorkflowCatalog().manifest()
-    guard let manifestURL else {
-      return LoadResult(
-        manifest: fallback,
-        diagnostic: manifestDiagnostic(
-          event: .workflowManifestBundleMissing,
-          metadata: [
-            "reason": "resource-unavailable",
-            "source": "packaged-resource",
-          ]
-        )
-      )
-    }
     do {
-      let manifest = try LegacyWorkflowManifestFileLoader(url: manifestURL).loadManifest()
-      try WorkflowManifestValidator(
-        recognizerRegistry: recognizerRegistry,
-        transformerRegistry: transformerRegistry,
-        actionRegistry: actionRegistry
-      ).validate(manifest)
-      return LoadResult(
-        manifest: manifest,
-        diagnostic: manifestDiagnostic(
-          event: .workflowManifestLoaded,
-          level: .info,
-          metadata: ["source": "packaged-resource"]
-        )
-      )
+      let manifest = try BuiltinWorkflowCatalog(directory: manifestURL).manifest()
+      try WorkflowManifestValidator(recognizerRegistry: recognizerRegistry, transformerRegistry: transformerRegistry, actionRegistry: actionRegistry).validate(
+        manifest)
+      return LoadResult(manifest: manifest, diagnostic: manifestDiagnostic(event: .workflowManifestLoaded, level: .info))
     } catch {
       return LoadResult(
-        manifest: fallback,
-        diagnostic: manifestDiagnostic(
-          event: .workflowManifestFallback,
-          metadata: [
-            "reason": "load-or-validation-failed",
-            "source": "packaged-resource",
-          ]
-        )
-      )
+        manifest: WorkflowManifest(workflows: []),
+        diagnostic: DiagnosticEvent(
+          subsystem: .providers, level: .error, event: .workflowManifestBundleMissing,
+          message: "Built-in workflow resources are invalid. No built-in workflows were activated.", metadata: [:]))
     }
-  }
-
-  private nonisolated static func url(fileManager: FileManager = .default) -> URL? {
-    let resourceName = "BuiltinWorkflowManifest"
-    let fileName = "\(resourceName).json"
-    let bundleName = "RillMacOS_RillApp"
-    if let url = Bundle.main.url(forResource: resourceName, withExtension: "json") {
-      return url
-    }
-    if let url = resourceBundleURL(bundleName: bundleName, resourceName: resourceName) {
-      return url
-    }
-    return candidateDirectories().lazy.compactMap { directory in
-      resourceURL(
-        in: directory, fileName: fileName, bundleName: bundleName, fileManager: fileManager)
-    }.first
-  }
-
-  private nonisolated static func resourceBundleURL(bundleName: String, resourceName: String)
-    -> URL?
-  {
-    guard let bundleURL = Bundle.main.url(forResource: bundleName, withExtension: "bundle"),
-      let bundle = Bundle(url: bundleURL)
-    else { return nil }
-    return bundle.url(forResource: resourceName, withExtension: "json")
-  }
-
-  private nonisolated static func candidateDirectories() -> [URL] {
-    [
-      Bundle.main.resourceURL,
-      Bundle.main.bundleURL.deletingLastPathComponent(),
-      Bundle.main.executableURL?.deletingLastPathComponent(),
-      URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(
-        "Resources"),
-    ].compactMap { $0 }
-  }
-
-  private nonisolated static func resourceURL(
-    in directory: URL,
-    fileName: String,
-    bundleName: String,
-    fileManager: FileManager
-  ) -> URL? {
-    let directURL = directory.appendingPathComponent(fileName)
-    if fileManager.fileExists(atPath: directURL.path) {
-      return directURL
-    }
-    let bundledURL =
-      directory
-      .appendingPathComponent("\(bundleName).bundle", isDirectory: true)
-      .appendingPathComponent(fileName)
-    return fileManager.fileExists(atPath: bundledURL.path) ? bundledURL : nil
   }
 
   private static func manifestDiagnostic(
@@ -2791,69 +2474,9 @@ enum WorkflowManifestResource {
     case .workflowManifestLoaded:
       return "Loaded workflow manifest from the app bundle."
     case .workflowManifestFallback:
-      return "Failed to load the workflow manifest. Falling back to the built-in catalog."
+      return "Failed to load the built-in workflows."
     default:
-      return "Workflow manifest resource was not found. Falling back to the built-in catalog."
-    }
-  }
-}
-
-extension WebhookConfigurationMigrationEvent {
-  fileprivate var diagnosticEvent: DiagnosticEvent {
-    switch self {
-    case .completed(let protectedActionCount):
-      return DiagnosticEvent(
-        subsystem: .platform,
-        level: .info,
-        event: .securityWebhookConfigurationProtected,
-        message: "Legacy Webhook configuration protection is ready.",
-        metadata: ["protectedActionCount": String(protectedActionCount)]
-      )
-    case .purgePending(let protectedActionCount):
-      return DiagnosticEvent(
-        subsystem: .platform,
-        level: .warning,
-        event: .securityWebhookConfigurationPurgePending,
-        message:
-          "Webhook values are protected, but physical SQLite cleanup is still pending and workflow library writes remain locked.",
-        metadata: ["protectedActionCount": String(protectedActionCount)]
-      )
-    case .blocked(let reason):
-      return DiagnosticEvent(
-        subsystem: .platform,
-        level: .error,
-        event: .securityWebhookConfigurationBlocked,
-        message:
-          "Legacy Webhook configuration could not be protected, so custom workflows were quarantined.",
-        metadata: ["reason": reason.diagnosticDescription]
-      )
-    }
-  }
-}
-
-extension WebhookConfigurationMigrationBlockReason {
-  fileprivate var diagnosticDescription: String {
-    switch self {
-    case .settingsReadFailed:
-      return "settings-read-failed"
-    case .invalidWorkflowLibrary:
-      return "invalid-workflow-library"
-    case .duplicateWorkflowID(let workflowID):
-      return "duplicate-workflow-id:\(workflowID.uuidString)"
-    case .invalidWorkflowEnabledStates:
-      return "invalid-workflow-enabled-states"
-    case .invalidSecureReference(let workflowID, let actionIndex):
-      return "invalid-secure-reference:\(workflowID.uuidString):\(actionIndex)"
-    case .secureReadFailed(let reference):
-      return "secure-read-failed:\(reference.rawValue)"
-    case .secureWriteFailed(let reference):
-      return "secure-write-failed:\(reference.rawValue)"
-    case .secureVerificationFailed(let reference):
-      return "secure-verification-failed:\(reference.rawValue)"
-    case .secureValueConflict(let reference):
-      return "secure-value-conflict:\(reference.rawValue)"
-    case .settingsWriteFailed:
-      return "settings-write-failed"
+      return "Built-in workflow resource was not found."
     }
   }
 }
@@ -2961,8 +2584,13 @@ enum CloudPrivacyConfirmationCopy {
 final class WorkflowSelectionBridge {
   weak var model: AppModel?
 
+  func recordingWorkflows() throws(RecordingStartFailure) -> [WorkflowDefinition] {
+    guard let model else { throw .workflowUnavailable }
+    return try model.recordingWorkflows(microphone: PermissionGate.microphonePermission())
+  }
+
   func enabledWorkflows(for trigger: TriggerBinding) -> [WorkflowDefinition] {
-    model?.enabledWorkflows(for: trigger) ?? []
+    model?.executionWorkflows(for: trigger) ?? []
   }
 
   func longRecordingModeEnabled() -> Bool {

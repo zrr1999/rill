@@ -138,10 +138,6 @@ private actor RecordingCancellationCompletionProbe {
   }
 }
 
-private struct RecordingCleanupContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 final class RecordingSessionManagerAudioCleanupTests: XCTestCase {
   func testCancellationDuringDeferredFinishDiscardsManagedTemporaryFile() async throws {
     let fileURL = FileManager.default.temporaryDirectory
@@ -158,7 +154,7 @@ final class RecordingSessionManagerAudioCleanupTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Recording Cleanup",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "unused", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "unused"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
     let eventBus = EventBus()
@@ -224,7 +220,7 @@ final class RecordingSessionManagerAudioCleanupTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Transferred Recording Cleanup",
       trigger: .hotkey,
-      pipeline: PipelineDeclaration(recognizerID: "unused", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "unused"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
     let eventBus = EventBus()

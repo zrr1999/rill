@@ -79,8 +79,11 @@ extension AppModel {
       globalInput: globalInputCapability,
       microphone: permissionSnapshot.microphone,
       accessibility: permissionSnapshot.accessibility,
-      accessibilityRequired:
-        self.settings.builtinPushToTalkOutputMode == .pasteIntoApp
+      accessibilityRequired: (activeVoiceInputWorkflow.map { workflow in
+        workflow.plan.output.actions.enumerated().contains { index, action in
+          action.id == RecordActionID.focusedApplicationInsert && isWorkflowOutputEnabled(action, index: index, workflow: workflow)
+        }
+      } ?? false)
         || hasEnabledCursorLivePreview,
       preferredSpeechEngine: self.settings.preferredSpeechEngine,
       provider: voiceSetupProviderReadiness,
@@ -129,9 +132,7 @@ extension AppModel {
     switch self.voice.localSpeechPreparationState {
     case .preparing:
       return .localPreparing(progress: self.voice.localSpeechPreparationProgress)
-    case .ready:
-      return .localReady
-    case .idle:
+    case .ready, .idle:
       if self.voice.localSpeechPreparationError != nil {
         return .localPreparationFailed
       }
@@ -140,7 +141,7 @@ extension AppModel {
         return .localNeedsPreparation(downloadIfNeeded: true)
       }
       if self.settings.enabledSpeechModelIDs.contains(selected),
-        self.voice.downloadedLocalSpeechModels.contains(selected)
+        self.voice.localSpeechPreparedModelIdentifier == selected || self.voice.downloadedLocalSpeechModels.contains(selected)
       {
         return .localReady
       }
@@ -171,19 +172,34 @@ extension AppModel {
   }
 }
 
-/// Session-only presentation; readiness remains the source of truth.
 public enum VoiceSetupPresentation { case waiting, presented, dismissed, complete }
 
 extension AppModel {
   public func considerInitialVoiceSetup() {
     let readiness = voiceSetupReadiness
-    if readiness.isComplete {
-      voiceSetupPresentation = .complete
-    } else if voiceSetupPresentation == .waiting,
-      readiness.globalInput != .checking,
+    if !readiness.isComplete { voiceSetupPractice = VoiceSetupPractice() }
+    guard voiceSetupPresentation == .waiting, readiness.globalInput != .checking,
       readiness.provider != .loading, readiness.privacy != .loading
-    {
-      voiceSetupPresentation = .presented
+    else { return }
+    initialMicrophoneRequestPending = readiness.microphone == .unknown && activeVoiceInputWorkflow != nil
+    voiceSetupPresentation = readiness.isComplete && didFinishVoiceSetup ? .complete : .presented
+  }
+
+  /// Wait for the setup sheet to be visible in the foreground. Reopening
+  /// setup or returning from System Settings must not start another request.
+  func requestInitialMicrophoneAccessIfNeeded(isActive: Bool) {
+    guard isActive, initialMicrophoneRequestPending, voiceSetupPresentation == .presented else { return }
+    initialMicrophoneRequestPending = false
+    guard !hasBegunApplicationShutdown, permissionSnapshot.microphone == .unknown, activeVoiceInputWorkflow != nil else { return }
+    requestMicrophonePermission()
+  }
+
+  func finishVoiceSetup() {
+    guard voiceSetupReadiness.isComplete else { return }
+    voiceSetupPresentation = .complete
+    if !didFinishVoiceSetup {
+      didFinishVoiceSetup = true
+      persistStringSetting("true", for: .voiceSetupCompleted)
     }
   }
 }

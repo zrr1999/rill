@@ -80,7 +80,7 @@ public func makeAppModelForTesting(
     )
   },
   verifyOpenAIConfigurationAction:
-    @escaping @Sendable (OpenAISettings, LanguageModelRole) async throws -> Void = { _, _ in
+    @escaping @Sendable (OpenAISettings) async throws -> Void = { _ in
       throw NSError(
         domain: "Rill.AppModel.OpenAI",
         code: 1,
@@ -154,6 +154,7 @@ public func makeAppModelForTesting(
   retryGlobalInputAction: @escaping () -> Void,
   workflowLibraryChangedAction: @escaping @MainActor () -> Void,
   voiceResourceServices: VoiceResourceServices = makeVoiceResourceServicesForTesting(),
+  launcher: LauncherModel? = nil,
   recordInteractionServices: RecordInteractionServices = makeRecordInteractionServicesForTesting()
 ) -> AppModel {
   AppModel(
@@ -219,6 +220,7 @@ public func makeAppModelForTesting(
     retryGlobalInputAction: retryGlobalInputAction,
     workflowLibraryChangedAction: workflowLibraryChangedAction,
     voiceResourceServices: voiceResourceServices,
+    launcher: launcher ?? LauncherModel(applications: { [] }, perform: { _ in }, setShortcut: { _ in true }),
     recordInteractionServices: recordInteractionServices
   )
 }

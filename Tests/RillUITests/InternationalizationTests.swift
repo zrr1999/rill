@@ -36,7 +36,6 @@ struct InternationalizationTests {
   @Test func countsUsePluralRulesAndPreserveUserContent() {
     for count in [0, 1, 2, 1200] {
       #expect(L10n.routeWorkflowsCount(count, language: .english) == "\(count) \(count == 1 ? "workflow" : "workflows")")
-      #expect(L10n.recordCount(count, language: .english) == "\(count) \(count == 1 ? "record" : "records")")
       #expect(L10n.workflowVocabularyEntryCount(count, language: .english) == "\(count) \(count == 1 ? "entry" : "entries")")
       #expect(
         L10n.inputMethodSuggestionDetail(count: count, applications: "50% %@ Notes", language: .english)
@@ -229,6 +228,9 @@ private struct WakeWorkflowSaveFailureStore: WorkflowFileStore {
   let configurationDirectoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   func load() async -> WorkflowFileLoadResult { .init() }
   func save(workflow _: WorkflowDefinition, isEnabled _: Bool, replacing _: URL?) async throws -> URL {
+    throw WorkflowFileStoreError.unsupportedSchema(37)
+  }
+  func saveDocument(_ document: WorkflowDocument, replacing fileURL: URL?, expected: WorkflowFileExpectation) async throws -> WorkflowFileRecord {
     throw WorkflowFileStoreError.unsupportedSchema(37)
   }
   func delete(fileURL _: URL) async throws { throw WorkflowFileStoreError.unsupportedSchema(37) }

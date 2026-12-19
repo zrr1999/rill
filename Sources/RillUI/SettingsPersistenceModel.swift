@@ -26,7 +26,6 @@ public final class SettingsPersistenceModel {
   public internal(set) var recordPanelHotkeyBinding: HotkeyBindingDescriptor = .doubleCommand
   public internal(set) var bufferOutputHotkeyBinding: HotkeyBindingDescriptor = .keyboardShortcut(.outputNext)
   public internal(set) var preferredSpeechEngine: PreferredSpeechEngine = .local
-  public internal(set) var builtinPushToTalkOutputMode: BuiltinPushToTalkOutputMode = .pasteIntoApp
   public internal(set) var longRecordingModeEnabled: Bool = false
   public internal(set) var recordingDurationLimit: RecordingDurationLimit = .fiveMinutes
   public internal(set) var localSpeechModel: String = LocalSpeechSettings().model
@@ -37,10 +36,7 @@ public final class SettingsPersistenceModel {
   public internal(set) var openAIAPIKey: String = ""
   public internal(set) var openAIBaseURL: String = OpenAISettings().baseURL
   public internal(set) var openAIModel: String = OpenAISettings().model
-  public internal(set) var intelligentAPIKey = ""
-  public internal(set) var intelligentBaseURL = OpenAISettings.defaultBaseURL
-  public internal(set) var intelligentModel = OpenAISettings.defaultModel
-  public internal(set) var intelligentCredentialAvailability: OpenAICredentialAvailability = .loading
+
   public internal(set) var ttsModelIdentifier: String = ""
   public internal(set) var recordHistoryVisibility: RecordHistoryVisibility = .remainingOnly
 
@@ -57,11 +53,10 @@ public final class SettingsPersistenceModel {
   var scalarSettingsRetryGenerations: [ScalarSettingsDomain: Int] = [:]
   var localSpeechModelMutationGeneration = 0
   let settingsReadTaskOwner = AppModelSettingsReadTaskOwner()
-  var credentialLoadGenerations: [LanguageModelRole: Int] = [:]
-  public internal(set) var intelligentVerificationState: OpenAIConfigurationVerificationState = .idle
-  public internal(set) var intelligentVerificationFailure: OpenAIVerificationFailure?
-  var verificationGenerations: [LanguageModelRole: Int] = [:]
-  let intelligentVerificationTaskOwner = ReplacingTaskOwner()
+  var credentialLoadGeneration: Int = 0
+
+  var verificationGeneration: Int = 0
+
   let openAIVerificationTaskOwner = ReplacingTaskOwner()
 
   public internal(set) var isLoading = true
@@ -71,14 +66,15 @@ public final class SettingsPersistenceModel {
   private var failed: [AppSettingKey: RetryableSettingsStoreWrite] = [:]
   private var retrying: Set<AppSettingKey> = []
   var hasUnsavedWrites: Bool { !failed.isEmpty }
+  func hasUnsavedWrite(for key: AppSettingKey) -> Bool { failed[key] != nil }
 
-  let verifyOpenAIConfigurationAction: @Sendable (OpenAISettings, LanguageModelRole) async throws -> Void
+  let verifyOpenAIConfigurationAction: @Sendable (OpenAISettings) async throws -> Void
   let configurationChanged: @MainActor () -> Void
   private(set) var hasBegunApplicationShutdown = false
 
   init(
     store: (any SettingsStore)?, language: AppLanguage,
-    verifyOpenAIConfiguration: @escaping @Sendable (OpenAISettings, LanguageModelRole) async throws -> Void,
+    verifyOpenAIConfiguration: @escaping @Sendable (OpenAISettings) async throws -> Void,
     configurationChanged: @escaping @MainActor () -> Void
   ) {
     self.verifyOpenAIConfigurationAction = verifyOpenAIConfiguration
@@ -99,32 +95,31 @@ public final class SettingsPersistenceModel {
     !hasBegunApplicationShutdown && !hasUnavailableScalarSettings(in: domain)
   }
 
-  func invalidateOpenAIVerification(for role: LanguageModelRole = .fast) {
-    verificationTaskOwner(for: role).cancel()
-    verificationGenerations[role, default: 0] &+= 1
-    setVerification(.idle, failure: nil, for: role)
+  func invalidateOpenAIVerification() {
+    verificationTaskOwner().cancel()
+    verificationGeneration &+= 1
+    setVerification(.idle, failure: nil)
   }
 
   func waitForOpenAIVerificationTasks() async {
     await openAIVerificationTaskOwner.waitUntilIdle()
-    await intelligentVerificationTaskOwner.waitUntilIdle()
+
   }
 
   func beginShutdown() {
     hasBegunApplicationShutdown = true
-    for role in LanguageModelRole.allCases { invalidateOpenAIVerification(for: role) }
+    do { invalidateOpenAIVerification() }
   }
 
   func submit(
     key: AppSettingKey, category: SettingsSaveCategory, debounce: Duration,
-    operation: @escaping SettingsStoreWriteOperation, onFailure: @escaping @MainActor () -> Void
+    operation: @escaping SettingsStoreWriteOperation
   ) {
     schedule(
-      .init(category: category, operation: operation), key: key, debounce: debounce,
-      onFailure: onFailure)
+      .init(category: category, operation: operation), key: key, debounce: debounce)
   }
 
-  func retry(onFailure: @escaping @MainActor () -> Void) {
+  func retry() {
     guard !failed.isEmpty else { return }
     var strings: [AppSettingKey: SettingsStringWrite] = [:]
     for (key, write) in failed.sorted(by: { $0.key.rawValue < $1.key.rawValue })
@@ -132,14 +127,14 @@ public final class SettingsPersistenceModel {
       if case .string(let encode) = write.content {
         strings[key] = SettingsStringWrite(category: write.category, encode: encode)
       } else {
-        schedule(write, key: key, debounce: .zero, onFailure: onFailure)
+        schedule(write, key: key, debounce: .zero)
       }
     }
-    submitAtomically(strings, onFailure: onFailure)
+    submitAtomically(strings)
   }
 
   func submitAtomically(
-    _ values: [AppSettingKey: SettingsStringWrite], onFailure: @escaping @MainActor () -> Void
+    _ values: [AppSettingKey: SettingsStringWrite]
   ) {
     guard !values.isEmpty else { return }
     let entries = values.mapValues(RetryableSettingsStoreWrite.init)
@@ -152,7 +147,6 @@ public final class SettingsPersistenceModel {
       }
       failed.merge(entries) { _, latest in latest }
       refreshState()
-      onFailure()
       return
     }
     for (key, entry) in entries where failed[key] != nil {
@@ -177,20 +171,17 @@ public final class SettingsPersistenceModel {
         for key in currentKeys { failed.removeValue(forKey: key) }
       case .failure:
         for key in currentKeys { failed[key] = entries[key] }
-        onFailure()
       }
       refreshState()
     }
   }
 
   private func schedule(
-    _ write: RetryableSettingsStoreWrite, key: AppSettingKey, debounce: Duration,
-    onFailure: @escaping @MainActor () -> Void
+    _ write: RetryableSettingsStoreWrite, key: AppSettingKey, debounce: Duration
   ) {
     guard let store else {
       failed[key] = write
       refreshState()
-      onFailure()
       return
     }
     if failed[key] != nil {
@@ -207,7 +198,6 @@ public final class SettingsPersistenceModel {
       case .success: failed.removeValue(forKey: key)
       case .failure:
         failed[key] = write
-        onFailure()
       }
       refreshState()
     }
@@ -242,7 +232,7 @@ public enum OpenAIConfigurationVerificationState: Sendable, Equatable {
 }
 
 extension SettingsPersistenceModel {
-  func persistPrivacyPolicySettings(onFailure: @escaping @MainActor () -> Void) {
+  func persistPrivacyPolicySettings() {
     guard !hasBegunApplicationShutdown, !isRestoringSettings else { return }
     let policy = privacyPolicySettings
     let values: [AppSettingKey: String]
@@ -257,7 +247,7 @@ extension SettingsPersistenceModel {
     submitAtomically(
       values.mapValues { value in
         SettingsStringWrite(category: .privacy, encode: { value })
-      }, onFailure: onFailure)
+      })
   }
 
   private func localizedPrivacySettingsSaveFailure() -> LocalizedStringResource {

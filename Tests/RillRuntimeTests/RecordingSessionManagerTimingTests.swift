@@ -7,10 +7,6 @@ import XCTest
 @testable import RillCore
 @testable import RillPlatform
 
-private struct RecordingTimingContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private struct RecordingTimingRecognizer: SpeechRecognizer {
   let id = "recording.timing-recognizer"
 
@@ -121,19 +117,31 @@ private actor RecordingTimingAudioCaptureService: AudioCaptureService {
   }
 
   private let audio: CapturedAudio
+  private let rejectsStart: Bool
+  private let beforeStart: (@Sendable () async -> Void)?
+  private let beforeFirstCancellation: (@Sendable () async -> Void)?
   private var activeRunID: UUID?
   private var startCallCount = 0
   private var finishCallCount = 0
   private var cancelCallCount = 0
   private var cancellationWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-  init(audio: CapturedAudio) {
+  init(
+    audio: CapturedAudio, rejectsStart: Bool = false,
+    beforeStart: (@Sendable () async -> Void)? = nil,
+    beforeFirstCancellation: (@Sendable () async -> Void)? = nil
+  ) {
     self.audio = audio
+    self.rejectsStart = rejectsStart
+    self.beforeStart = beforeStart
+    self.beforeFirstCancellation = beforeFirstCancellation
   }
 
   func startCapture(_ request: AudioCaptureRequest) async throws {
     startCallCount += 1
+    await beforeStart?()
     activeRunID = request.runID
+    if rejectsStart { throw CocoaError(.featureUnsupported) }
   }
 
   func finishCapture() async throws -> CapturedAudio {
@@ -150,14 +158,15 @@ private actor RecordingTimingAudioCaptureService: AudioCaptureService {
 
   func cancelCapture() async {
     cancelCallCount += 1
+    if cancelCallCount == 1 { await beforeFirstCancellation?() }
     activeRunID = nil
     resumeCancellationWaiters()
   }
 
   func cancelCapture(runID: UUID) async {
-    guard activeRunID == runID else { return }
     cancelCallCount += 1
-    activeRunID = nil
+    if cancelCallCount == 1 { await beforeFirstCancellation?() }
+    if activeRunID == runID { activeRunID = nil }
     resumeCancellationWaiters()
   }
 
@@ -415,6 +424,8 @@ final class RecordingSessionManagerTimingTests: XCTestCase {
     await repository.waitUntilBlockedSaveEntered()
     await cueProbe.waitUntilEntered()
 
+    await manager.waitForHotkeyLifecycleTasksToDrainForTesting()
+
     var capture = await audioCaptureService.snapshot()
     XCTAssertTrue(capture.isInputRunning)
     guard case .recording = await manager.currentState() else {
@@ -445,6 +456,9 @@ final class RecordingSessionManagerTimingTests: XCTestCase {
 
     await manager.processHotkeyEvent(.pushToTalkPressed(.fnHold))
     await cueProbe.waitUntilEntered()
+
+    let captureDuringCue = await audioCaptureService.snapshot()
+    XCTAssertFalse(captureDuringCue.isInputRunning)
 
     let completion = RecordingTimingCompletionProbe()
     let shutdownTask = Task {
@@ -554,7 +568,9 @@ final class RecordingSessionManagerTimingTests: XCTestCase {
 }
 
 private func makeAudioCaptureService(
-  testName: String
+  testName: String, rejectsStart: Bool = false,
+  beforeStart: (@Sendable () async -> Void)? = nil,
+  beforeFirstCancellation: (@Sendable () async -> Void)? = nil
 ) throws -> RecordingTimingAudioCaptureService {
   let audio = try CapturedAudio(
     durationSeconds: 1,
@@ -565,7 +581,9 @@ private func makeAudioCaptureService(
     ),
     inlineData: Data(testName.utf8)
   )
-  return RecordingTimingAudioCaptureService(audio: audio)
+  return RecordingTimingAudioCaptureService(
+    audio: audio, rejectsStart: rejectsStart, beforeStart: beforeStart,
+    beforeFirstCancellation: beforeFirstCancellation)
 }
 
 private func makeManager(
@@ -575,8 +593,10 @@ private func makeManager(
   hotkeyTap: HotkeyEventTap = HotkeyEventTap(),
   cueProbe: RecordingTimingCueProbe = RecordingTimingCueProbe(),
   longRecordingModeEnabled: Bool = false,
+  practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
   deferredReleaseSleep: (@Sendable (Duration) async throws -> Void)? = nil,
-  recordingCueAction: (@Sendable (RecordingInteractionCue, RecordingCueToken) async -> Void)? = nil
+  recordingCueAction: (@Sendable (RecordingInteractionCue, RecordingCueToken) async -> Void)? = nil,
+  workflowProvider: (@Sendable () async -> [WorkflowDefinition])? = nil
 ) -> RecordingSessionManager {
   let coordinator = makeTestSessionCoordinator(
 
@@ -597,10 +617,7 @@ private func makeManager(
   let workflow = WorkflowDefinition(
     name: "Recording Timing Workflow",
     trigger: .hotkey,
-    pipeline: PipelineDeclaration(
-      recognizerID: "recording.timing-recognizer",
-      outputActions: []
-    ),
+    plan: makeTestAudioPlan(recognizerID: "recording.timing-recognizer"),
     ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red")
   )
   let privacyRunGate = PrivacyRunGate(
@@ -621,8 +638,9 @@ private func makeManager(
     eventBus: eventBus,
     diagnostics: diagnostics,
     privacyRunGate: privacyRunGate,
-    workflowProvider: { [workflow] },
+    workflowProvider: workflowProvider ?? { [workflow] },
     longRecordingModeProvider: { longRecordingModeEnabled },
+    practiceWorkflowProvider: practiceWorkflowProvider,
     deferredReleaseSleep: deferredReleaseSleep,
     recordingCueAction: recordingCueAction ?? { _, _ in
       await cueProbe.perform()
@@ -653,6 +671,51 @@ private struct RecordingReleaseSleepGate: Sendable {
 
 @Suite(.timeLimit(.minutes(1)))
 struct RecordingSessionManagerReleaseDelayTests {
+  @Test
+  func fnPracticeUsesHoldThroughTranscriptionWithToggleEnabled() async throws {
+    let bus = EventBus()
+    let events = await bus.stream()
+    let tap = HotkeyEventTap()
+    let audio = try makeAudioCaptureService(testName: #function)
+    let manager = makeManager(
+      audioCaptureService: audio, diagnostics: nil, eventBus: bus, hotkeyTap: tap,
+      longRecordingModeEnabled: true,
+      practiceWorkflowProvider: { _, runID in
+        WorkflowDefinition(
+          id: runID, name: "Practice", trigger: .hotkey,
+          plan: makeTestAudioPlan(recognizerID: "recording.timing-recognizer"),
+          ui: .init(symbolName: "mic.fill", accentColorName: "red"))
+      }, deferredReleaseSleep: { _ in }, workflowProvider: { [] })
+    guard case .swallow(let press?) = tap.testingHandlePushToTalk(type: .flagsChanged, keyCode: 63, flags: [.maskSecondaryFn]) else {
+      Issue.record("Expected a Fn press")
+      return
+    }
+    await manager.processStreamHotkeyEvent(press)
+    await manager.waitForHotkeyLifecycleTasksToDrainForTesting()
+    guard case .recording(let runID) = await manager.currentState() else {
+      Issue.record("Fn must start the practice recording")
+      return
+    }
+    guard case .swallow(let release?) = tap.testingHandlePushToTalk(type: .flagsChanged, keyCode: 63, flags: []) else {
+      Issue.record("Expected a Fn release")
+      return
+    }
+    await manager.processStreamHotkeyEvent(release)
+    for await event in events {
+      if case .runCompleted(let summary) = event {
+        #expect(summary.runID == runID)
+        #expect(summary.workflowID == runID)
+        #expect(summary.finalText == "recorded")
+        break
+      }
+      if case .runFailed(_, _, let message) = event {
+        Issue.record("Practice failed: \(message)")
+        break
+      }
+    }
+    await manager.stopForApplicationShutdown()
+  }
+
   @Test(arguments: [false, true])
   func physicalReleaseFinishesEvenWhenSystemFlagsRemainPressed(interruptFirst: Bool) async throws {
     let gate = RecordingReleaseSleepGate()
@@ -881,12 +944,120 @@ struct RecordingSessionManagerReleaseDelayTests {
       longRecordingModeEnabled: true,
       deferredReleaseSleep: { _ in Issue.record("Toggle recording must not delay stopping.") }
     )
-    await manager.toggleLongRecording()
+    #expect(await manager.toggleLongRecording())
     await manager.processHotkeyEvent(.pushToTalkReleased(.fnHold))
     #expect(await audio.snapshot().isInputRunning)
-    await manager.processHotkeyEvent(.pushToTalkPressed(.fnHold))
+    #expect(await manager.toggleLongRecording())
     #expect(await audio.snapshot().isInputRunning == false)
     #expect(await audio.snapshot().finishCallCount == 1)
+    await manager.stopForApplicationShutdown()
+    #expect(await manager.toggleLongRecording() == false)
+  }
+
+  @Test
+  func toggleCannotStopHoldToTalkRecording() async throws {
+    let audio = try makeAudioCaptureService(testName: #function)
+    let manager = makeManager(audioCaptureService: audio, diagnostics: nil)
+    await manager.beginPushToTalk()
+    let originalState = await manager.currentState()
+    #expect(await manager.toggleLongRecording() == false)
+    #expect(await manager.currentState() == originalState)
+    #expect(await audio.snapshot().isInputRunning)
+    #expect(await audio.snapshot().finishCallCount == 0)
+    await manager.stopForApplicationShutdown()
+  }
+
+  @Test
+  func toggleReportsCaptureStartupFailure() async throws {
+    let audio = try makeAudioCaptureService(testName: #function, rejectsStart: true)
+    let manager = makeManager(audioCaptureService: audio, diagnostics: nil)
+    #expect(await manager.toggleLongRecording() == false)
+    #expect(await audio.snapshot().startCallCount == 1)
+    #expect(await audio.snapshot().isInputRunning == false)
+    #expect(await manager.currentState() == .idle)
+    await manager.stopForApplicationShutdown()
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func lateStartupCompletionCleansCaptureAcrossCancellation(
+    rejectsStart: Bool, completesCancellationFirst: Bool
+  ) async throws {
+    let (starts, continuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+    var pending = starts.makeAsyncIterator()
+    let (cancellations, cancellationContinuation) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+    var pendingCancellation = cancellations.makeAsyncIterator()
+    let audio = try makeAudioCaptureService(
+      testName: #function, rejectsStart: rejectsStart,
+      beforeStart: { await withCheckedContinuation { continuation.yield($0) } },
+      beforeFirstCancellation: { await withCheckedContinuation { cancellationContinuation.yield($0) } })
+    let manager = makeManager(audioCaptureService: audio, diagnostics: nil)
+    let start = Task { await manager.toggleLongRecording() }
+    let blockedStart = try #require(await pending.next())
+
+    let cancellation = Task { await manager.cancelCurrentRecording() }
+    let blockedCancellation = try #require(await pendingCancellation.next())
+    #expect(await audio.snapshot().cancelCallCount == 1)
+    if completesCancellationFirst {
+      blockedCancellation.resume()
+      await cancellation.value
+      #expect(await manager.currentState() == .idle)
+    }
+
+    blockedStart.resume()
+    #expect(await start.value == false)
+    if !completesCancellationFirst {
+      blockedCancellation.resume()
+      await cancellation.value
+    }
+    #expect(await audio.snapshot().cancelCallCount == (completesCancellationFirst ? 2 : 1))
+    #expect(await audio.snapshot().isInputRunning == false)
+    #expect(await manager.currentState() == .idle)
+    continuation.finish()
+    cancellationContinuation.finish()
+    await manager.stopForApplicationShutdown()
+  }
+
+  @Test
+  func cancellingToggleDoesNotReportTheCancelledStartAsSuccessful() async throws {
+    let audio = try makeAudioCaptureService(testName: #function)
+    let cues = RecordingTimingCueProbe(shouldBlock: true)
+    let manager = makeManager(audioCaptureService: audio, diagnostics: nil, cueProbe: cues)
+    let start = Task { await manager.toggleLongRecording() }
+    await cues.waitUntilEntered()
+    #expect(await manager.toggleLongRecording())
+    await cues.release()
+    #expect(await start.value == false)
+    #expect(await audio.snapshot().startCallCount == 0)
+    #expect(await manager.currentState() == .idle)
+    await manager.stopForApplicationShutdown()
+  }
+
+  @Test
+  func concurrentToggleLookupCannotReplaceAnAcceptedRecording() async throws {
+    let workflow = WorkflowDefinition(
+      name: "Concurrent toggle", trigger: .hotkey,
+      plan: makeTestAudioPlan(recognizerID: "recording.timing-recognizer"),
+      ui: WorkflowUIConfig(symbolName: "mic.fill", accentColorName: "red"))
+    let (lookups, continuation) = AsyncStream<CheckedContinuation<[WorkflowDefinition], Never>>.makeStream()
+    var pending = lookups.makeAsyncIterator()
+    let audio = try makeAudioCaptureService(testName: #function)
+    let manager = makeManager(
+      audioCaptureService: audio, diagnostics: nil,
+      workflowProvider: { await withCheckedContinuation { continuation.yield($0) } })
+
+    let first = Task { await manager.toggleLongRecording() }
+    let firstLookup = try #require(await pending.next())
+    let second = Task { await manager.toggleLongRecording() }
+    let secondLookup = try #require(await pending.next())
+    firstLookup.resume(returning: [workflow])
+    #expect(await first.value)
+    let originalState = await manager.currentState()
+    secondLookup.resume(returning: [workflow])
+    #expect(await second.value == false)
+    #expect(await manager.currentState() == originalState)
+    #expect(await audio.snapshot().startCallCount == 1)
+    #expect(await audio.snapshot().isInputRunning)
+    continuation.finish()
     await manager.stopForApplicationShutdown()
   }
 }

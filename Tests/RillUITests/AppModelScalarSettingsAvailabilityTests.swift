@@ -1,3 +1,4 @@
+import RillDomainTestSupport
 import XCTest
 
 @testable import RillCore
@@ -13,7 +14,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       .recordPanelHotkey: "unknown",
       .preferredSpeechEngine: "hybrid",
       .localSpeechPrewarm: "later",
-      .builtinPushToTalkOutputMode: "teleport",
+      .launcherShortcutEnabled: "unknown",
       .longRecordingModeEnabled: "occasionally",
     ]
     let initialStorage = invalidValues.merging([.languageModelRolesMigrated: "true"]) { _, new in new }
@@ -31,6 +32,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .speechRoute))
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .localSpeech))
     XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .input))
+    XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .launcher))
     let activity = await store.activitySnapshot()
     XCTAssertEqual(activity.storage, initialStorage)
     XCTAssertTrue(activity.setCounts.isEmpty)
@@ -66,7 +68,6 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       .interfaceLanguage: AppLanguage.english.rawValue,
       .systemClipboardCaptureEnabled: "true",
       .preferredSpeechEngine: PreferredSpeechEngine.local.rawValue,
-      .builtinPushToTalkOutputMode: BuiltinPushToTalkOutputMode.pasteIntoApp.rawValue,
       .longRecordingModeEnabled: "false",
     ]
     let initialStorage = storedValues.merging([.languageModelRolesMigrated: "true"]) { _, new in new }
@@ -83,20 +84,17 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     let initialLanguage = harness.model.settings.language
     let initialClipboardCaptureEnabled = harness.model.settings.systemClipboardCaptureEnabled
     let initialEngine = harness.model.settings.preferredSpeechEngine
-    let initialOutputMode = harness.model.settings.builtinPushToTalkOutputMode
     let initialLongRecordingMode = harness.model.settings.longRecordingModeEnabled
 
     XCTAssertFalse(harness.model.setInterfaceLanguage(.simplifiedChinese))
     XCTAssertFalse(harness.model.setSystemClipboardCaptureEnabled(!initialClipboardCaptureEnabled))
     XCTAssertFalse(harness.model.setPreferredSpeechEngine(.local))
-    XCTAssertFalse(harness.model.setBuiltinPushToTalkOutputMode(.saveToVoiceGroup))
     XCTAssertFalse(harness.model.setLongRecordingModeEnabled(true))
     await harness.model.flushPendingPersistenceWrites()
 
     XCTAssertEqual(harness.model.settings.language, initialLanguage)
     XCTAssertEqual(harness.model.settings.systemClipboardCaptureEnabled, initialClipboardCaptureEnabled)
     XCTAssertEqual(harness.model.settings.preferredSpeechEngine, initialEngine)
-    XCTAssertEqual(harness.model.settings.builtinPushToTalkOutputMode, initialOutputMode)
     XCTAssertEqual(harness.model.settings.longRecordingModeEnabled, initialLongRecordingMode)
     let activity = await store.activitySnapshot()
     XCTAssertEqual(activity.storage, initialStorage)
@@ -104,12 +102,32 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertTrue(activity.removeCounts.isEmpty)
   }
 
+  func testAnUnreadableLauncherPreferenceDoesNotLockRecordingAndViceVersa() async {
+    for unavailable: AppSettingKey in [.launcherShortcutEnabled, .longRecordingModeEnabled] {
+      let store = UITestSettingsStore(
+        storage: [.launcherShortcutEnabled: "false", .longRecordingModeEnabled: "false"],
+        unavailableKeys: [unavailable])
+      let model = makeHarness(settingsStore: store).model
+      await waitUntil { !model.settings.isLoading }
+      model.setLauncherShortcutEnabled(true)
+      XCTAssertEqual(model.launcher.shortcutEnabled, unavailable != .launcherShortcutEnabled)
+      XCTAssertEqual(model.setLongRecordingModeEnabled(true), unavailable != .longRecordingModeEnabled)
+      await model.flushPendingPersistenceWrites()
+      let activity = await store.activitySnapshot()
+      XCTAssertNil(activity.setCounts[unavailable])
+      let writable: AppSettingKey = unavailable == .launcherShortcutEnabled ? .longRecordingModeEnabled : .launcherShortcutEnabled
+      XCTAssertEqual(activity.storage[writable], "true")
+      model.beginApplicationShutdown()
+      await model.recordWorkspace.shutdown()
+    }
+  }
+
   func testRecoveredScalarDomainsAcceptProductionCommandsAndPersist() async {
     let storedValues: [AppSettingKey: String] = [
+      .launcherShortcutEnabled: "true",
       .interfaceLanguage: AppLanguage.english.rawValue,
       .systemClipboardCaptureEnabled: "false",
       .preferredSpeechEngine: PreferredSpeechEngine.local.rawValue,
-      .builtinPushToTalkOutputMode: BuiltinPushToTalkOutputMode.pasteIntoApp.rawValue,
       .longRecordingModeEnabled: "false",
     ]
     let store = UITestSettingsStore(
@@ -122,12 +140,14 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     )
     await waitUntil { !harness.model.settings.isLoading }
 
+    XCTAssertFalse(harness.model.launcher.shortcutEnabled)
     await store.setUnavailableKeys([])
     for domain in [
       ScalarSettingsDomain.interface,
       .systemClipboard,
       .speechRoute,
       .input,
+      .launcher,
     ] {
       harness.model.retryUnavailableScalarSettings(in: domain)
       await waitUntil {
@@ -136,28 +156,22 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       XCTAssertFalse(harness.model.settings.hasUnavailableScalarSettings(in: domain))
     }
 
+    XCTAssertTrue(harness.model.launcher.shortcutEnabled)
     XCTAssertTrue(harness.model.setInterfaceLanguage(.simplifiedChinese))
     XCTAssertTrue(harness.model.setSystemClipboardCaptureEnabled(true))
-    XCTAssertTrue(harness.model.setBuiltinPushToTalkOutputMode(.saveToVoiceGroup))
     XCTAssertTrue(harness.model.setLongRecordingModeEnabled(true))
     await harness.model.flushPendingPersistenceWrites()
 
     XCTAssertEqual(harness.model.settings.language, .simplifiedChinese)
     XCTAssertTrue(harness.model.settings.systemClipboardCaptureEnabled)
     XCTAssertEqual(harness.model.settings.preferredSpeechEngine, .local)
-    XCTAssertEqual(harness.model.settings.builtinPushToTalkOutputMode, .saveToVoiceGroup)
     XCTAssertTrue(harness.model.settings.longRecordingModeEnabled)
     let activity = await store.activitySnapshot()
     XCTAssertEqual(activity.storage[.interfaceLanguage], AppLanguage.simplifiedChinese.rawValue)
     XCTAssertEqual(activity.storage[.systemClipboardCaptureEnabled], "true")
-    XCTAssertEqual(
-      activity.storage[.builtinPushToTalkOutputMode],
-      BuiltinPushToTalkOutputMode.saveToVoiceGroup.rawValue
-    )
     XCTAssertEqual(activity.storage[.longRecordingModeEnabled], "true")
     XCTAssertEqual(activity.setCounts[.interfaceLanguage], 1)
     XCTAssertEqual(activity.setCounts[.systemClipboardCaptureEnabled], 1)
-    XCTAssertEqual(activity.setCounts[.builtinPushToTalkOutputMode], 1)
     XCTAssertEqual(activity.setCounts[.longRecordingModeEnabled], 1)
   }
 
@@ -171,7 +185,6 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     let initialLanguage = harness.model.settings.language
     let initialClipboardCaptureEnabled = harness.model.settings.systemClipboardCaptureEnabled
     let initialEngine = harness.model.settings.preferredSpeechEngine
-    let initialOutputMode = harness.model.settings.builtinPushToTalkOutputMode
     let initialLongRecordingMode = harness.model.settings.longRecordingModeEnabled
 
     await harness.model.stopSettingsReadTasksForApplicationShutdown()
@@ -188,11 +201,6 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       harness.model.setPreferredSpeechEngine(.local)
     )
     XCTAssertFalse(
-      harness.model.setBuiltinPushToTalkOutputMode(
-        initialOutputMode == .pasteIntoApp ? .saveToVoiceGroup : .pasteIntoApp
-      )
-    )
-    XCTAssertFalse(
       harness.model.setLongRecordingModeEnabled(!initialLongRecordingMode)
     )
     await harness.model.flushPendingPersistenceWrites()
@@ -200,7 +208,6 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertEqual(harness.model.settings.language, initialLanguage)
     XCTAssertEqual(harness.model.settings.systemClipboardCaptureEnabled, initialClipboardCaptureEnabled)
     XCTAssertEqual(harness.model.settings.preferredSpeechEngine, initialEngine)
-    XCTAssertEqual(harness.model.settings.builtinPushToTalkOutputMode, initialOutputMode)
     XCTAssertEqual(harness.model.settings.longRecordingModeEnabled, initialLongRecordingMode)
     let activity = await store.activitySnapshot()
     XCTAssertTrue(activity.setCounts.isEmpty)
@@ -344,6 +351,32 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertTrue(activity.atomicSnapshots.isEmpty)
   }
 
+  func testRetiredCloudSpeechPreferenceMigratesToLocalOnInitialLoadAndRecovery() async {
+    for initiallyUnavailable in [false, true] {
+      let store = UITestSettingsStore(
+        storage: [.preferredSpeechEngine: "cloud"],
+        unavailableKeys: initiallyUnavailable ? [.preferredSpeechEngine] : []
+      )
+      let harness = makeHarness(settingsStore: store, settingsWriteDebounceDuration: .zero)
+      await harness.model.waitForInitialVoiceConfiguration()
+
+      if initiallyUnavailable {
+        XCTAssertTrue(harness.model.settings.hasUnavailableScalarSettings(in: .speechRoute))
+        await store.setUnavailableKeys([])
+        harness.model.retryUnavailableScalarSettings(in: .speechRoute)
+        await waitUntil { !harness.model.settings.isRetryingUnavailableScalarSettings(in: .speechRoute) }
+      }
+      await harness.model.flushPendingPersistenceWrites()
+
+      XCTAssertFalse(harness.model.settings.hasUnavailableScalarSettings(in: .speechRoute))
+      XCTAssertEqual(harness.model.settings.preferredSpeechEngine, .local)
+      XCTAssertEqual(harness.model.defaultWorkflowDraft().recognizer, .localSpeech)
+      let activity = await store.activitySnapshot()
+      XCTAssertEqual(activity.storage[.preferredSpeechEngine], PreferredSpeechEngine.local.rawValue)
+      XCTAssertEqual(activity.setCounts[.preferredSpeechEngine], 1)
+    }
+  }
+
   func testLocalSpeechRecoveryMigratesRetiredModelToTrustedDefault() async throws {
     let defaultModel = "qwen3-asr-0.6b-int8"
     let store = UITestSettingsStore(
@@ -449,12 +482,12 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     XCTAssertEqual(credentialActivity.storage[.openAIAPIKey], "replacement-openai-key")
   }
 
-  func testOpenAIVerificationUsesCurrentCustomSettingsAndRejectsInvalidURL() async {
+  func testOpenAIVerificationUsesCurrentVerifiedSettingsAndRejectsInvalidURL() async {
     let probe = OpenAIVerificationProbe()
     let store = UITestSettingsStore(
       storage: [
-        .openAIBaseURL: "https://gateway.example.com/v1",
-        .openAIModel: "vendor/verification-model",
+        .openAIBaseURL: "https://api.openai.com/v1",
+        .openAIModel: "gpt-5.6-luna",
       ]
     )
     let credentials = UITestSecureCredentialStore(
@@ -463,7 +496,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     let harness = makeHarness(
       settingsStore: store,
       credentialStore: credentials,
-      verifyOpenAIConfigurationAction: { settings, _ in
+      verifyOpenAIConfigurationAction: { settings in
         await probe.record(settings)
       }
     )
@@ -482,8 +515,8 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       settings,
       OpenAISettings(
         apiKey: "verification-key",
-        baseURL: "https://gateway.example.com/v1",
-        model: "vendor/verification-model"
+        baseURL: "https://api.openai.com/v1",
+        model: "gpt-5.6-luna"
       )
     )
 
@@ -494,8 +527,8 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
   func testOpenAIVerificationPreservesSafeFailureCategoryUntilSettingsChange() async {
     let store = UITestSettingsStore(
       storage: [
-        .openAIBaseURL: "https://gateway.example.com/v1",
-        .openAIModel: "missing-model",
+        .openAIBaseURL: "https://api.openai.com/v1",
+        .openAIModel: "gpt-5.6-luna",
       ]
     )
     let credentials = UITestSecureCredentialStore(
@@ -504,7 +537,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     let harness = makeHarness(
       settingsStore: store,
       credentialStore: credentials,
-      verifyOpenAIConfigurationAction: { _, _ in
+      verifyOpenAIConfigurationAction: { _ in
         throw UITestOpenAIVerificationError(failure: .configurationInvalid)
       }
     )
@@ -569,7 +602,6 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     // Local speech uses the process-wide session source rather than
     // forcing a durable write before every run. The source remains typed
     // unavailable, so shared runtime preflight still blocks capture.
-    try? await harness.model.persistProviderSettingsForRun(whisperWorkflow)
     XCTAssertThrowsError(try harness.model.localSpeechSettingsSource.currentSettings()) {
       XCTAssertEqual($0 as? LocalSpeechSettingsSourceError, .unavailable)
     }
@@ -588,6 +620,10 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       ScalarSettingsDomain.input.unavailableWarning(language: .simplifiedChinese),
       "部分已保存的输入设置无法读取。相关控件已锁定，以保留原始存储值。"
     )
+    XCTAssertEqual(
+      ScalarSettingsDomain.launcher.unavailableWarning(language: .simplifiedChinese),
+      "部分已保存的启动器设置无法读取。相关控件已锁定，以保留原始存储值。"
+    )
   }
 
   private func providerWorkflow(
@@ -597,10 +633,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     WorkflowDefinition(
       name: name,
       trigger: .manual,
-      pipeline: PipelineDeclaration(
-        recognizerID: recognizerID,
-        outputActions: [OutputActionReference(id: "ui.test.action")]
-      ),
+      plan: makeTestAudioPlan(recognizerID: recognizerID, actions: [OutputActionReference(id: "system-clipboard.copy")]),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
   }

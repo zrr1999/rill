@@ -33,16 +33,16 @@ public struct DecisionTextPolishingGate: TextPolishingGate {
 
   public func shouldSkip(text: String, step: PostProcessStep, context: TransformContext) async throws -> Bool {
     try Task.checkCancellation()
-    guard step.kind == .llmRewrite, context.workflow.speechMode != .voiceAssistant,
-      context.workflow.metadata[WorkflowMetadataKey.builtinKind] == "push-to-talk.polish"
-        || context.workflow.metadata["text.polishing-gate"] == "classification",
+    guard step.kind == .llmRewrite, step.decision != nil,
       let authorization = context.modelSnapshot?.decisionAuthorization,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 1_800,
       let prompt = step.prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       prompt.utf8.count <= 4_000
     else { return false }
-    // Classification cannot evaluate references it has not seen; leave contextual correction to the LLM.
-    if context.correctionRequest?.hasCorrectionReferences == true {
+    // The transcript-only classifier sees neither the references nor the long-form editing instructions.
+    if context.correctionRequest?.hasCorrectionReferences == true || step.usesLongFormCleanup(for: text)
+      || step.dictationSegments(in: context) != nil
+    {
       return false
     }
     let request = DecisionScoreClient.Request(

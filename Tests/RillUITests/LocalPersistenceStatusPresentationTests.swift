@@ -104,11 +104,6 @@ final class LocalPersistenceStatusPresentationTests: XCTestCase {
     }
   }
 
-  func testBannerNeverRequestsFocusAndOnlyExplicitActionTargetsStorageSettings() {
-    XCTAssertFalse(LocalPersistenceBannerFocusPolicy.requestsFocusOnAppearance)
-    XCTAssertEqual(LocalPersistenceBannerFocusPolicy.actionDestination, .storage)
-  }
-
   func testHistoryFailureReplacesInvalidRetryWithStorageSettingsAction() {
     let ready = HistoryLoadFailurePresentation.make(
       persistenceStatus: .ready,
@@ -132,7 +127,7 @@ final class LocalPersistenceStatusPresentationTests: XCTestCase {
       recordCount: 2,
       canDeliverNextRecord: true,
       preferredSpeechEngine: .local,
-      outputMode: .pasteIntoApp,
+
       localPersistenceStatus: sessionOnly
     )
 

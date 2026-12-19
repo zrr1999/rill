@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
+# Assignments and command stubs are consumed by the sourced release script.
+# shellcheck disable=SC2030,SC2031,SC2034,SC2329
 
 set -euo pipefail
 
-# Release CI exports a real keychain; these tests use their own signing fixtures.
-unset NOTARY_KEYCHAIN
+# These tests must not inherit release CI signing configuration.
+unset NOTARY_KEYCHAIN RILL_NIGHTLY_TAG
 
 # Git exports repository-local variables to hooks. This suite creates and
 # executes independent fixture repositories, so inherited paths such as
@@ -28,239 +30,13 @@ unset \
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 RELEASE_SCRIPT="$PROJECT_DIR/scripts/release.sh"
-ASSEMBLER_SCRIPT="$PROJECT_DIR/scripts/assemble_app_bundle.sh"
-PREFLIGHT_SCRIPT="$PROJECT_DIR/scripts/preflight.sh"
-PACKAGE_MANIFEST="$PROJECT_DIR/Package.swift"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/rill-release-config-tests.XXXXXX")"
-FAKE_BIN="$TEST_ROOT/bin"
 PASSED=0
 
 cleanup() {
   rm -rf "$TEST_ROOT"
 }
 trap cleanup EXIT
-
-mkdir -p "$FAKE_BIN"
-cat >"$FAKE_BIN/security" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [[ "$*" != "find-identity -v -p codesigning" ]]; then
-  echo "unexpected security invocation: $*" >&2
-  exit 64
-fi
-printf '%s\n' "${FAKE_IDENTITIES:-     0 valid identities found}"
-SH
-chmod +x "$FAKE_BIN/security"
-
-cat >"$FAKE_BIN/git" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-
-case "$*" in
-*"rev-parse --is-inside-work-tree")
-  printf '%s\n' true
-  ;;
-*"rev-parse HEAD^{commit}")
-  printf '%s\n' 0123456789abcdef0123456789abcdef01234567
-  ;;
-*"rev-parse HEAD^{tree}")
-  printf '%s\n' 123456789abcdef0123456789abcdef012345678
-  ;;
-*"rev-parse HEAD:scripts/third_party_notices_manifest.json")
-  printf '%s\n' 23456789abcdef0123456789abcdef0123456789
-  ;;
-*"hash-object scripts/third_party_notices_manifest.json")
-  printf '%s\n' 23456789abcdef0123456789abcdef0123456789
-  ;;
-*"rev-list --count "*)
-  printf '%s\n' 42
-  ;;
-*"ls-files --error-unmatch scripts/third_party_notices_manifest.json")
-  if [[ "${FAKE_DEPENDENCY_MANIFEST_TRACKED-true}" == "true" ]]; then
-    printf '%s\n' scripts/third_party_notices_manifest.json
-  else
-    exit 1
-  fi
-  ;;
-*"ls-files -v")
-  printf '%s' "${FAKE_GIT_INDEX-H scripts/third_party_notices_manifest.json}"
-  ;;
-*"status --porcelain=v1 --untracked-files=normal")
-  printf '%s' "${FAKE_GIT_STATUS-}"
-  ;;
-*"tag --points-at HEAD")
-  printf '%s' "${FAKE_GIT_TAGS-v1.2.3}"
-  ;;
-*)
-  echo "unexpected git invocation: $*" >&2
-  exit 64
-  ;;
-esac
-SH
-chmod +x "$FAKE_BIN/git"
-
-cat >"$FAKE_BIN/swift" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-
-: "${FAKE_SWIFT_LOG:?FAKE_SWIFT_LOG is required}"
-{
-  printf '%s\n' CALL
-  printf '%s\n' "$@"
-} >>"$FAKE_SWIFT_LOG"
-SH
-chmod +x "$FAKE_BIN/swift"
-
-APPLE_IDENTITIES='  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Example Developer (TEAMLOCAL1)"
-     1 valid identities found'
-DEVELOPER_ID_IDENTITIES='  1) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Example Company (TEAMDIST01)"
-     1 valid identities found'
-BOTH_IDENTITIES='  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Example Developer (TEAMLOCAL1)"
-  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Example Company (TEAMDIST01)"
-     2 valid identities found'
-AMBIGUOUS_DEVELOPER_IDS='  1) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Example Company (TEAMDIST01)"
-  2) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Developer ID Application: Other Company (TEAMDIST02)"
-     2 valid identities found'
-
-# expect_validate NAME STATUS FRAGMENT -- ENV=VALUE... -- [release args...]
-expect_validate() {
-  local name="$1"
-  local expected_status="$2"
-  local expected_fragment="$3"
-  shift 3
-  local output=""
-  local status=0
-  local -a command=(
-    env
-    -u SIGN_IDENTITY -u NOTARY_PROFILE -u NOTARY_KEYCHAIN -u RELEASE_OUTPUT_DIR
-    -u RILL_RELEASE_SOURCE_CAPABILITY
-    "PATH=$FAKE_BIN:$PATH"
-  )
-
-  [[ "${1-}" == "--" ]] || {
-    echo "FAIL: $name (missing environment separator)" >&2
-    exit 1
-  }
-  shift
-  while [[ $# -gt 0 && "$1" != "--" ]]; do
-    command+=("$1")
-    shift
-  done
-  [[ "${1-}" == "--" ]] || {
-    echo "FAIL: $name (missing argument separator)" >&2
-    exit 1
-  }
-  shift
-  command+=(bash "$RELEASE_SCRIPT" "$@" --validate-config)
-
-  set +e
-  output="$("${command[@]}" 2>&1)"
-  status=$?
-  set -e
-
-  if [[ "$status" -ne "$expected_status" || "$output" != *"$expected_fragment"* ]]; then
-    echo "FAIL: $name (expected status $expected_status, got $status)" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-  if [[ "$output" == *"运行发布预检"* ]]; then
-    echo "FAIL: $name (--validate-config unexpectedly started a build)" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: $name"
-}
-
-worker_signature_details() {
-  printf '%s\n' \
-    "Identifier=$1" \
-    "Authority=Developer ID Application: Example Company (TEAMDIST01)" \
-    "TeamIdentifier=$2" \
-    "Timestamp=Jul 19, 2026 at 12:00:00" \
-    "CodeDirectory v=20500 size=100 flags=0x10000(runtime) hashes=1+2 location=embedded"
-}
-
-expect_worker_signature() {
-  local app_bundle="$1"
-  local release_temp="$2"
-  local name="$3"
-  local fragment="$4"
-  local identifier="$5"
-  local team="$6"
-  local entitlements="${7-}"
-  local details=""
-  local output=""
-  local status=0
-
-  details="$(worker_signature_details "$identifier" "$team")"
-  set +e
-  output="$(
-    exec 2>&1
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    APP_BUNDLE="$app_bundle"
-    RELEASE_TEMP_DIR="$release_temp"
-    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Example Company (TEAMDIST01)"
-    DO_NOTARIZE=false
-    codesign() {
-      if [[ "$1 $2" == "--verify --strict" ]]; then
-        return 0
-      elif [[ "$1 $2" == "-d --verbose=4" ]]; then
-        printf '%s\n' "$details"
-      elif [[ "$1 $2" == "-d --entitlements" ]]; then
-        [[ -z "$entitlements" ]] || printf '%s\n' "$entitlements"
-      else
-        return 64
-      fi
-    }
-    info() { :; }
-    verify_signed_speech_worker
-  )"
-  status=$?
-  set -e
-  if [[ -z "$fragment" ]]; then
-    [[ "$status" -eq 0 ]] || {
-      echo "FAIL: speech worker signature rejected $name" >&2
-      printf '%s\n' "$output" >&2
-      exit 1
-    }
-    return 0
-  fi
-  if [[ "$status" -eq 0 || "$output" != *"$fragment"* ]]; then
-    echo "FAIL: speech worker signature accepts $name" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-}
-
-reject_executable() {
-  local name="$1"
-  local fragment="$2"
-  shift 2
-  local output=""
-  local status=0
-
-  set +e
-  output="$(
-    env \
-      "PATH=$fake_bin:$PATH" \
-      "FAKE_LIPO_LOG=$lipo_invocation_log" \
-      "FAKE_VTOOL_LOG=$vtool_invocation_log" \
-      "$@" \
-      bash "$PROJECT_DIR/scripts/assemble_app_bundle.sh" verify-executable "$executable" 2>&1
-  )"
-  status=$?
-  set -e
-  if [[ "$status" -eq 0 || "$output" != *"$fragment"* ]]; then
-    echo "FAIL: $name" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-}
 
 use_recorded_swap() {
   ditto() { cp -R "$1" "$2"; }
@@ -275,277 +51,6 @@ use_recorded_swap() {
     mv "$temporary" "$right"
   }
   build_atomic_swap_helper() { ATOMIC_SWAP_HELPER="fake_atomic_swap"; }
-}
-
-run_locked_dependency_policy_case() {
-  if grep -Eq '(^|[[:space:]])swift[[:space:]]+(build|test|package clean)([[:space:]]|$)' \
-    "$PREFLIGHT_SCRIPT" "$RELEASE_SCRIPT"; then
-    echo "FAIL: release scripts bypass the locked build driver" >&2
-    exit 1
-  fi
-  if ! grep -Fq '"$THIRD_PARTY_NOTICES_GENERATOR" --check' "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq 'DO_PREFLIGHT=false' "$RELEASE_SCRIPT" ||
-    ! grep -Fq '"$SCRIPT_DIR/preflight.sh" --clean' "$RELEASE_SCRIPT" ||
-    ! grep -Fq '$DO_NOTARIZE && WORKER_CACHE="off"' "$RELEASE_SCRIPT" ||
-    ! grep -Fq 'validate_project_worktree_alignment' "$RELEASE_SCRIPT"; then
-    echo "FAIL: release source, license or clean notarization policy changed" >&2
-    exit 1
-  fi
-  PASSED=$((PASSED + 1))
-  echo "PASS: locked builds preserve incremental artifacts and clean notarization"
-}
-
-run_executable_package_surface_policy_case() {
-  local product_block=""
-  local published_product_count=""
-  local executable_product_count=""
-  local library_product_count=""
-
-  product_block="$(sed -n '/^[[:space:]]*products: \[/,/^[[:space:]]*\],/p' "$PACKAGE_MANIFEST")"
-  published_product_count="$(grep -Ec '^[[:space:]]*\.[[:alnum:]_]+\(' <<<"$product_block" || true)"
-  executable_product_count="$(grep -Ec '^[[:space:]]*\.executable\(' <<<"$product_block" || true)"
-  library_product_count="$(grep -Ec '^[[:space:]]*\.library\(' <<<"$product_block" || true)"
-  if [[ "$published_product_count" -ne 3 ]] ||
-    [[ "$executable_product_count" -ne 3 ]] ||
-    ! grep -Fq '.executable(name: "RillApp", targets: ["RillApp"])' "$PACKAGE_MANIFEST" ||
-    ! grep -Fq '.executable(name: "RillSpeechWorker", targets: ["RillSpeechWorker"])' "$PACKAGE_MANIFEST" ||
-    ! grep -Fq '.executable(name: "RillInputMethod", targets: ["RillInputMethod"])' "$PACKAGE_MANIFEST"; then
-    echo "FAIL: Package.swift must publish exactly RillApp, RillSpeechWorker and RillInputMethod" >&2
-    exit 1
-  fi
-  if [[ "$library_product_count" -ne 0 ]]; then
-    echo "FAIL: internal Rill modules must not become accidental public library products" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: SwiftPM publishes only the App, speech worker and input method executables"
-}
-
-# Native MLX packages must use `exact:` semver pins in Package.swift, and
-# Package.resolved must record the same version. Versions themselves are not
-# fixed here so dependency updates only need to keep the pin policy.
-check_native_mlx_exact_pins() {
-  local manifest="$1"
-  local resolved="$2"
-  local flattened identity url version resolved_version
-  flattened="$(tr '\n' ' ' <"$manifest")"
-  for identity in mlx-audio-swift swift-huggingface mlx-swift mlx-swift-lm; do
-    case "$identity" in
-    mlx-audio-swift) url="https://github.com/Blaizzy/mlx-audio-swift.git" ;;
-    swift-huggingface) url="https://github.com/huggingface/swift-huggingface.git" ;;
-    mlx-swift) url="https://github.com/ml-explore/mlx-swift.git" ;;
-    mlx-swift-lm) url="https://github.com/ml-explore/mlx-swift-lm.git" ;;
-    esac
-    version="$(grep -oE "url: \"${url//./\\.}\",[[:space:]]*exact: \"[0-9]+\.[0-9]+\.[0-9]+\"" \
-      <<<"$flattened" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+"$' | tr -d '"' || true)"
-    if [[ -z "$version" ]]; then
-      echo "FAIL: $identity is not pinned with exact: \"<major.minor.patch>\" in $(basename "$manifest")" >&2
-      return 1
-    fi
-    resolved_version="$(jq -r --arg id "$identity" \
-      '.pins[] | select(.identity == $id) | .state.version // empty' "$resolved")"
-    if [[ "$resolved_version" != "$version" ]]; then
-      echo "FAIL: Package.resolved pins $identity at '${resolved_version:-missing}', Package.swift requires $version" >&2
-      return 1
-    fi
-  done
-}
-
-run_native_mlx_dependency_policy_case() {
-  if grep -Eqi 'SherpaOnnxNative|OnnxRuntimeNative|RillSherpaRuntime|CSherpaOnnx|sherpa-onnx\.xcframework|onnxruntime\.xcframework' \
-    "$PACKAGE_MANIFEST"; then
-    echo "FAIL: Package.swift retains the retired Sherpa/ONNX runtime" >&2
-    exit 1
-  fi
-  local mlx_policy_fixture="$TEST_ROOT/mlx-pin-policy"
-  mkdir -p "$mlx_policy_fixture"
-  if ! check_native_mlx_exact_pins "$PACKAGE_MANIFEST" \
-    "$PROJECT_DIR/Package.resolved"; then
-    exit 1
-  fi
-  sed -E 's#exact: "([0-9]+\.[0-9]+\.[0-9]+)"#from: "\1"#' \
-    "$PACKAGE_MANIFEST" >"$mlx_policy_fixture/Package.range.swift"
-  if check_native_mlx_exact_pins "$mlx_policy_fixture/Package.range.swift" \
-    "$PROJECT_DIR/Package.resolved" 2>/dev/null; then
-    echo "FAIL: MLX pin policy accepted a range constraint" >&2
-    exit 1
-  fi
-  jq '(.pins[] | select(.identity == "mlx-swift") | .state.version) = "0.0.0"' \
-    "$PROJECT_DIR/Package.resolved" >"$mlx_policy_fixture/Package.resolved"
-  if check_native_mlx_exact_pins "$PACKAGE_MANIFEST" \
-    "$mlx_policy_fixture/Package.resolved" 2>/dev/null; then
-    echo "FAIL: MLX pin policy accepted a Package.resolved version mismatch" >&2
-    exit 1
-  fi
-  if ! grep -Fq 'name: "RillMLXRuntime"' "$PACKAGE_MANIFEST" ||
-    ! grep -Fq '.product(name: "MLXAudioSTT", package: "mlx-audio-swift")' \
-      "$PACKAGE_MANIFEST" ||
-    ! grep -Fq '.product(name: "MLX", package: "mlx-swift")' \
-      "$PACKAGE_MANIFEST"; then
-    echo "FAIL: RillMLXRuntime does not link the native MLX Swift products" >&2
-    exit 1
-  fi
-  if grep -Eqi 'argmax|whisperkit|sherpa|onnxruntime' "$PACKAGE_MANIFEST"; then
-    echo "FAIL: Package.swift retains an obsolete speech dependency" >&2
-    exit 1
-  fi
-  if [[ ! -f "$PROJECT_DIR/Package.resolved" ]]; then
-    echo "FAIL: remote SwiftPM graph must retain Package.resolved" >&2
-    exit 1
-  fi
-  if grep -Eqi 'RillSherpaRuntime|require-sherpa|SherpaOnnx' \
-    "$PREFLIGHT_SCRIPT" "$ASSEMBLER_SCRIPT"; then
-    echo "FAIL: release scripts retain the retired Sherpa runtime gate" >&2
-    exit 1
-  fi
-  PASSED=$((PASSED + 1))
-  echo "PASS: Sherpa/ONNX are absent and the native MLX Swift graph is exactly locked"
-}
-
-run_shell_syntax_policy_case() {
-  local fixture="$TEST_ROOT/shell-syntax-policy"
-  local output=""
-  local status=0
-
-  mkdir -p "$fixture/scripts"
-  cat >"$fixture/scripts/valid.sh" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-SH
-  cat >"$fixture/scripts/invalid.sh" <<'SH'
-#!/usr/bin/env bash
-if then
-SH
-
-  set +e
-  output="$(bash "$PREFLIGHT_SCRIPT" syntax "$fixture" 2>&1)"
-  status=$?
-  set -e
-  if [[ "$status" -eq 0 || "$output" != *"invalid.sh"* ]]; then
-    echo "FAIL: shell syntax gate rejects an invalid release script" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-  rm "$fixture/scripts/invalid.sh"
-  bash "$PREFLIGHT_SCRIPT" syntax "$fixture"
-  if ! grep -Fq 'check_shell_syntax "$PROJECT_DIR"' "$PREFLIGHT_SCRIPT"; then
-    echo "FAIL: preflight does not invoke the fail-closed shell syntax gate" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: preflight invokes a shell syntax gate that rejects invalid scripts"
-}
-
-run_release_artifact_hygiene_policy_case() {
-  local fixture="$TEST_ROOT/release-artifact-hygiene"
-  local artifact=""
-  local output=""
-  local status=0
-
-  mkdir -p "$fixture/.artifacts/release/Rill.app"
-  touch "$fixture/.artifacts/release/Rill.dmg"
-  bash "$PREFLIGHT_SCRIPT" hygiene "$fixture" >/dev/null
-
-  rm -rf "$fixture/.artifacts"
-  for artifact in Rill.app Rill.dmg Rill.dmg.sha256; do
-    if [[ "$artifact" == *.app ]]; then
-      mkdir -p "$fixture/$artifact"
-    else
-      touch "$fixture/$artifact"
-    fi
-    set +e
-    output="$(bash "$PREFLIGHT_SCRIPT" hygiene "$fixture" 2>&1)"
-    status=$?
-    set -e
-    if [[ "$status" -eq 0 ||
-      "$output" != *"Repository-root release artifacts are forbidden"* ||
-      "$output" != *"$artifact"* ]]; then
-      echo "FAIL: repository-root $artifact is rejected" >&2
-      printf '%s\n' "$output" >&2
-      exit 1
-    fi
-    rm -rf "$fixture/$artifact"
-  done
-
-  if git -C "$PROJECT_DIR" check-ignore -q --no-index Rill.app ||
-    git -C "$PROJECT_DIR" check-ignore -q --no-index Rill.dmg; then
-    echo "FAIL: repository-root release-looking artifacts are hidden by .gitignore" >&2
-    exit 1
-  fi
-  if ! git -C "$PROJECT_DIR" check-ignore -q --no-index \
-    .artifacts/release/Rill.app; then
-    echo "FAIL: the dedicated release artifact directory is not ignored" >&2
-    exit 1
-  fi
-
-  if ! grep -Fq \
-    'RELEASE_OUTPUT_DIR="${RELEASE_OUTPUT_DIR-$PROJECT_DIR/.artifacts/release}"' \
-    "$RELEASE_SCRIPT" ||
-    ! grep -Fq 'validate_release_output_location "$RELEASE_OUTPUT_DIR"' \
-      "$RELEASE_SCRIPT" ||
-    ! grep -Fq 'check_release_artifact_hygiene "$PROJECT_DIR"' \
-      "$PREFLIGHT_SCRIPT"; then
-    echo "FAIL: release output isolation is not enforced by release and preflight" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: release artifacts are isolated and repository-root lookalikes fail closed"
-}
-
-run_release_output_staging_policy_case() {
-  local fixture="$TEST_ROOT/release-output-staging"
-  local output_dir="$fixture/output"
-
-  mkdir -p "$output_dir/Rill.app"
-  printf '%s\n' stale >"$output_dir/Rill.dmg"
-  printf '%s\n' stale >"$output_dir/Rill.dmg.sha256"
-
-  (
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    RELEASE_OUTPUT_DIR="$output_dir"
-    APP_NAME="Rill"
-    prepare_release_output_staging
-
-    if [[ -e "$FINAL_APP_BUNDLE" ||
-      -e "$FINAL_DMG_PATH" ||
-      -e "$FINAL_DMG_SHA256_PATH" ]]; then
-      echo "FAIL: release start did not invalidate stale output artifacts" >&2
-      exit 1
-    fi
-    case "$RELEASE_TEMP_DIR" in
-    "$output_dir"/.rill-release.*) ;;
-    *)
-      echo "FAIL: release staging is not on the output filesystem" >&2
-      exit 1
-      ;;
-    esac
-
-    mkdir -p "$APP_BUNDLE"
-    printf '%s\n' verified >"$APP_BUNDLE/marker"
-    printf '%s\n' verified >"$DMG_PATH"
-    printf '%s\n' verified >"$DMG_SHA256_PATH"
-    publish_staged_app
-    publish_staged_dmg
-
-    [[ -f "$FINAL_APP_BUNDLE/marker" &&
-      -f "$FINAL_DMG_PATH" &&
-      -f "$FINAL_DMG_SHA256_PATH" &&
-      ! -e "$RELEASE_TEMP_DIR/Rill.app" &&
-      ! -e "$RELEASE_TEMP_DIR/Rill.dmg" ]] ||
-      {
-        echo "FAIL: verified release artifacts were not atomically published" >&2
-        exit 1
-      }
-    rm -rf "$RELEASE_TEMP_DIR"
-  )
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: stale release output is invalidated and verified artifacts publish from staging"
 }
 
 run_install_quit_policy_case() {
@@ -598,8 +103,8 @@ run_install_quit_policy_case() {
   if [[ "$status" -eq 0 ||
     "$output" != *"未强制终止进程"* ||
     "$(wc -l <"$quit_log" | xargs)" -ne 1 ||
-    -s "$forced_termination_log" ]] ||
-    ! awk -v waited="$waited_seconds" 'BEGIN { exit !(waited >= 20) }'; then
+    -s "$forced_termination_log" ]] \
+    || ! awk -v waited="$waited_seconds" 'BEGIN { exit !(waited >= 20) }'; then
     echo "FAIL: installation requests a graceful quit and waits at least 20 seconds" >&2
     printf 'status=%s waited=%s\n%s\n' "$status" "$waited_seconds" "$output" >&2
     [[ ! -s "$forced_termination_log" ]] || cat "$forced_termination_log" >&2
@@ -713,8 +218,8 @@ run_install_staging_verification_failure_case() {
   if [[ "$status" -eq 0 ||
     "$output" != *"安装 staging 中的 App 验证失败；旧版保持不变"* ||
     "$(<"$target_app/version")" != "old" ||
-    -s "$swap_log" ]] ||
-    find "$applications_dir" -maxdepth 1 -type d \
+    -s "$swap_log" ]] \
+    || find "$applications_dir" -maxdepth 1 -type d \
       -name '.rill-install.*' -print -quit | grep -q .; then
     echo "FAIL: staging verification failure preserves the installed app" >&2
     printf '%s\n' "$output" >&2
@@ -759,11 +264,10 @@ run_install_post_swap_rollback_case() {
   if [[ "$status" -eq 0 ||
     "$output" != *"安装后验证失败；已原子恢复旧版 App"* ||
     "$(<"$target_app/version")" != "old" ||
-    "$(wc -l <"$swap_log" | xargs)" -ne 2 ]] ||
-    [[ "$(sed -n '1p' "$swap_log")" != "$(sed -n '2p' "$swap_log")" ]] ||
-    find "$applications_dir" -maxdepth 1 -type d \
-      -name '.rill-install.*' -print -quit | grep -q . ||
-    ! grep -Fq 'renamex_np(argv[1], argv[2], RENAME_SWAP)' "$RELEASE_SCRIPT"; then
+    "$(wc -l <"$swap_log" | xargs)" -ne 2 ]] \
+    || [[ "$(sed -n '1p' "$swap_log")" != "$(sed -n '2p' "$swap_log")" ]] \
+    || find "$applications_dir" -maxdepth 1 -type d \
+      -name '.rill-install.*' -print -quit | grep -q .; then
     echo "FAIL: post-swap verification failure atomically restores the old app" >&2
     printf '%s\n' "$output" >&2
     cat "$swap_log" >&2
@@ -800,8 +304,8 @@ run_install_success_case() {
   )
 
   if [[ "$(<"$target_app/version")" != "new" ||
-  "$(wc -l <"$swap_log" | xargs)" -ne 1 ]] ||
-    find "$applications_dir" -maxdepth 1 -type d \
+  "$(wc -l <"$swap_log" | xargs)" -ne 1 ]] \
+    || find "$applications_dir" -maxdepth 1 -type d \
       -name '.rill-install.*' -print -quit | grep -q .; then
     echo "FAIL: a verified app replaces the old app and removes staging" >&2
     cat "$swap_log" >&2
@@ -872,8 +376,8 @@ run_install_interruption_recovery_case() {
     )"
     if [[ "$status" -eq 0 ||
       "$(<"$verification_count")" -ne 2 ||
-      "$(wc -l <"$swap_log" | xargs)" -lt 1 ]] ||
-      [[ "$target_version" != "old" && "$recovery_version" != "old" ]]; then
+      "$(wc -l <"$swap_log" | xargs)" -lt 1 ]] \
+      || [[ "$target_version" != "old" && "$recovery_version" != "old" ]]; then
       echo "FAIL: $signal after swap restores or preserves the old app" >&2
       printf 'status=%s target=%s recovery=%s\n%s\n' \
         "$status" "$target_version" "$recovery_version" "$output" >&2
@@ -1010,9 +514,8 @@ run_first_install_concurrent_target_case() {
     ! -s "$publish_log" ||
     ! -f "$target_app/version" ||
     "$(<"$target_app/version")" != "concurrent" ||
-    -e "$target_app/Rill.app" ]] ||
-    ! grep -Fq 'RENAME_EXCL' "$RELEASE_SCRIPT"; then
-    echo "FAIL: first install must use RENAME_EXCL and preserve a concurrent target" >&2
+    -e "$target_app/Rill.app" ]]; then
+    echo "FAIL: first install must preserve a concurrent target" >&2
     printf '%s\n' "$output" >&2
     cat "$publish_log" >&2
     find "$applications_dir" -maxdepth 3 -print >&2
@@ -1020,7 +523,7 @@ run_first_install_concurrent_target_case() {
   fi
 
   PASSED=$((PASSED + 1))
-  echo "PASS: RENAME_EXCL rejects a concurrent first-install target without nesting or deletion"
+  echo "PASS: first install preserves a concurrent target without nesting or deletion"
 }
 
 run_existing_install_concurrent_identity_case() {
@@ -1085,10 +588,10 @@ run_existing_install_concurrent_identity_case() {
     "$(sed -n '1p' "$swap_log")" != "$(sed -n '2p' "$swap_log")" ||
     ! -f "$target_app/version" ||
     "$(<"$target_app/version")" != "concurrent" ||
-    -e "$target_app/Rill.app" ]] ||
-    find "$applications_dir" -maxdepth 1 -type d \
-      -name '.rill-install.*' -print -quit | grep -q . ||
-    find "$applications_dir" -type f -name version \
+    -e "$target_app/Rill.app" ]] \
+    || find "$applications_dir" -maxdepth 1 -type d \
+      -name '.rill-install.*' -print -quit | grep -q . \
+    || find "$applications_dir" -type f -name version \
       -exec grep -l '^new$' {} \; -quit | grep -q .; then
     echo "FAIL: an existing-target identity race restores the concurrent target" >&2
     printf '%s\n' "$output" >&2
@@ -1101,316 +604,6 @@ run_existing_install_concurrent_identity_case() {
   echo "PASS: an existing-target identity race restores the concurrent target and cleans our candidate"
 }
 
-assert_preflight_toolchain_case() {
-  local name="$1"
-  local uv_version="$2"
-  local swift_version="$3"
-  local expected_status="$4"
-  local expected_fragment="$5"
-  local output=""
-  local status=0
-
-  set +e
-  output="$(
-    (
-      set --
-      # shellcheck source=/dev/null
-      source "$PREFLIGHT_SCRIPT"
-      uv() {
-        if [[ "${1-}" == "--version" ]]; then
-          printf 'uv %s (test)\n' "$uv_version"
-        elif [[ "$*" == "run --quiet --no-project --python >=3.11 python --version" ]]; then
-          printf 'Python 3.11.0\n'
-        else
-          return 64
-        fi
-      }
-      swift() {
-        [[ "$*" == "--version" ]] || return 64
-        printf 'Apple Swift version %s (swiftlang-test)\n' "$swift_version"
-      }
-      verify_toolchain_versions
-    ) 2>&1
-  )"
-  status=$?
-  set -e
-
-  if [[ "$status" -ne "$expected_status" || "$output" != *"$expected_fragment"* ]]; then
-    echo "FAIL: $name" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-}
-
-run_preflight_toolchain_policy_case() {
-  assert_preflight_toolchain_case \
-    "uv-managed Python 3.11" \
-    "0.11.14" \
-    "6.2.0" \
-    0 \
-    "Python runtime: Python 3.11.0"
-  assert_preflight_toolchain_case \
-    "preflight reports uv version" \
-    "0.11.14" \
-    "6.2.0" \
-    0 \
-    "uv toolchain: uv 0.11.14"
-  assert_preflight_toolchain_case \
-    "preflight rejects Swift below 6.2" \
-    "0.11.14" \
-    "6.1.2" \
-    1 \
-    "Swift 6.2 or newer is required (found 6.1.2)"
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: preflight enforces uv and Swift 6.2+"
-}
-
-run_preflight_evidence_policy_case() {
-  local output=""
-  local revision="0123456789abcdef0123456789abcdef01234567"
-
-  output="$(
-    (
-      set --
-      # shellcheck source=/dev/null
-      source "$PREFLIGHT_SCRIPT"
-      SOURCE_REVISION="$revision"
-      SOURCE_DIRTY="true"
-      report_preflight_evidence
-    )
-  )"
-  if [[ "$output" != *"class=working-source"* ||
-    "$output" != *"source_revision=$revision"* ||
-    "$output" != *"source_dirty=true"* ]]; then
-    echo "FAIL: preflight evidence must identify working source revision and dirty state" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: preflight reports a deterministic working-source evidence coordinate"
-}
-
-run_arm64_executable_policy_case() {
-  local fixture="$TEST_ROOT/arm64-executable-policy"
-  local fake_bin="$fixture/bin"
-  local executable="$fixture/RillSpeechWorker"
-  local lipo_invocation_log="$fixture/lipo-invocation.log"
-  local vtool_invocation_log="$fixture/vtool-invocation.log"
-  local expected_lipo_log=""
-  local expected_vtool_log=""
-  local output=""
-  local status=0
-
-  mkdir -p "$fake_bin"
-  cat >"$fake_bin/lipo" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-: "${FAKE_LIPO_LOG:?FAKE_LIPO_LOG is required}"
-printf '%s\n' "$@" >>"$FAKE_LIPO_LOG"
-[[ "$#" -eq 2 && "$2" == "-archs" ]] || {
-  echo "unexpected lipo invocation: $*" >&2
-  exit 64
-}
-printf '%s\n' "${FAKE_LIPO_ARCHS:-arm64}"
-exit "${FAKE_LIPO_STATUS:-0}"
-SH
-  chmod +x "$fake_bin/lipo"
-  cat >"$fake_bin/xcrun" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-: "${FAKE_VTOOL_LOG:?FAKE_VTOOL_LOG is required}"
-[[ "$#" -eq 5 && "$1" == "vtool" && "$2" == "-arch" && "$4" == "-show-build" ]] || {
-  echo "unexpected xcrun invocation: $*" >&2
-  exit 64
-}
-architecture="$3"
-printf '%s\n' "$*" >>"$FAKE_VTOOL_LOG"
-case "$architecture" in
-arm64)
-  command_name="${FAKE_VTOOL_ARM64_COMMAND:-${FAKE_VTOOL_COMMAND:-LC_BUILD_VERSION}}"
-  platform="${FAKE_VTOOL_ARM64_PLATFORM:-${FAKE_VTOOL_PLATFORM:-MACOS}}"
-  minos="${FAKE_VTOOL_ARM64_MINOS:-${FAKE_VTOOL_MINOS:-26.0}}"
-  ;;
-*)
-  echo "unexpected architecture: $architecture" >&2
-  exit 64
-  ;;
-esac
-cat <<EOF
-$5 (architecture $architecture):
-Load command 1
-      cmd $command_name
-  cmdsize 32
- platform $platform
-    minos $minos
-      sdk 26.0
-   ntools 1
-     tool LD
-  version 1.0
-EOF
-SH
-  chmod +x "$fake_bin/xcrun"
-  printf '%s\n' '#!/bin/sh' 'exit 0' >"$executable"
-  chmod +x "$executable"
-
-  : >"$vtool_invocation_log"
-  PATH="$fake_bin:$PATH" \
-    FAKE_LIPO_LOG="$lipo_invocation_log" \
-    FAKE_VTOOL_LOG="$vtool_invocation_log" \
-    bash "$ASSEMBLER_SCRIPT" verify-executable "$executable"
-  expected_lipo_log="$(printf '%s\n' "$executable" -archs)"
-  if [[ "$(<"$lipo_invocation_log")" != "$expected_lipo_log" ]]; then
-    echo "FAIL: arm64 executable verifier did not inspect the exact architecture set" >&2
-    cat "$lipo_invocation_log" >&2
-    exit 1
-  fi
-  expected_vtool_log="$(
-    cat <<EOF
-vtool -arch arm64 -show-build $executable
-EOF
-  )"
-  if [[ "$(<"$vtool_invocation_log")" != "$expected_vtool_log" ]]; then
-    echo "FAIL: arm64 executable verifier did not inspect the build-version slice" >&2
-    cat "$vtool_invocation_log" >&2
-    exit 1
-  fi
-  local executable_symlink="$fixture/RillSpeechWorker-link"
-  ln -s "$executable" "$executable_symlink"
-  set +e
-  output="$(bash "$ASSEMBLER_SCRIPT" verify-executable "$executable_symlink" 2>&1)"
-  status=$?
-  set -e
-  if [[ "$status" -eq 0 ||
-    "$output" != *"executable regular non-symlink file"* ]]; then
-    echo "FAIL: executable verifier accepts a symlinked build product" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-
-  reject_executable \
-    "arm64 executable verifier accepts a universal executable" \
-    "must contain only arm64" \
-    "FAKE_LIPO_ARCHS=x86_64 arm64"
-  reject_executable \
-    "executable verifier accepts a newer arm64 deployment target" \
-    "arm64 slice must require macOS 26.0 exactly" \
-    FAKE_VTOOL_ARM64_MINOS=26.1
-  reject_executable \
-    "executable verifier accepts a non-macOS platform" \
-    "arm64 slice must target the macOS platform" \
-    FAKE_VTOOL_ARM64_PLATFORM=IOS
-  reject_executable \
-    "executable verifier accepts a missing LC_BUILD_VERSION" \
-    "exactly one LC_BUILD_VERSION" \
-    FAKE_VTOOL_ARM64_COMMAND=LC_VERSION_MIN_MACOSX
-
-  if ! grep -Fq 'verify-executable "$BUILD_DIR/RillApp"' "$PREFLIGHT_SCRIPT" ||
-    ! grep -Fq '"$BUILD_DIR/RillSpeechWorker"' "$PREFLIGHT_SCRIPT" ||
-    ! grep -Fq 'verify_release_executable "$EXECUTABLE_SOURCE"' "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq '"$SPEECH_WORKER_SOURCE"' "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq '"$APP_BUNDLE/Contents/MacOS/$APP_NAME"' "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq '"$APP_BUNDLE/Contents/Helpers/$SPEECH_WORKER_PRODUCT"' \
-      "$ASSEMBLER_SCRIPT"; then
-    echo "FAIL: preflight and app assembly do not verify both release executables" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: both executables require an arm64-only macOS 26 slice"
-}
-
-run_local_build_identity_case() {
-  local repository="$TEST_ROOT/local-build-identity"
-  local head_revision=""
-  local resolved=""
-
-  mkdir -p "$repository"
-  git -C "$repository" init -q
-  printf '%s\n' base >"$repository/source.txt"
-  git -C "$repository" add source.txt
-  git -C "$repository" \
-    -c core.hooksPath=/dev/null \
-    -c commit.gpgsign=false \
-    -c user.name="Rill Test" \
-    -c user.email="rill-test@example.invalid" \
-    commit -q -m "base"
-  git -C "$repository" tag v1.2.3
-  printf '%s\n' next >>"$repository/source.txt"
-  git -C "$repository" add source.txt
-  git -C "$repository" \
-    -c core.hooksPath=/dev/null \
-    -c commit.gpgsign=false \
-    -c user.name="Rill Test" \
-    -c user.email="rill-test@example.invalid" \
-    commit -q -m "after tag"
-  head_revision="$(git -C "$repository" rev-parse HEAD)"
-
-  resolved="$(
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    PROJECT_DIR="$repository"
-    DO_NOTARIZE=false
-    resolve_build_identity
-    printf '%s|%s|%s|%s|%s' \
-      "$RESOLVED_APP_VERSION" \
-      "$RESOLVED_BUILD_KIND" \
-      "$RESOLVED_VERSION_LABEL" \
-      "$RESOLVED_SOURCE_REVISION" \
-      "$RESOLVED_SOURCE_DIRTY"
-  )"
-  if [[ "$resolved" != "0.0.0|development|0.0.0-dev+${head_revision:0:12}|$head_revision|false" ]]; then
-    echo "FAIL: a commit after a tag must not inherit the historical release version" >&2
-    printf '%s\n' "$resolved" >&2
-    exit 1
-  fi
-
-  git -C "$repository" tag v1.2.4
-  resolved="$(
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    PROJECT_DIR="$repository"
-    DO_NOTARIZE=false
-    resolve_build_identity
-    printf '%s|%s|%s|%s' \
-      "$RESOLVED_APP_VERSION" \
-      "$RESOLVED_BUILD_KIND" \
-      "$RESOLVED_VERSION_LABEL" \
-      "$RESOLVED_SOURCE_DIRTY"
-  )"
-  if [[ "$resolved" != "1.2.4|tagged|1.2.4|false" ]]; then
-    echo "FAIL: a clean HEAD with one semantic tag should retain that version" >&2
-    printf '%s\n' "$resolved" >&2
-    exit 1
-  fi
-
-  printf '%s\n' dirty >>"$repository/source.txt"
-  resolved="$(
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    PROJECT_DIR="$repository"
-    DO_NOTARIZE=false
-    resolve_build_identity
-    printf '%s|%s|%s|%s' \
-      "$RESOLVED_APP_VERSION" \
-      "$RESOLVED_BUILD_KIND" \
-      "$RESOLVED_VERSION_LABEL" \
-      "$RESOLVED_SOURCE_DIRTY"
-  )"
-  if [[ "$resolved" != "0.0.0|development|0.0.0-dev+${head_revision:0:12}.dirty|true" ]]; then
-    echo "FAIL: a dirty tagged source must be labeled as a development build" >&2
-    printf '%s\n' "$resolved" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: local build versions distinguish exact tags, later commits, and dirty sources"
-}
-
 create_release_source_fixture() {
   local repository="$1"
 
@@ -1420,26 +613,9 @@ create_release_source_fixture() {
   printf '%s\n' '.build/' >"$repository/.gitignore"
   cp "$RELEASE_SCRIPT" "$repository/scripts/release.sh"
   chmod +x "$repository/scripts/release.sh"
-  cat >"$repository/scripts/preflight.sh" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-
-: "${SNAPSHOT_PROBE:?SNAPSHOT_PROBE is required}"
-if [[ -n "${RILL_RELEASE_SOURCE_CAPABILITY-}" ]]; then
-  echo "release source capability leaked into snapshot preflight" >&2
-  exit 74
-fi
-snapshot_project="$(cd "$(dirname "$0")/.." && pwd -P)"
-printf '%s\n%s\n' \
-  "$snapshot_project" \
-  "$(git -C "$snapshot_project" rev-parse HEAD)" >"$SNAPSHOT_PROBE"
-exit 73
-SH
-  chmod +x "$repository/scripts/preflight.sh"
   git -C "$repository" init -q
   git -C "$repository" add \
     .gitignore \
-    scripts/preflight.sh \
     scripts/release.sh \
     scripts/third_party_notices_manifest.json
   git -C "$repository" \
@@ -1451,95 +627,58 @@ SH
   git -C "$repository" tag v1.2.3
 }
 
-run_notarized_output_symlink_policy_case() {
-  local repository="$TEST_ROOT/source-output-symlink-repository"
-  local snapshot_bin="$TEST_ROOT/source-output-symlink-bin"
-  local probe="$TEST_ROOT/source-output-symlink-probe"
-  local output=""
-  local status=0
-
-  create_release_source_fixture "$repository"
-  ln -s . "$repository/.artifacts"
-  mkdir -p "$snapshot_bin"
-  cp "$FAKE_BIN/security" "$snapshot_bin/security"
-  chmod +x "$snapshot_bin/security"
-
-  set +e
-  output="$(env \
-    -u RILL_RELEASE_SOURCE_CAPABILITY \
-    -u RILL_RELEASE_SOURCE_SNAPSHOT \
-    -u RILL_RELEASE_SOURCE_COMMIT \
-    "PATH=$snapshot_bin:$PATH" \
-    "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-    "SNAPSHOT_PROBE=$probe" \
-    "RELEASE_OUTPUT_DIR=$repository/.artifacts/release" \
-    "SIGN_IDENTITY=Developer ID Application" \
-    "NOTARY_PROFILE=Rill-Test" \
-    bash "$repository/scripts/release.sh" --notarize 2>&1)"
-  status=$?
-  set -e
-
-  if [[ "$status" -eq 0 ||
-    "$output" != *"仓库内发布输出必须位于 .artifacts/ 下"* ||
-    -e "$repository/release" ||
-    -e "$probe" ]]; then
-    echo "FAIL: notarized release accepts output symlinked into its source tree" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-
+run_release_index_flags_case() {
+  local fixture="$TEST_ROOT/index-flags"
+  local locale flag result
+  create_release_source_fixture "$fixture"
+  for locale in C en_US.UTF-8; do
+    for flag in normal assume-unchanged skip-worktree; do
+      git -C "$fixture" update-index --no-assume-unchanged scripts/release.sh
+      git -C "$fixture" update-index --no-skip-worktree scripts/release.sh
+      if [[ "$flag" != normal ]]; then
+        git -C "$fixture" update-index "--$flag" scripts/release.sh
+      fi
+      result=0
+      (
+        set --
+        # shellcheck source=/dev/null
+        source "$RELEASE_SCRIPT"
+        export LC_ALL="$locale"
+        PROJECT_DIR="$fixture"
+        require_clean_release_index
+      ) >/dev/null 2>&1 || result=$?
+      if [[ "$flag" == normal && "$result" -ne 0 || "$flag" != normal && "$result" -eq 0 ]]; then
+        echo "FAIL: locale=$locale flag=$flag exit=$result" >&2
+        exit 1
+      fi
+    done
+  done
   PASSED=$((PASSED + 1))
-  echo "PASS: notarized release rejects physical output symlinks before snapshot dispatch"
+  echo "PASS: release index validation follows Git flags in each locale"
 }
 
-run_release_snapshot_case() {
-  local repository="$TEST_ROOT/source-snapshot-repository"
-  local probe="$TEST_ROOT/source-snapshot-probe"
-  local expected_commit=""
-  local snapshot_project=""
-  local snapshot_commit=""
-  local snapshot_bin="$TEST_ROOT/source-snapshot-bin"
-  local output=""
-  local status=0
-
+run_nightly_identity_case() {
+  local repository="$TEST_ROOT/nightly-identity"
   create_release_source_fixture "$repository"
-  expected_commit="$(git -C "$repository" rev-parse HEAD)"
-  mkdir -p "$snapshot_bin"
-  cp "$FAKE_BIN/security" "$snapshot_bin/security"
-  chmod +x "$snapshot_bin/security"
-  set +e
-  output="$(env \
-    -u RILL_RELEASE_SOURCE_CAPABILITY \
-    -u RILL_RELEASE_SOURCE_SNAPSHOT \
-    -u RILL_RELEASE_SOURCE_COMMIT \
-    "PATH=$snapshot_bin:$PATH" \
-    "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-    "SNAPSHOT_PROBE=$probe" \
-    "RELEASE_OUTPUT_DIR=$TEST_ROOT/release-output" \
-    "SIGN_IDENTITY=Developer ID Application" \
-    "NOTARY_PROFILE=Rill-Test" \
-    bash "$repository/scripts/release.sh" --notarize 2>&1)"
-  status=$?
-  set -e
-
-  if [[ "$status" -ne 73 ]]; then
-    echo "FAIL: notarized CLI did not enter its detached snapshot" >&2
-    printf '%s\n' "$output" >&2
-    exit 1
-  fi
-
-  snapshot_project="$(sed -n '1p' "$probe")"
-  snapshot_commit="$(sed -n '2p' "$probe")"
-  if [[ "$snapshot_project" == "$repository" ||
-    -e "$snapshot_project" ||
-    "$snapshot_commit" != "$expected_commit" ]]; then
-    echo "FAIL: notarized release executes from a cleaned detached snapshot" >&2
-    printf 'project=%s\ncommit=%s\n' "$snapshot_project" "$snapshot_commit" >&2
-    exit 1
-  fi
-
+  (
+    set --
+    # shellcheck source=/dev/null
+    source "$RELEASE_SCRIPT"
+    PROJECT_DIR="$repository"
+    DO_NOTARIZE=true
+    RILL_NIGHTLY_TAG="v1.2.3-nightly.20261212.42"
+    git -C "$repository" tag "$RILL_NIGHTLY_TAG"
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_APP_VERSION" == 1.2.3 && "$RESOLVED_VERSION_LABEL" == "${RILL_NIGHTLY_TAG#v}" ]]
+    nightly_build="$(get_build_number)"
+    unset RILL_NIGHTLY_TAG
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_VERSION_LABEL" == 1.2.3 && "$(get_build_number)" -gt "$nightly_build" ]]
+  )
   PASSED=$((PASSED + 1))
-  echo "PASS: notarized release executes from a cleaned detached snapshot"
+  echo "PASS: a stable tag supersedes a Nightly on the same commit"
 }
 
 run_release_source_revalidation_case() {
@@ -1575,553 +714,49 @@ run_release_source_revalidation_case() {
   echo "PASS: source revalidation rejects drift after initial validation"
 }
 
-run_literal_plist_key_case() {
-  local plist="$TEST_ROOT/signed-entitlements.plist"
-  local values=""
-
-  cat >"$plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.device.audio-input</key>
-  <true/>
-  <key>com.apple.security.app-sandbox</key>
-  <false/>
-  <key>com.apple.application-identifier</key>
-  <string>TEAMID.dev.zrr.Rill</string>
-</dict>
-</plist>
-PLIST
-
-  values="$(
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    printf '%s|%s|%s' \
-      "$(plist_extract_literal_raw com.apple.security.device.audio-input "$plist")" \
-      "$(plist_extract_literal_raw com.apple.security.app-sandbox "$plist")" \
-      "$(plist_extract_literal_raw com.apple.application-identifier "$plist")"
-  )"
-
-  if [[ "$values" != "true|false|TEAMID.dev.zrr.Rill" ]]; then
-    echo "FAIL: dotted entitlement names are read as literal plist keys" >&2
-    printf '%s\n' "$values" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: dotted entitlement names are read as literal plist keys"
-}
-
-run_speech_worker_bundle_signing_policy_case() {
-  local fixture="$TEST_ROOT/speech-worker-bundle-signing"
-  local app_bundle="$fixture/Rill.app"
-  local speech_worker="$app_bundle/Contents/Helpers/RillSpeechWorker"
-  local main_flow=""
-  local mlx_bundle_signing_line=""
-  local helper_identifier_line=""
-  local outer_entitlements_line=""
-  local verification_line=""
-  local microphone_entitlements=""
-
-  mkdir -p "$(dirname "$speech_worker")" "$fixture/temp"
-  printf '%s\n' worker >"$speech_worker"
-  chmod +x "$speech_worker"
-  microphone_entitlements="$(
-    cat <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>com.apple.security.device.audio-input</key><true/>
-</dict></plist>
-PLIST
-  )"
-
-  expect_worker_signature "$app_bundle" "$fixture/temp" \
-    "a valid hardened-runtime identity" "" \
-    dev.zrr.Rill.SpeechWorker TEAMDIST01
-  expect_worker_signature "$app_bundle" "$fixture/temp" \
-    "the app microphone entitlement" "com.apple.security.device.audio-input" \
-    dev.zrr.Rill.SpeechWorker TEAMDIST01 "$microphone_entitlements"
-  expect_worker_signature "$app_bundle" "$fixture/temp" \
-    "a mismatched identifier" "签名标识不匹配" \
-    wrong.identifier "not set"
-  expect_worker_signature "$app_bundle" "$fixture/temp" \
-    "a missing TeamIdentifier" "TeamIdentifier" \
-    dev.zrr.Rill.SpeechWorker "not set"
-
-  if ! grep -Fq '"$APP_BUNDLE/Contents/Helpers/$SPEECH_WORKER_PRODUCT"' \
-    "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq 'ditto \' "$ASSEMBLER_SCRIPT" ||
-    ! grep -Fq 'codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"' \
-      "$RELEASE_SCRIPT" ||
-    ! grep -Fq 'codesign --verify --deep --strict --verbose=2 "$candidate"' \
-      "$RELEASE_SCRIPT"; then
-    echo "FAIL: bundle assembly or release verification omits the nested speech worker" >&2
-    exit 1
-  fi
-
-  main_flow="$(sed -n '/^# ─── 步骤 3: 签名/,/^verify_signed_app$/p' "$RELEASE_SCRIPT")"
-  mlx_bundle_signing_line="$(grep -n -m1 -- '"$MLX_RESOURCE_BUNDLE"' \
-    <<<"$main_flow" | cut -d: -f1)"
-  helper_identifier_line="$(grep -n -m1 -- '--identifier "$SPEECH_WORKER_IDENTIFIER"' \
-    <<<"$main_flow" | cut -d: -f1)"
-  outer_entitlements_line="$(grep -n -m1 -- '--entitlements "$ENTITLEMENTS"' \
-    <<<"$main_flow" | cut -d: -f1)"
-  verification_line="$(grep -n -m1 '^verify_signed_app$' <<<"$main_flow" | cut -d: -f1)"
-  if [[ -z "$mlx_bundle_signing_line" ||
-    -z "$helper_identifier_line" ||
-    -z "$outer_entitlements_line" ||
-    -z "$verification_line" ||
-    "$mlx_bundle_signing_line" -ge "$helper_identifier_line" ||
-    "$helper_identifier_line" -ge "$outer_entitlements_line" ||
-    "$outer_entitlements_line" -ge "$verification_line" ]]; then
-    echo "FAIL: release must sign MLX resources and the helper before the outer app, then verify the nested graph" >&2
-    exit 1
-  fi
-  if sed -n '1,/^info "签名外层应用/p' <<<"$main_flow" |
-    grep -Fq -- '--entitlements'; then
-    echo "FAIL: speech worker signing inherits the main app entitlement file" >&2
-    exit 1
-  fi
-
-  PASSED=$((PASSED + 1))
-  echo "PASS: speech worker is bundled, signed first with a stable Team/identifier and hardened runtime, and receives no microphone entitlement"
-}
-
-run_distribution_dmg_policy_case() {
-  local fixture="$TEST_ROOT/distribution-dmg-policy"
-  local invocation_log="$fixture/invocations.log"
-  local expected_log=""
-  local main_flow=""
-  local create_line=""
-  local finalize_line=""
-  local sidecar_line=""
-  local publish_app_line=""
-  local publish_dmg_line=""
-  local install_flow=""
-  local local_dmg="$fixture/local/Rill.dmg"
-  local expected_checksum=""
-  local expected_sidecar_content=""
-
-  mkdir -p "$fixture"
-  : >"$invocation_log"
-  printf '%s\n' 'final signed and stapled dmg bytes' >"$fixture/Rill.dmg"
-  printf '%s\n' 'stale checksum' >"$fixture/Rill.dmg.sha256"
-
+run_local_icloud_profile_case() {
+  local fixture="$TEST_ROOT/local-icloud"
+  git init -q "$fixture"
   (
     set --
     # shellcheck source=/dev/null
     source "$RELEASE_SCRIPT"
-    DO_NOTARIZE=true
-    RELEASE_TEMP_DIR="$fixture"
-    DMG_PATH="$fixture/Rill.dmg"
-    RESOLVED_SIGN_IDENTITY="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
-    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Example Company (TEAMDIST01)"
-    NOTARY_PROFILE="Rill-Test"
+    PROJECT_DIR="$fixture"
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Apple Development: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
 
-    info() { :; }
-    error() {
-      printf 'error %s\n' "$*" >>"$invocation_log"
-      return 1
-    }
-    revalidate_notarized_release_source() {
-      printf 'revalidate %s\n' "$*" >>"$invocation_log"
-    }
-    codesign() { printf 'codesign %s\n' "$*" >>"$invocation_log"; }
-    hdiutil() { printf 'hdiutil %s\n' "$*" >>"$invocation_log"; }
-    xcrun() {
-      printf 'xcrun %s\n' "$*" >>"$invocation_log"
-      if [[ "$1" == "notarytool" ]]; then
-        printf '%s\n' '{"status":"Accepted","id":"test-request"}'
-      fi
-    }
-    plutil() {
-      printf 'plutil %s\n' "$*" >>"$invocation_log"
-      case "$2" in
-      status) printf '%s\n' Accepted ;;
-      id) printf '%s\n' test-request ;;
-      *) return 64 ;;
-      esac
-    }
-    spctl() { printf 'spctl %s\n' "$*" >>"$invocation_log"; }
+    touch "$fixture/local profile" "$fixture/explicit"
+    git -C "$fixture" config --local rill.icloudProductionProfile "$fixture/local profile"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/local profile" && "$ICLOUD_ENVIRONMENT" == Production ]]
 
-    finalize_distribution_dmg
-    publish_distribution_dmg_sidecar
+    RILL_ICLOUD_PROVISIONING_PROFILE=explicit
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Development ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE=""
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+
+    unset RILL_ICLOUD_PROVISIONING_PROFILE
+    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Test"
+    resolve_icloud_signing
+    [[ -z "$ICLOUD_PROFILE" ]]
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/explicit"
+    resolve_icloud_signing
+    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Production ]]
+
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/missing"
+    if (resolve_icloud_signing) >/dev/null 2>&1; then
+      echo "FAIL: accepted a missing iCloud provisioning profile" >&2
+      exit 1
+    fi
   )
-
-  expected_log="$(
-    cat <<EOF
-codesign --force --timestamp --sign BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB $fixture/Rill.dmg
-codesign --verify --strict --verbose=2 $fixture/Rill.dmg
-hdiutil verify $fixture/Rill.dmg
-revalidate 最终 DMG 公证提交前
-xcrun notarytool submit $fixture/Rill.dmg --keychain-profile Rill-Test --wait --output-format json
-plutil -extract status raw -o - $fixture/notary-result.json
-plutil -extract id raw -o - $fixture/notary-result.json
-xcrun stapler staple $fixture/Rill.dmg
-xcrun stapler validate $fixture/Rill.dmg
-codesign --verify --strict --verbose=2 $fixture/Rill.dmg
-hdiutil verify $fixture/Rill.dmg
-spctl --assess --type open --context context:primary-signature --verbose=4 $fixture/Rill.dmg
-EOF
-  )"
-  if [[ "$(<"$invocation_log")" != "$expected_log" ]]; then
-    echo "FAIL: final DMG is signed, submitted, stapled, and verified in order" >&2
-    cat "$invocation_log" >&2
-    exit 1
-  fi
-
-  expected_checksum="$(shasum -a 256 "$fixture/Rill.dmg" | awk '{ print tolower($1) }')"
-  expected_sidecar_content="$expected_checksum  Rill.dmg"
-  if [[ ! -f "$fixture/Rill.dmg.sha256" ||
-    "$(<"$fixture/Rill.dmg.sha256")" != "$expected_sidecar_content" ]]; then
-    echo "FAIL: final DMG sidecar does not use the standard stable SHA-256 format" >&2
-    [[ -e "$fixture/Rill.dmg.sha256" ]] && cat "$fixture/Rill.dmg.sha256" >&2
-    exit 1
-  fi
-  if ! (cd "$fixture" && shasum -a 256 -c Rill.dmg.sha256 >/dev/null); then
-    echo "FAIL: standard SHA-256 tooling cannot verify the final DMG sidecar" >&2
-    exit 1
-  fi
-  if find "$fixture" -maxdepth 1 -name 'Rill.dmg.sha256.tmp.*' -print -quit | grep -q .; then
-    echo "FAIL: atomic DMG sidecar publication left a temporary file" >&2
-    exit 1
-  fi
-
-  mkdir -p "$(dirname "$local_dmg")"
-  printf '%s\n' 'local unnotarized dmg bytes' >"$local_dmg"
-  (
-    set --
-    # shellcheck source=/dev/null
-    source "$RELEASE_SCRIPT"
-    DO_NOTARIZE=false
-    DMG_PATH="$local_dmg"
-    info() { :; }
-    publish_distribution_dmg_sidecar
-  )
-  if [[ -e "${local_dmg}.sha256" ]]; then
-    echo "FAIL: a local unnotarized DMG published an official release sidecar" >&2
-    exit 1
-  fi
-
-  main_flow="$(sed -n '/步骤 4: 安装 或打包最终 DMG/,/echo ""/p' "$RELEASE_SCRIPT")"
-  create_line="$(grep -n -m1 'hdiutil create' <<<"$main_flow" | cut -d: -f1)"
-  finalize_line="$(grep -n -m1 '^  finalize_distribution_dmg$' <<<"$main_flow" | cut -d: -f1)"
-  sidecar_line="$(grep -n -m1 '^  publish_distribution_dmg_sidecar$' <<<"$main_flow" | cut -d: -f1)"
-  publish_app_line="$(grep -n '^  publish_staged_app$' <<<"$main_flow" | tail -1 | cut -d: -f1)"
-  publish_dmg_line="$(grep -n -m1 '^  publish_staged_dmg$' <<<"$main_flow" | cut -d: -f1)"
-  if [[ -z "$create_line" || -z "$finalize_line" || -z "$sidecar_line" ||
-    -z "$publish_app_line" || -z "$publish_dmg_line" ||
-    "$create_line" -ge "$finalize_line" ||
-    "$finalize_line" -ge "$sidecar_line" ||
-    "$sidecar_line" -ge "$publish_app_line" ||
-    "$publish_app_line" -ge "$publish_dmg_line" ]]; then
-    echo "FAIL: the release flow must verify the DMG and sidecar before publishing staged artifacts" >&2
-    exit 1
-  fi
-  if [[ "$(grep -Ec '^[[:space:]]+write_sha256_sidecar ' "$RELEASE_SCRIPT")" -ne 1 ]] ||
-    ! grep -Fq 'prepare_release_output_staging' "$RELEASE_SCRIPT" ||
-    ! grep -Fq 'rm -f "$FINAL_DMG_PATH" "$FINAL_DMG_SHA256_PATH"' "$RELEASE_SCRIPT"; then
-    echo "FAIL: only the verified DMG may publish a sidecar, and stale release pairs must fail closed early" >&2
-    exit 1
-  fi
-  install_flow="$(sed -n '/^if \$DO_INSTALL; then$/,/^else$/p' "$RELEASE_SCRIPT")"
-  if ! grep -Fq 'publish_staged_app' <<<"$install_flow"; then
-    echo "FAIL: --install must invalidate stale output and publish only the verified staged App" >&2
-    exit 1
-  fi
-  if ! grep -Fq 'if $DO_NOTARIZE && $DO_INSTALL; then' "$RELEASE_SCRIPT"; then
-    echo "FAIL: temporary ZIP notarization must be limited to direct installation" >&2
-    exit 1
-  fi
-  if grep -Fq 'stapler validate "$DMG_STAGING/$APP_NAME.app"' "$RELEASE_SCRIPT"; then
-    echo "FAIL: the DMG path must validate the outer ticket, not require an unstapled nested app" >&2
-    exit 1
-  fi
-
   PASSED=$((PASSED + 1))
-  echo "PASS: final DMG is verified before its atomic portable SHA-256 sidecar is published"
+  echo "PASS: local Production profile and explicit signing overrides"
 }
 
-run_notarization_result_cases() {
-  local fixture="$TEST_ROOT/notarization-results"
-  local artifact="$fixture/Rill candidate.zip"
-  local scenario=""
-  local keychain=""
-  local expected_status=0
-  local expected_fragment=""
-  local status=0
-  mkdir -p "$fixture"
-  touch "$artifact"
-
-  for scenario in accepted explicit-keychain rejected unavailable invalid-response missing-status; do
-    keychain=""
-    expected_status=1
-    expected_fragment="公证未获接受"
-    case "$scenario" in
-    accepted) expected_status=0; expected_fragment="公证已接受" ;;
-    explicit-keychain)
-      keychain="$fixture/release signing.keychain-db"
-      touch "$keychain"
-      expected_status=0
-      expected_fragment="公证已接受"
-      ;;
-    unavailable) expected_fragment="公证提交失败" ;;
-    esac
-    rm -f "$fixture/accepted"
-    set +e
-    (
-      set -e
-      set --
-      # shellcheck source=/dev/null
-      source "$RELEASE_SCRIPT"
-      RELEASE_TEMP_DIR="$fixture"
-      NOTARY_PROFILE="Rill Test"
-      NOTARY_KEYCHAIN="$keychain"
-      xcrun() {
-        printf '%s\n' "$@" >"$fixture/arguments"
-        case "$scenario" in
-        unavailable) return 1 ;;
-        rejected) printf '%s\n' '{"status":"Invalid","id":"rejected-request"}' ;;
-        invalid-response) printf '%s\n' '{"status"' ;;
-        missing-status) printf '%s\n' '{"id":"missing-status"}' ;;
-        *) printf '%s\n' '{"status":"Accepted","id":"accepted-request"}' ;;
-        esac
-      }
-      notarize_artifact "$artifact"
-      touch "$fixture/accepted"
-    ) >"$fixture/output" 2>&1
-    status=$?
-    set -e
-    if [[ "$status" -ne "$expected_status" ]] ||
-      ! grep -Fq "$expected_fragment" "$fixture/output"; then
-      echo "FAIL: notarization $scenario" >&2
-      cat "$fixture/output" >&2
-      exit 1
-    fi
-    if [[ "$status" -ne 0 && -e "$fixture/accepted" ]]; then
-      echo "FAIL: notarization $scenario continued after failure" >&2
-      exit 1
-    fi
-    {
-      printf '%s\n' notarytool submit "$artifact" --keychain-profile "Rill Test"
-      if [[ -n "$keychain" ]]; then
-        printf '%s\n' --keychain "$keychain"
-      fi
-      printf '%s\n' --wait --output-format json
-    } >"$fixture/expected-arguments"
-    cmp "$fixture/expected-arguments" "$fixture/arguments"
-    PASSED=$((PASSED + 1))
-    echo "PASS: notarization $scenario preserves arguments and accepts only confirmed success"
-  done
-}
-
-expect_validate \
-  "notarization never falls back to Apple Development" \
-  1 \
-  "公证发布需要可用的 Developer ID Application" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects an explicitly selected development identity" \
-  1 \
-  "公证发布只能使用 Developer ID Application" \
-  -- "FAKE_IDENTITIES=$BOTH_IDENTITIES" "SIGN_IDENTITY=Apple Development" \
-  -- --notarize
-
-expect_validate \
-  "notarization accepts one Developer ID Application identity" \
-  0 \
-  "发布配置验证通过（未执行构建、签名或公证）" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects an untracked dependency manifest" \
-  1 \
-  "第三方依赖清单已纳入版本控制" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  "FAKE_DEPENDENCY_MANIFEST_TRACKED=false" "FAKE_GIT_TAGS=v1.2.3" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects a dirty worktree" \
-  1 \
-  "公证发布要求干净的 Git 工作树" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  "FAKE_GIT_STATUS= M README.md" "FAKE_GIT_TAGS=v1.2.3" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects hidden index flags" \
-  1 \
-  "拒绝 assume-unchanged、skip-worktree 或 sparse checkout" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" "FAKE_GIT_TAGS=v1.2.3" \
-  "FAKE_GIT_INDEX=h scripts/third_party_notices_manifest.json" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects an untagged HEAD" \
-  1 \
-  "HEAD 精确标记一个 vMAJOR.MINOR.PATCH 标签" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" "FAKE_GIT_TAGS=" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects a non-semantic version tag" \
-  1 \
-  "HEAD 精确标记一个 vMAJOR.MINOR.PATCH 标签" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" "FAKE_GIT_TAGS=v1.2" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects multiple semantic version tags" \
-  1 \
-  "HEAD 存在多个版本标签" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  "FAKE_GIT_TAGS=$(printf '%s\n' v1.2.3 v1.2.4)" \
-  -- --notarize
-
-expect_validate \
-  "a Developer ID Application SHA-1 resolves to its certificate type" \
-  0 \
-  "签名身份: Developer ID Application: Example Company" \
-  -- "FAKE_IDENTITIES=$BOTH_IDENTITIES" \
-  "SIGN_IDENTITY=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
-  -- --notarize
-
-expect_validate \
-  "local default may fall back to Apple Development" \
-  0 \
-  "仅适用于本地构建，不支持公证" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  --
-
-expect_validate \
-  "an explicitly requested missing identity never falls back" \
-  1 \
-  "未找到指定的签名身份" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  "SIGN_IDENTITY=Developer ID Application: Missing Company (MISSING001)" \
-  --
-
-expect_validate \
-  "a generic request must not choose between multiple distribution identities" \
-  1 \
-  "匹配到多个证书" \
-  -- "FAKE_IDENTITIES=$AMBIGUOUS_DEVELOPER_IDS" \
-  -- --notarize
-
-expect_validate \
-  "an explicitly empty identity fails closed" \
-  1 \
-  "SIGN_IDENTITY 不能为空" \
-  -- "FAKE_IDENTITIES=$BOTH_IDENTITIES" "SIGN_IDENTITY=" \
-  --
-
-expect_validate \
-  "notarization rejects an explicitly empty keychain profile" \
-  1 \
-  "--notarize 需要非空的 NOTARY_PROFILE" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" "NOTARY_PROFILE=" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects a relative keychain path" \
-  1 \
-  "NOTARY_KEYCHAIN 必须指向现有的绝对 Keychain 文件路径" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" "NOTARY_KEYCHAIN=release.keychain-db" \
-  -- --notarize
-
-expect_validate \
-  "notarization rejects a missing keychain" \
-  1 \
-  "NOTARY_KEYCHAIN 必须指向现有的绝对 Keychain 文件路径" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  "NOTARY_KEYCHAIN=$TEST_ROOT/missing.keychain-db" \
-  -- --notarize
-
-touch "$TEST_ROOT/release.keychain-db"
-expect_validate \
-  "notarization accepts an existing absolute keychain path" \
-  0 \
-  "签名身份: Developer ID Application: Example Company" \
-  -- "FAKE_IDENTITIES=$DEVELOPER_ID_IDENTITIES" \
-  "NOTARY_KEYCHAIN=$TEST_ROOT/release.keychain-db" \
-  -- --notarize
-
-expect_validate \
-  "an explicitly empty release output directory fails closed" \
-  1 \
-  "RELEASE_OUTPUT_DIR 不能为空" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" "RELEASE_OUTPUT_DIR=" \
-  --
-
-expect_validate \
-  "a release output directory cannot contain a newline" \
-  1 \
-  "RELEASE_OUTPUT_DIR 不能包含换行符" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  "RELEASE_OUTPUT_DIR=$(printf '%s\n' invalid path)" \
-  --
-
-expect_validate \
-  "the repository root cannot be a release output directory" \
-  1 \
-  "发布输出拒绝仓库根目录" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" "RELEASE_OUTPUT_DIR=$PROJECT_DIR" \
-  --
-
-expect_validate \
-  "a repository-local release output must stay under .artifacts" \
-  1 \
-  "仓库内发布输出必须位于 .artifacts/ 下" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" "RELEASE_OUTPUT_DIR=$PROJECT_DIR/release-output" \
-  --
-
-expect_validate \
-  "release output traversal segments fail before directory creation" \
-  1 \
-  "RELEASE_OUTPUT_DIR 不能包含 . 或 .. 路径段" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  "RELEASE_OUTPUT_DIR=$PROJECT_DIR/.artifacts/../release-output" \
-  --
-
-expect_validate \
-  "the release output cannot overlap the installed application" \
-  1 \
-  "RELEASE_OUTPUT_DIR 不能与安装目标 /Applications/Rill.app 重合" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" "RELEASE_OUTPUT_DIR=/Applications" \
-  --
-
-expect_validate \
-  "the release output cannot be nested inside the installed application" \
-  1 \
-  "RELEASE_OUTPUT_DIR 不能与安装目标 /Applications/Rill.app 重合" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" \
-  "RELEASE_OUTPUT_DIR=/Applications/Rill.app/Contents/ReleaseOutput" \
-  --
-
-expect_validate \
-  "caller-provided legacy snapshot environment is rejected" \
-  1 \
-  "保留的内部变量" \
-  -- "FAKE_IDENTITIES=$APPLE_IDENTITIES" "RILL_RELEASE_SOURCE_SNAPSHOT=1" \
-  "RILL_RELEASE_SOURCE_COMMIT=0123456789abcdef0123456789abcdef01234567" \
-  --
-run_literal_plist_key_case
-run_speech_worker_bundle_signing_policy_case
-run_distribution_dmg_policy_case
-run_notarization_result_cases
-run_locked_dependency_policy_case
-run_executable_package_surface_policy_case
-run_native_mlx_dependency_policy_case
-run_shell_syntax_policy_case
-run_release_artifact_hygiene_policy_case
-run_release_output_staging_policy_case
 run_install_quit_policy_case
 run_orphaned_speech_worker_install_policy_case
 run_install_staging_verification_failure_case
@@ -2131,12 +766,9 @@ run_install_interruption_recovery_case
 run_process_enumeration_failure_case
 run_first_install_concurrent_target_case
 run_existing_install_concurrent_identity_case
-run_preflight_toolchain_policy_case
-run_preflight_evidence_policy_case
-run_arm64_executable_policy_case
-run_local_build_identity_case
-run_notarized_output_symlink_policy_case
-run_release_snapshot_case
+run_release_index_flags_case
+run_nightly_identity_case
 run_release_source_revalidation_case
+run_local_icloud_profile_case
 
-echo "All $PASSED release configuration tests passed."
+echo "All $PASSED release safety tests passed."

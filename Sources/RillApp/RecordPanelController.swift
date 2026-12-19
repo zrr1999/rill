@@ -183,10 +183,17 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   private static let autoHideSuppressionInterval: Duration = .milliseconds(200)
   private static let focusRestoreSettleInterval: Duration = .milliseconds(80)
 
-  private var panel: NSPanel?
-  private var pageContent: FloatingRecordContent?
-  private var capsulePanel: NSPanel?
-  private weak var capsuleModel: AppModel?
+  private enum Page {
+    case records(FloatingRecordContent)
+    case launcher(LauncherModel)
+  }
+
+  private var panel: FloatingRecordPanel?
+  private var page: Page?
+  private var launcher: LauncherModel? {
+    if case .launcher(let model) = page { model } else { nil }
+  }
+  private var launchTask: Task<Void, Never>?
   let presentation = RecordPanelPresentation()
   private weak var appModel: AppModel? {
     didSet {
@@ -198,19 +205,6 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   private var editingActivity: (Bool) -> Void = { _ in }
   private weak var draftsResponder: NSResponder?
   private var focusModeTask: Task<Void, Never>?
-  private var lastCollectionPreferences = (voice: false, clipboard: false)
-  private var presentCollectionPanel: (() -> Void)?
-  private let frameAutosaveName: String?
-  private lazy var hover = RecordPanelHoverController(
-    frames: { [weak self] in
-      guard let self, let capsule = self.capsulePanel, capsule.isVisible else { return nil }
-      return (capsule.frame, self.panel?.isVisible == true ? self.panel?.frame : nil)
-    },
-    canCollapse: { [weak self] in self?.canHoverCollapse == true },
-    expand: { [weak self] in self?.expand(activate: false) },
-    collapse: { [weak self] in self?.collapse() },
-    pointerLocation: { [weak self] in self?.pointerLocationProvider() ?? .zero }
-  )
 
   func configureDrafts(
     model: AppModel, output: BufferOutputController,
@@ -224,15 +218,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     model.recordWorkspace.buffers.editor.sendAction = { [weak self] id in
       guard let self else { return }
       let captured = self.draftTarget
-      self.collapse()
-      self.editingActivity(false)
-      output.output(id, capturedTarget: captured)
+      self.hidePanel(
+        restorePreviousApplication: false,
+        onHidden: { output.output(id, capturedTarget: captured) })
     }
-  }
-
-  func startCollectionObservation(present: @escaping () -> Void) {
-    presentCollectionPanel = present
-    observeCollectionPreferences()
   }
 
   private func observeLanguage() {
@@ -242,33 +231,15 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in self?.observeLanguage() }
     }
-    panel?.title = L10n.quickRecord(.title, language: language)
+    panel?.title = panelTitle(language)
   }
 
-  private func observeCollectionPreferences() {
-    guard !hasBegunShutdown, let model = appModel else { return }
-    let preferences = withObservationTracking {
-      let settings = model.settings
-      return (
-        loading: settings.isLoading,
-        voice: settings.builtinPushToTalkOutputMode == .saveToVoiceGroup,
-        clipboard: settings.systemClipboardCaptureEnabled
-      )
-    } onChange: { [weak self] in
-      Task { @MainActor [weak self] in self?.observeCollectionPreferences() }
-    }
-    guard !preferences.loading else { return }
-    let newlyEnabled =
-      (preferences.voice && !lastCollectionPreferences.voice)
-      || (preferences.clipboard && !lastCollectionPreferences.clipboard)
-    lastCollectionPreferences = (preferences.voice, preferences.clipboard)
-    if newlyEnabled, !isVisible {
-      presentCollectionPanel?()
-      collapse()
-    }
+  private func panelTitle(_ language: AppLanguage) -> String {
+    launcher == nil ? L10n.quickRecord(.title, language: language) : L10n.launcher(.title, language: language)
   }
 
   private func beginEditingVisit() {
+    guard launcher == nil else { return }
     guard let model = appModel else { return }
     rememberPreviousApplication()
     draftTarget = draftTextOutput.captureDraftTarget()
@@ -278,56 +249,24 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     updatePasteTargetPresentation()
   }
 
-  func selectMode(_ mode: RecordPanelPresentation.Mode, activate: Bool = true) {
-    guard let panel, !hasMarkedText else { return }
+  func selectMode(_ mode: RecordPanelPresentation.Mode) {
+    guard launcher == nil, let panel, !hasMarkedText else { return }
     if presentation.mode == .drafts { draftsResponder = panel.firstResponder }
     panel.makeFirstResponder(nil)
     presentation.mode = mode
     if mode == .drafts, appModel?.recordWorkspace.buffers.editor.isVisible != true {
       appModel?.recordWorkspace.buffers.editor.open()
     }
-    if presentation.isCollapsed {
-      expand(activate: activate)
-    } else if activate {
-      panel.makeKey()
-      focusMode()
-    }
+    panel.makeKey()
+    focusMode()
     editingActivity(panel.isKeyWindow && mode == .drafts)
   }
 
-  func collapse() {
-    guard let panel, !presentation.isCollapsed, !hasMarkedText, panel.attachedSheet == nil else { return }
-    focusModeTask?.cancel()
-    if presentation.mode == .drafts { draftsResponder = panel.firstResponder }
-    panel.makeFirstResponder(nil)
-    presentation.isCollapsed = true
-    presentation.isPinned = false
-    (panel as? FloatingRecordPanel)?.permitsKey = false
-    panel.orderOut(nil)
-    capsulePanel?.orderFrontRegardless()
-    hover.suppressUntilExit()
-    editingActivity(false)
-  }
-
-  func expand(activate: Bool = true) {
-    guard let panel, presentation.isCollapsed, !hasBegunShutdown else { return }
-    present(panel, activate: activate)
-  }
-
-  private func finishEditing() {
-    guard !hasMarkedText else { return }
-    focusModeTask?.cancel()
-    panel?.makeFirstResponder(nil)
-    panel?.resignKey()
-    editingActivity(false)
-    hover.refresh()
-  }
-
-  private var canHoverCollapse: Bool {
+  private var canAutoHide: Bool {
     RecordPanelModalPolicy.shouldAutoHide(
       isVisible: panel?.isVisible == true,
       hasAttachedSheet: panel?.attachedSheet != nil,
-      isSuppressed: presentation.isPinned || panel?.isKeyWindow == true || hasMarkedText
+      isSuppressed: panel?.isKeyWindow == true || hasMarkedText
         || quickPanelModel?.cleanup.isWorking == true
         || panel?.childWindows?.contains(where: \.isVisible) == true
     )
@@ -344,9 +283,13 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       await withCheckedContinuation { continuation in
         RunLoop.main.perform(inModes: [.default]) { continuation.resume() }
       }
-      guard let self, !Task.isCancelled, !self.presentation.isCollapsed,
+      guard let self, !Task.isCancelled,
         let panel = self.panel, panel.isVisible
       else { return }
+      if self.launcher != nil {
+        if let field = self.findView(in: panel.contentView, identifier: "launcher.search") { panel.makeFirstResponder(field) }
+        return
+      }
       let previous = self.presentation.mode == .drafts ? self.draftsResponder : nil
       if let view = previous as? NSView, view.window === panel {
         panel.makeFirstResponder(view)
@@ -373,20 +316,18 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   private let pasteTaskOwner = RecordPanelPasteTaskOwner()
   private var panelTransitionGeneration: UInt64 = 0
   private var panelHideTask: Task<Void, Never>?
+  private var pendingComparisonResume: (@MainActor () -> Void)?
   private var retiringSessionTasks: [UUID: Task<Void, Never>] = [:]
   private var hasBegunShutdown = false
   private var autoHideSuppressedUntil = ContinuousClock.now
   private let pasteTargetProvider: (@MainActor () -> FocusedApplicationTargetIdentity?)?
   private let pasteTargetRestorer: (@MainActor (FocusedApplicationTargetIdentity) async -> Bool)?
   private let reduceMotionProvider: @MainActor () -> Bool
-  private let pointerLocationProvider: @MainActor () -> NSPoint
 
   override init() {
-    frameAutosaveName = "RillRecordCapsule"
     pasteTargetProvider = nil
     pasteTargetRestorer = nil
     reduceMotionProvider = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    pointerLocationProvider = { NSEvent.mouseLocation }
     super.init()
     NSWorkspace.shared.notificationCenter.addObserver(
       self,
@@ -406,18 +347,16 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     pasteTargetRestorer: @escaping @MainActor (FocusedApplicationTargetIdentity) async -> Bool,
     reduceMotionProvider: @escaping @MainActor () -> Bool = {
       NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    },
-    pointerLocationProvider: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation }
+    }
   ) {
-    frameAutosaveName = nil
     self.pasteTargetProvider = pasteTargetProvider
     self.pasteTargetRestorer = pasteTargetRestorer
     self.reduceMotionProvider = reduceMotionProvider
-    self.pointerLocationProvider = pointerLocationProvider
     super.init()
   }
 
   deinit {
+    launchTask?.cancel()
     focusModeTask?.cancel()
     panelHideTask?.cancel()
     pendingFocusHideTask?.cancel()
@@ -425,63 +364,45 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     NSWorkspace.shared.notificationCenter.removeObserver(self)
   }
 
-  var isVisible: Bool { panel?.isVisible == true || capsulePanel?.isVisible == true }
+  var isVisible: Bool { panel?.isVisible == true }
   var isKey: Bool { panel?.isKeyWindow == true }
   var isShutdown: Bool { hasBegunShutdown }
 
   /// Digit-key hook wired to the panel while it is shown; resolves a
   /// zero-based visible record index to a delivery through the same target
   /// locking path as the Insert button. Exposed for tests.
-  private(set) var digitSelectionHandler: ((Int) -> Bool)?
-  private(set) var quickPanelModel: RecordQuickPanelModel?
+  var digitSelectionHandler: ((Int) -> Bool)? { quickPanelModel == nil ? nil : panel?.onDigitPressed }
+  var quickPanelModel: RecordQuickPanelModel? {
+    if case .records(let content) = page { content.session } else { nil }
+  }
 
   func show(
     model: AppModel,
-    mode: RecordPanelPresentation.Mode = .collections,
+    mode: RecordPanelPresentation.Mode? = nil,
     toggle: Bool = true,
-    activate: Bool = true,
     deliverSelection: @escaping @Sendable (RecordReuseSubject, FocusedApplicationTargetIdentity) async -> RecordReuseOutcome,
     copySelection: @escaping @Sendable (RecordReuseSubject) async -> RecordReuseOutcome = { _ in .blocked },
     onDeliveryAbort: @escaping @Sendable () async -> Void,
     restoring comparison: RecordComparisonReturn? = nil
   ) {
     guard !hasBegunShutdown else { return }
-    if activate { model.discardComparisonReturn() }
-    if isVisible {
-      // Output status is visible in either mode. Keep ongoing input in place.
-      if !activate { return }
+    let mode = mode ?? presentation.mode
+    if isVisible, quickPanelModel != nil, panelHideTask == nil {
       if let comparison { quickPanelModel?.restoreComparison(comparison) }
-      if toggle && presentation.mode == mode && !presentation.isCollapsed {
+      if toggle && presentation.mode == mode {
         handleEscape()
-      } else if presentation.isCollapsed {
-        selectMode(mode, activate: activate)
       } else {
-        selectMode(mode, activate: activate)
-        if activate {
-          panel?.makeKey()
-          focusMode()
-        }
+        selectMode(mode)
       }
       return
     }
-    appModel = model
+    guard prepareNewPage(model: model) else { return }
     presentation.mode = mode
-    presentation.isCollapsed = false
     rememberPreviousApplication()
     if mode == .drafts { model.recordWorkspace.buffers.editor.open() }
-    if let previousSession = quickPanelModel {
-      previousSession.stop()
-      let id = UUID()
-      retiringSessionTasks[id] = Task { [weak self] in
-        await previousSession.shutdown()
-        self?.retiringSessionTasks[id] = nil
-      }
-    }
     let session = model.recordWorkspace.makeQuickPanelModel()
     session.start(sourceBundleIdentifier: previousApplication?.bundleIdentifier)
     if let comparison { session.restoreComparison(comparison) }
-    quickPanelModel = session
-    updatePasteTargetPresentation()
     let useSelectedRecord: @MainActor @Sendable (RecordReuseSubject) -> Void = { [weak self] subject in
       self?.useSelectedItem { [weak self] target in
         let result = await deliverSelection(subject, target)
@@ -492,13 +413,12 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       }
     }
     let digitSelection: (Int) -> Bool = { [weak self] index in
-      guard self?.presentation.mode == .collections, self?.presentation.isCollapsed == false,
+      guard self?.quickPanelModel === session, self?.presentation.mode == .collections, self?.isVisible == true,
         let subject = session.subject(at: index)
       else { return false }
       useSelectedRecord(subject)
       return true
     }
-    digitSelectionHandler = digitSelection
     let copyRecord: (RecordReuseSubject) -> Void = { [weak self] subject in
       guard let self,
         let reservation = self.pasteTaskOwner.reserve(
@@ -522,7 +442,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     }
     let content: FloatingRecordContent
     let replacesPage: Bool
-    if let previous = pageContent, previous.model === model {
+    if case .records(let previous) = page, previous.model === model {
       previous.session = session
       previous.deliverSelection = useSelectedRecord
       previous.copySelection = copyRecord
@@ -533,9 +453,10 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       content = FloatingRecordContent(
         model: model, session: session, deliverSelection: useSelectedRecord,
         copySelection: copyRecord, onConfigureJev: configureJev)
-      pageContent = content
       replacesPage = true
     }
+    page = .records(content)
+    updatePasteTargetPresentation()
     let hostingController: FloatingRecordHostingController<FloatingRecordView>
     if let existing = panel?.contentViewController as? FloatingRecordHostingController<FloatingRecordView>, !replacesPage {
       hostingController = existing
@@ -543,8 +464,8 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       let rootView = FloatingRecordView(
         content: content, presentation: presentation,
         onModeChange: { [weak self] in self?.selectMode($0) },
-        onFinishEditing: { [weak self] in self?.finishEditing() },
-        onInteractionChange: { [weak self] in self?.hover.refresh() },
+        onFinishEditing: { [weak self] in self?.dismiss() },
+        onInteractionChange: { [weak self] in self?.scheduleHideOnFocusLoss() },
         onShowRecord: { [weak self] in self?.hidePanel(restorePreviousApplication: false) },
         onClose: { [weak self] in self?.handleEscape() })
       if let existing = panel?.contentViewController as? FloatingRecordHostingController<FloatingRecordView> {
@@ -554,34 +475,106 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
         hostingController = FloatingRecordHostingController(rootView: rootView)
       }
     }
-    prepareCapsule(model: model)
+    showPage(hostingController, language: model.settings.language, digitSelection: digitSelection)
+  }
 
-    if let panel {
-      panel.title = L10n.quickRecord(.title, language: model.settings.language)
-      (panel as? FloatingRecordPanel)?.onDigitPressed = digitSelection
-      if panel.contentViewController !== hostingController { panel.contentViewController = hostingController }
-      if panel.isVisible {
-        dismiss()
-        return
+  // A switch is a new visit. Never replace a sheet, a marked input composition
+  // or an in-flight cleanup. The record editor's mode survives the switch.
+  private func prepareNewPage(model: AppModel) -> Bool {
+    guard !hasMarkedText, panel?.attachedSheet == nil, quickPanelModel?.cleanup.isWorking != true else { return false }
+    if isVisible {
+      panel?.makeFirstResponder(nil)
+      panel?.orderOut(nil)
+      if quickPanelModel != nil {
+        appModel?.recordWorkspace.buffers.editor.close()
+        editingActivity(false)
       }
-      if activate { present(panel) } else { showCapsule() }
+    }
+    if let session = quickPanelModel {
+      session.stop()
+      let id = UUID()
+      retiringSessionTasks[id] = Task { [weak self] in
+        await session.shutdown()
+        self?.retiringSessionTasks[id] = nil
+      }
+    }
+    launcher?.stop()
+    pendingComparisonResume = nil
+    model.discardComparisonReturn()
+    appModel = model
+    return true
+  }
+
+  func showLauncher(model: AppModel) {
+    guard !hasBegunShutdown else { return }
+    if launcher != nil, isVisible, panelHideTask == nil {
+      dismiss()
       return
     }
+    // A pending Send still owns the dismissal and its captured output target.
+    guard appModel?.recordWorkspace.buffers.editor.isBusy != true, prepareNewPage(model: model) else { return }
+    let launcher = model.launcher
+    page = .launcher(launcher)
+    launcher.start()
+    let content = LauncherPanelView(
+      model: model, onSubmit: { [weak self] in self?.submitLauncher($0) },
+      onCancel: { [weak self] in self?.handleEscape() })
+    showPage(FloatingRecordHostingController(rootView: content), language: model.settings.language) { [weak self] index in
+      guard let self, let command = self.launcher?.command(at: index) else { return false }
+      self.submitLauncher(command)
+      return true
+    }
+  }
 
+  private func submitLauncher(_ command: LauncherCommand) {
+    guard let launcher, isVisible, !hasMarkedText, panelHideTask == nil, !hasBegunShutdown else { return }
+    hidePanel(restorePreviousApplication: false) { [weak self] in
+      guard let self else { return }
+      self.launchTask = Task { [weak self] in
+        do {
+          try await launcher.execute(command)
+        } catch is CancellationError {
+          return
+        } catch {
+          guard !Task.isCancelled, let self, !self.hasBegunShutdown, let model = self.appModel else { return }
+          self.showLauncher(model: model)
+          launcher.reportFailure()
+        }
+      }
+    }
+  }
+
+  private func showPage(_ host: NSViewController, language: AppLanguage, digitSelection: @escaping (Int) -> Bool) {
+    let panel = panel ?? makePanel()
+    self.panel = panel
+    panel.title = panelTitle(language)
+    panel.identifier = NSUserInterfaceItemIdentifier(launcher == nil ? "record-panel.page" : "launcher.page")
+    panel.onDigitPressed = digitSelection
+    panel.onCommand = { [weak self] key in
+      guard let launcher = self?.launcher, key == "k" else { return false }
+      launcher.toggleActions()
+      return true
+    }
+    if panel.contentViewController !== host {
+      panel.contentViewController = host
+      panel.setContentSize(Self.defaultPanelSize)
+      panel.contentView?.wantsLayer = true
+      panel.contentView?.layer?.cornerRadius = RecordPanelAppearance.cornerRadius
+      panel.contentView?.layer?.masksToBounds = true
+    }
+    present(panel)
+  }
+
+  private func makePanel() -> FloatingRecordPanel {
     let panel = FloatingRecordPanel(
       contentRect: NSRect(origin: .zero, size: Self.defaultPanelSize),
       styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
-    panel.title = L10n.quickRecord(.title, language: model.settings.language)
-    panel.identifier = NSUserInterfaceItemIdentifier("record-panel.page")
     panel.delegate = self
     panel.onEscapePressed = { [weak self] in self?.handleEscape() }
     panel.onWillBecomeKey = { [weak self] in self?.beginEditingVisit() }
-    panel.onDigitPressed = digitSelection
-    panel.contentViewController = hostingController
-    panel.setContentSize(Self.defaultPanelSize)
     panel.isFloatingPanel = true
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
@@ -594,26 +587,38 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
-    panel.contentView?.wantsLayer = true
-    panel.contentView?.layer?.cornerRadius = RecordPanelAppearance.cornerRadius
-    panel.contentView?.layer?.masksToBounds = true
-    self.panel = panel
-    if activate { present(panel) } else { showCapsule() }
+    return panel
   }
 
   func prepareForSettings(model: AppModel, resume: @escaping @MainActor (RecordComparisonReturn) -> Void) {
+    pendingComparisonResume = nil
     if let context = quickPanelModel?.comparisonReturnContext() {
-      model.offerComparisonReturn(context, resume: resume)
+      model.offerComparisonReturn(context) { [weak self] context in
+        guard let self, !self.hasBegunShutdown else { return }
+        self.pendingComparisonResume = { resume(context) }
+        self.resumeComparisonIfReady()
+      }
     } else {
       model.discardComparisonReturn()
     }
     hidePanel(restorePreviousApplication: false)
   }
 
-  private func handleReuseOutcome(_ result: RecordReuseOutcome, session: RecordQuickPanelModel) {
+  private func resumeComparisonIfReady() {
+    guard !hasBegunShutdown, !isVisible, panelHideTask == nil, panel?.attachedSheet == nil,
+      let resume = pendingComparisonResume
+    else { return }
+    pendingComparisonResume = nil
+    resume()
+  }
+
+  func handleReuseOutcome(_ result: RecordReuseOutcome, session: RecordQuickPanelModel) {
     guard !hasBegunShutdown, session === quickPanelModel else { return }
     session.report(result)
-    if result != .delivered && result != .copied, let panel, !panel.isVisible {
+    if result != .delivered && result != .copied,
+      pendingComparisonResume == nil, appModel?.comparisonReturn == nil,
+      let panel, !panel.isVisible
+    {
       session.resume()
       if !session.isPreviewVisible { session.togglePreview() }
       present(panel)
@@ -622,7 +627,8 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
 
   func dismiss() {
     guard !hasMarkedText else { return }
-    hidePanel(restorePreviousApplication: !presentation.isCollapsed)
+    pendingComparisonResume = nil
+    hidePanel(restorePreviousApplication: launcher == nil)
   }
 
   private func handleEscape() {
@@ -634,7 +640,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       guard let attachedSheet = panel.attachedSheet else { return }
       panel.endSheet(attachedSheet, returnCode: .cancel)
     case .panel:
-      if !presentation.isCollapsed { collapse() } else { dismiss() }
+      if launcher?.dismissActions() != true { dismiss() }
     }
   }
 
@@ -679,8 +685,9 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       return
     }
     hasBegunShutdown = true
-    hover.stop()
-    presentCollectionPanel = nil
+    launchTask?.cancel()
+    launcher?.stop()
+    pendingComparisonResume = nil
     focusModeTask?.cancel()
     appModel?.recordWorkspace.buffers.editor.close()
     editingActivity(false)
@@ -695,7 +702,6 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     pendingFocusRestoreTask?.cancel()
     pendingFocusRestoreTask = nil
     panel?.orderOut(nil)
-    capsulePanel?.orderOut(nil)
     panel?.alphaValue = 1
     await pasteTaskOwner.shutdown()
   }
@@ -760,8 +766,9 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   }
 
   private func updatePasteTargetPresentation() {
+    guard let quickPanelModel else { return }
     let target = lockPasteTarget()
-    quickPanelModel?.pasteTargetName = target?.application?.localizedName ?? target?.identity.bundleIdentifier
+    quickPanelModel.pasteTargetName = target?.application?.localizedName ?? target?.identity.bundleIdentifier
   }
 
   private func rememberPreviousApplication() {
@@ -793,15 +800,14 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     return recentExternalApplication
   }
 
-  private func present(_ panel: NSPanel, activate: Bool = true) {
-    guard !hasBegunShutdown, let capsule = capsulePanel else { return }
+  private func present(_ panel: NSPanel) {
+    guard !hasBegunShutdown else { return }
+    launchTask?.cancel()
+    launchTask = nil
     panelHideTask?.cancel()
     panelHideTask = nil
-    (panel as? FloatingRecordPanel)?.permitsKey = true
-    presentation.isCollapsed = false
-    capsule.orderFrontRegardless()
-    if let screen = screen(containing: capsule.frame) {
-      let frame = RecordPanelPlacement.pageFrame(beside: capsule.frame, in: screen.visibleFrame)
+    if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+      let frame = RecordPanelPlacement.pageFrame(in: screen.visibleFrame)
       if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
     pasteTaskOwner.abortReservations()
@@ -810,21 +816,17 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     pendingFocusRestoreTask?.cancel()
     pendingFocusRestoreTask = nil
     suppressAutoHide()
-    defer {
-      if activate { focusMode() }
-      hover.start()
-      hover.refresh()
-    }
+    defer { focusMode() }
     // Reduce Motion: skip the entrance fade and show the panel directly.
     if reduceMotionProvider() {
       panel.alphaValue = 1
       panel.orderFrontRegardless()
-      if activate { panel.makeKey() }
+      panel.makeKey()
       return
     }
     panel.alphaValue = 0
     panel.orderFrontRegardless()
-    if activate { panel.makeKey() }
+    panel.makeKey()
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.10
       context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -832,98 +834,26 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     }
   }
 
-  private func prepareCapsule(model: AppModel) {
-    guard capsulePanel == nil || capsuleModel !== model else { return }
-    capsuleModel = model
-    let rootView = RecordPanelCapsuleView(
-      model: model,
-      onExpand: { [weak self] in
-        guard let self else { return }
-        self.selectMode(self.presentation.mode)
-      },
-      onClose: { [weak self] in self?.dismiss() },
-      onDrag: { [weak self] in self?.moveFloatingPanels(by: $0) },
-      onDragActivity: { [weak self] in self?.hover.setDragging($0) }
-    )
-    if let capsulePanel {
-      (capsulePanel.contentViewController as? FloatingRecordHostingController<RecordPanelCapsuleView>)?.replaceRootView(rootView)
-      return
-    }
-    let hosting = FloatingRecordHostingController(rootView: rootView)
-    let capsule = RecordCapsulePanel(
-      contentRect: NSRect(origin: .zero, size: RecordPanelPlacement.capsuleSize),
-      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    capsule.identifier = NSUserInterfaceItemIdentifier("record-panel.capsule")
-    capsule.delegate = self
-    capsule.contentViewController = hosting
-    capsule.isFloatingPanel = true
-    capsule.hidesOnDeactivate = false
-    capsule.isReleasedWhenClosed = false
-    capsule.level = .floating
-    capsule.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-    capsule.isOpaque = false
-    capsule.backgroundColor = .clear
-    capsule.hasShadow = true
-    capsule.acceptsMouseMovedEvents = true
-    if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
-      capsule.setFrameOrigin(
-        NSPoint(
-          x: screen.visibleFrame.midX - RecordPanelPlacement.capsuleSize.width / 2,
-          y: screen.visibleFrame.maxY - 120))
-    }
-    if let frameAutosaveName { capsule.setFrameUsingName(frameAutosaveName) }
-    capsule.setContentSize(RecordPanelPlacement.capsuleSize)
-    if let screen = screen(containing: capsule.frame) {
-      let placement = RecordPanelPlacement.movingFrames(.zero, capsule: capsule.frame, page: nil, in: screen.visibleFrame)
-      capsule.setFrameOrigin(placement.capsule.origin)
-    }
-    capsulePanel = capsule
-  }
-
-  private func showCapsule() {
-    presentation.isCollapsed = true
-    (panel as? FloatingRecordPanel)?.permitsKey = false
-    panel?.orderOut(nil)
-    capsulePanel?.orderFrontRegardless()
-    hover.start()
-  }
-
-  func moveFloatingPanels(by delta: NSPoint) {
-    guard let capsule = capsulePanel, !hasMarkedText, panel?.attachedSheet == nil,
-      let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-        ?? screen(containing: capsule.frame)
-    else { return }
-    let pageFrame = panel?.isVisible == true ? panel?.frame : nil
-    let placement = RecordPanelPlacement.movingFrames(delta, capsule: capsule.frame, page: pageFrame, in: screen.visibleFrame)
-    capsule.setFrameOrigin(placement.capsule.origin)
-    if let pageFrame = placement.page {
-      panel?.setFrame(pageFrame, display: true)
-    }
-  }
-
-  private func screen(containing frame: NSRect) -> NSScreen? {
-    NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }
-      ?? NSScreen.main ?? NSScreen.screens.first
-  }
-
   private func hidePanel(
     restorePreviousApplication: Bool,
     onHidden: (@MainActor () -> Void)? = nil,
     onInvalidated: (@MainActor () -> Void)? = nil
   ) {
-    hover.stop()
     focusModeTask?.cancel()
     panel?.makeFirstResponder(nil)
-    appModel?.recordWorkspace.buffers.editor.close()
-    editingActivity(false)
-    quickPanelModel?.stop()
+    if let launcher {
+      launcher.stop()
+    } else {
+      appModel?.recordWorkspace.buffers.editor.close()
+      editingActivity(false)
+      quickPanelModel?.stop()
+    }
     if onHidden == nil, onInvalidated == nil {
       pasteTaskOwner.abortReservations()
     }
     pendingFocusHideTask?.cancel()
     pendingFocusHideTask = nil
     guard let panel, panel.isVisible else {
-      capsulePanel?.orderOut(nil)
       onHidden?()
       return
     }
@@ -932,6 +862,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     let previousApp = restorePreviousApplication ? previousApplication ?? fallbackExternalApplication : nil
     // Reduce Motion: skip the exit fade and hide the panel directly.
     panelHideTask?.cancel()
+    panelHideTask = nil
     guard !reduceMotionProvider() else {
       finishHide(
         transitionGeneration: transitionGeneration,
@@ -961,6 +892,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
         transitionGeneration: transitionGeneration, previousApp: previousApp,
         onHidden: onHidden, onInvalidated: onInvalidated)
       if self.panelTransitionGeneration == transitionGeneration { self.panelHideTask = nil }
+      self.resumeComparisonIfReady()
     }
   }
 
@@ -978,7 +910,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     }
     panel?.orderOut(nil)
     panel?.alphaValue = 1
-    capsulePanel?.orderOut(nil)
+    resumeComparisonIfReady()
     guard previousApp != nil else {
       onHidden?()
       return
@@ -1045,16 +977,16 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
 
   func windowDidBecomeKey(_ notification: Notification) {
     pendingFocusHideTask?.cancel()
-    editingActivity(presentation.mode == .drafts && !presentation.isCollapsed)
-    hover.refresh()
+    editingActivity(launcher == nil && presentation.mode == .drafts)
   }
 
-  func windowDidMove(_ notification: Notification) {
-    guard notification.object as? NSWindow === capsulePanel, let frameAutosaveName else { return }
-    capsulePanel?.saveFrame(usingName: frameAutosaveName)
+  func windowDidEndSheet(_ notification: Notification) {
+    if pendingComparisonResume != nil {
+      resumeComparisonIfReady()
+    } else {
+      scheduleHideOnFocusLoss()
+    }
   }
-
-  func windowDidEndSheet(_ notification: Notification) { hover.refresh() }
 
   func windowDidResignKey(_ notification: Notification) {
     editingActivity(false)
@@ -1066,6 +998,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
   }
 
   private func scheduleHideOnFocusLoss() {
+    guard panelHideTask == nil else { return }
     pendingFocusHideTask?.cancel()
     // A focus loss during presentation still needs a decision when the
     // suppression ends; dropping it leaves a visible panel that cannot type.
@@ -1075,23 +1008,20 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
         return
       }
       guard let self, !self.hasBegunShutdown, self.panel?.isKeyWindow != true else { return }
-      self.hover.refresh()
+      if self.panelHideTask == nil, self.canAutoHide {
+        self.hidePanel(restorePreviousApplication: false)
+      }
     }
   }
 }
 
-private final class RecordCapsulePanel: NSPanel {
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
-}
-
 private final class FloatingRecordPanel: NSPanel {
-  var permitsKey = true
   var onWillBecomeKey: (() -> Void)?
   var onEscapePressed: (() -> Void)?
+  var onCommand: ((String) -> Bool)?
   var onDigitPressed: ((Int) -> Bool)?
 
-  override var canBecomeKey: Bool { permitsKey }
+  override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 
   override func becomeKey() {
@@ -1100,6 +1030,12 @@ private final class FloatingRecordPanel: NSPanel {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if attachedSheet == nil, (firstResponder as? NSTextView)?.hasMarkedText() != true,
+      event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+      let key = event.charactersIgnoringModifiers, !event.isARepeat, onCommand?(key) == true
+    {
+      return true
+    }
     if handleDigitShortcut(event) { return true }
     return super.performKeyEquivalent(with: event)
   }
@@ -1189,10 +1125,11 @@ private struct FloatingRecordView: View {
     UnifiedRecordPanelView(
       presentation: presentation, model: content.model,
       onModeChange: onModeChange, onFinishEditing: onFinishEditing,
-      onInteractionChange: onInteractionChange
+      onInteractionChange: onInteractionChange, onClose: onClose
     ) {
       FloatingRecordCollectionsView(content: content, onShowRecord: onShowRecord, onClose: onClose)
     }
+    .onChange(of: content.session.cleanup.isWorking) { _, _ in onInteractionChange() }
     .environment(\.locale, content.model.settings.language.formattingLocale)
     .clipShape(RoundedRectangle(cornerRadius: RecordPanelAppearance.cornerRadius, style: .continuous))
   }
@@ -1212,15 +1149,16 @@ private struct FloatingRecordCollectionsView: View {
       onShowRecord: { id in
         Task { await model.showRecord(id) }
         onShowRecord()
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         openWindow(id: "main")
       }, onClose: onClose,
       onConfigureJev: { request in
         content.onConfigureJev()
         model.showSettings(request.section, item: request.item)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         openWindow(id: "main")
       }
     )
+    .id(ObjectIdentifier(content.session))
   }
 }

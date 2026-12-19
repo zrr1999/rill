@@ -5,6 +5,13 @@ import RillCore
 extension SettingsView {
   var localDataAndRetentionSection: some View {
     settingsDisclosure(.storage) {
+      if let sync = model.iCloudSync {
+        ICloudSyncSettingsView(model: sync, language: model.settings.language)
+        if sync.enabled.contains(.rime) {
+          InputMethodUpdateButton(model: model) { model.showSettings(.inputMethod) }
+        }
+        Divider()
+      }
       Picker(
         L10n.historySettingsText(.recordRetention, language: model.settings.language),
         selection: Binding(
@@ -47,6 +54,13 @@ extension SettingsView {
           || model.voice.isUpdatingFailedAudioRecovery
           || !model.voice.retryingFailedAudioRecoveryIDs.isEmpty
       )
+
+      if let warning = model.voice.failedAudioRecoverySettingWarning {
+        Label(warning, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
+          .font(.caption)
+          .foregroundStyle(.orange)
+          .accessibilityIdentifier("settings.failed-audio.invalid-stored-value")
+      }
 
       Text(
         L10n.string(

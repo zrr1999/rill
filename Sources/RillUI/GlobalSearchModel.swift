@@ -19,7 +19,18 @@ final class GlobalSearchModel {
   private var loadedRecordLimit = 0
   private var activeRequest: GlobalHistorySearchTaskIdentity?
 
+  // Query and selection changes reuse the current presentation's localized navigation entries.
+  @ObservationIgnored private var navigation: (language: AppLanguage, workflows: [WorkflowDefinition], results: [GlobalSearchResult])?
+
+  func navigationResults(language: AppLanguage, workflows: [WorkflowDefinition]) -> [GlobalSearchResult] {
+    if let navigation, navigation.language == language, navigation.workflows == workflows { return navigation.results }
+    let results = GlobalSearchIndex.makeStaticResults(language: language, workflows: workflows)
+    navigation = (language, workflows, results)
+    return results
+  }
+
   func reset() {
+    navigation = nil
     query = ""
     selectedID = nil
     recordResults = []
@@ -46,6 +57,7 @@ final class GlobalSearchModel {
     history: @MainActor (String, Int) async throws -> [GlobalSearchResult],
     language: AppLanguage
   ) async {
+    guard !Task.isCancelled else { return }
     let changed =
       activeRequest?.query != request.query
       || activeRequest?.previewMode != request.previewMode

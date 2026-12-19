@@ -63,37 +63,39 @@ public final class HotkeyEventTap: GlobalInputSource, @unchecked Sendable {
   private var pushToTalkRecognizer = PushToTalkGestureRecognizer()
   private var liveAudioEscapeRecognizer = LiveAudioEscapeRecognizer()
   private let monotonicClock = ContinuousClock()
+  typealias TapFactory = @Sendable (CGEventMask, UnsafeMutableRawPointer) -> CFMachPort?
+  private let makeTap: TapFactory
+  private let installTimeout: DispatchTimeInterval
   private let eventTapHealthChecker: HotkeyEventTapHealthChecker<CFMachPort>
   private let physicalKeyStateProvider: @Sendable (CGKeyCode) -> Bool
   private let pushToTalkGestureStateProvider: @Sendable (PushToTalkGesture) -> Bool
 
-  public init() {
-    eventTapHealthChecker = .system
-    physicalKeyStateProvider = {
-      CGEventSource.keyState(.combinedSessionState, key: $0)
-    }
-    pushToTalkGestureStateProvider = Self.systemPushToTalkGestureIsActive
+  public convenience init() {
+    self.init(physicalKeyStateProvider: { CGEventSource.keyState(.combinedSessionState, key: $0) })
+  }
+
+  private static func systemTap(_ mask: CGEventMask, _ pointer: UnsafeMutableRawPointer) -> CFMachPort? {
+    CGEvent.tapCreate(
+      tap: .cgSessionEventTap,
+      place: .headInsertEventTap,
+      options: .defaultTap,
+      eventsOfInterest: mask,
+      callback: Self.callback,
+      userInfo: pointer
+    )
   }
 
   init(
     physicalKeyStateProvider: @escaping @Sendable (CGKeyCode) -> Bool,
     pushToTalkGestureStateProvider: @escaping @Sendable (PushToTalkGesture) -> Bool =
-      HotkeyEventTap.systemPushToTalkGestureIsActive
+      HotkeyEventTap.systemPushToTalkGestureIsActive,
+    installTimeout: DispatchTimeInterval = .seconds(1),
+    healthChecker: HotkeyEventTapHealthChecker<CFMachPort> = .system,
+    makeTap: @escaping TapFactory = HotkeyEventTap.systemTap
   ) {
-    eventTapHealthChecker = .system
-    self.physicalKeyStateProvider = physicalKeyStateProvider
-    self.pushToTalkGestureStateProvider = pushToTalkGestureStateProvider
-  }
-
-  init(
-    eventTapHealthChecker: HotkeyEventTapHealthChecker<CFMachPort>,
-    physicalKeyStateProvider: @escaping @Sendable (CGKeyCode) -> Bool = {
-      CGEventSource.keyState(.combinedSessionState, key: $0)
-    },
-    pushToTalkGestureStateProvider: @escaping @Sendable (PushToTalkGesture) -> Bool =
-      HotkeyEventTap.systemPushToTalkGestureIsActive
-  ) {
-    self.eventTapHealthChecker = eventTapHealthChecker
+    self.makeTap = makeTap
+    self.installTimeout = installTimeout
+    eventTapHealthChecker = healthChecker
     self.physicalKeyStateProvider = physicalKeyStateProvider
     self.pushToTalkGestureStateProvider = pushToTalkGestureStateProvider
   }
@@ -262,22 +264,28 @@ extension HotkeyEventTap {
       self?.runEventTapLoop(installationSemaphore: installationSemaphore)
     }
     thread.name = "dev.rill.hotkey-event-tap"
-    withLock {
+    let reserved = withLock {
+      guard eventTapThread == nil else { return false }
       eventTapThread = thread
+      return true
     }
+    guard reserved else { return false }
     thread.start()
-    installationSemaphore.wait()
-    guard let installedTap = withLock({ eventTap }) else { return false }
-    let isAvailable = eventTapHealthChecker.ensureAvailable(installedTap)
-    if !isAvailable {
-      requestEventTapTeardown(expectedTap: installedTap)
+    _ = installationSemaphore.wait(timeout: .now() + installTimeout)
+    // Publication and cancellation compete under the same lock. A timed-out
+    // system call retains its one slot until it returns and discards its port.
+    return withLock {
+      guard eventTapThread === thread else { return false }
+      if eventTap != nil { return true }
+      thread.cancel()
+      return false
     }
-    return isAvailable
   }
 
   public func uninstall() {
     let teardownState = withLock { () -> (CFMachPort?, CFRunLoop?, Thread?) in
-      (eventTap, eventTapRunLoop, eventTapThread)
+      if eventTap == nil { eventTapThread?.cancel() }
+      return (eventTap, eventTapRunLoop, eventTapThread)
     }
     guard let tap = teardownState.0 else {
       return
@@ -319,38 +327,36 @@ extension HotkeyEventTap {
         | CGEventMask(1 << CGEventType.rightMouseDown.rawValue)
         | CGEventMask(1 << CGEventType.otherMouseDown.rawValue)
         | CGEventMask(1 << CGEventType.scrollWheel.rawValue)
-      guard
-        let tap = CGEvent.tapCreate(
-          tap: .cgSessionEventTap,
-          place: .headInsertEventTap,
-          options: .defaultTap,
-          eventsOfInterest: eventMask,
-          callback: Self.callback,
-          userInfo: retainedPointer
-        )
+      let tap = makeTap(eventMask, retainedPointer)
+      guard let tap, !Thread.current.isCancelled, eventTapHealthChecker.ensureAvailable(tap),
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
       else {
+        if let tap { CFMachPortInvalidate(tap) }
         Unmanaged<HotkeyEventTap>.fromOpaque(retainedPointer).release()
-        withLock {
-          eventTapThread = nil
-        }
+        withLock { eventTapThread = nil }
         installationSemaphore.signal()
         return
       }
 
-      let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-      withLock {
+      CFRunLoopAddSource(runLoop, source, .commonModes)
+      let published = withLock {
+        guard !Thread.current.isCancelled else {
+          eventTapThread = nil
+          return false
+        }
         eventTap = tap
         runLoopSource = source
         eventTapRunLoop = runLoop
         retainedSelfPointer = retainedPointer
-      }
-      CFRunLoopAddSource(runLoop, source, .commonModes)
-      let isAvailable = eventTapHealthChecker.ensureAvailable(tap)
-      if !isAvailable {
-        teardownEventTap(on: runLoop, expectedTap: tap)
+        return true
       }
       installationSemaphore.signal()
-      guard isAvailable else { return }
+      guard published else {
+        CFRunLoopRemoveSource(runLoop, source, .commonModes)
+        CFMachPortInvalidate(tap)
+        Unmanaged<HotkeyEventTap>.fromOpaque(retainedPointer).release()
+        return
+      }
       defer {
         teardownEventTap(on: runLoop, expectedTap: tap)
       }

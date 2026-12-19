@@ -6,7 +6,6 @@ import XCTest
 
 private actor CancellationIgnoringSpeechProvider {
   private var prepareCallCount = 0
-  private var receivedSettings: LocalSpeechSettings?
   private var didStart = false
   private var didObserveCancellation = false
   private var startWaiters: [CheckedContinuation<Void, Never>] = []
@@ -15,11 +14,10 @@ private actor CancellationIgnoringSpeechProvider {
   private var progressCallback: (@Sendable (Progress) -> Void)?
 
   func prepare(
-    settings: LocalSpeechSettings? = nil,
+    settings _: LocalSpeechSettings? = nil,
     progressCallback: (@Sendable (Progress) -> Void)? = nil
   ) async -> String {
     prepareCallCount += 1
-    receivedSettings = settings
     self.progressCallback = progressCallback
     didStart = true
     let pendingStartWaiters = startWaiters
@@ -46,10 +44,6 @@ private actor CancellationIgnoringSpeechProvider {
 
   func callCount() -> Int {
     prepareCallCount
-  }
-
-  func settingsSnapshot() -> LocalSpeechSettings? {
-    receivedSettings
   }
 
   func waitUntilCancellationObserved() async {
@@ -177,9 +171,6 @@ final class AppModelLocalSpeechPreparationShutdownTests: XCTestCase {
     XCTAssertNil(harness.model.voice.localSpeechPreparedModelIdentifier)
     XCTAssertTrue(harness.model.voice.downloadedLocalSpeechModels.isEmpty)
     XCTAssertNil(settings.storage[.localSpeechDownloadedModels])
-    XCTAssertFalse(
-      harness.model.history.eventFeed.contains { $0.english.contains("cancelled-late-model") }
-    )
     XCTAssertEqual(harness.model.voice.localSpeechPreparationTaskOwner.trackedTaskCount, 0)
     await harness.model.drainAndStopEventListenerForApplicationShutdown()
   }
@@ -227,9 +218,6 @@ final class AppModelLocalSpeechPreparationShutdownTests: XCTestCase {
 
     XCTAssertEqual(harness.model.voice.localSpeechPreparedModelIdentifier, "qwen3-asr-0.6b-mlx-8bit")
     XCTAssertEqual(harness.model.voice.downloadedLocalSpeechModels, ["qwen3-asr-0.6b-mlx-8bit"])
-    XCTAssertFalse(
-      harness.model.history.eventFeed.contains { $0.english.contains("retired-model") }
-    )
     XCTAssertEqual(harness.model.voice.localSpeechPreparationTaskOwner.trackedTaskCount, 0)
     await harness.model.drainAndStopEventListenerForApplicationShutdown()
   }
@@ -328,9 +316,6 @@ final class AppModelLocalSpeechPreparationShutdownTests: XCTestCase {
     XCTAssertTrue(harness.model.voice.downloadedLocalSpeechModels.isEmpty)
     XCTAssertNil(settings.storage[.localSpeechDownloadedModels])
     XCTAssertNil(settings.setCounts[.localSpeechDownloadedModels])
-    XCTAssertFalse(
-      harness.model.history.eventFeed.contains { $0.english.contains("late-manual-model") }
-    )
     await harness.model.drainAndStopEventListenerForApplicationShutdown()
   }
 

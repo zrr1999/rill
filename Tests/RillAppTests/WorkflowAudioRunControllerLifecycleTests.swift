@@ -28,10 +28,6 @@ private actor ManagedFileAudioCaptureService: AudioCaptureService {
   }
 }
 
-private struct WorkflowAudioCleanupContextProvider: ContextProvider {
-  func captureContext() async -> ContextSnapshot { .empty }
-}
-
 private actor WorkflowManagedAudioRemovalProbe {
   private enum ProbeError: Error { case transient }
   private var attempts = 0
@@ -80,7 +76,7 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Rejected Queue Cleanup",
       trigger: .manual,
-      pipeline: PipelineDeclaration(recognizerID: "missing", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "missing"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
 
@@ -117,7 +113,7 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Manual Audio Cleanup",
       trigger: .manual,
-      pipeline: PipelineDeclaration(recognizerID: "missing", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "missing"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
 
@@ -157,7 +153,7 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
     let workflow = WorkflowDefinition(
       name: "Cancelled Audio Cleanup",
       trigger: .manual,
-      pipeline: PipelineDeclaration(recognizerID: "missing", outputActions: []),
+      plan: makeTestAudioPlan(recognizerID: "missing"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
 

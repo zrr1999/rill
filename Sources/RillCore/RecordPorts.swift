@@ -3,52 +3,36 @@ import Foundation
 public struct RecordCaptureEnvelope: Sendable, Equatable {
   public var draft: RecordDraft
   public var requestedCollectionIDs: [RecordCollectionID]
+  /// A requested default destination that may have been deleted.
+  public var optionalCollectionID: RecordCollectionID?
   public var bufferEntryID: BufferEntryID?
   public var recognitionText: String?
   public var draftInput: BufferDraftInputIntent?
+  public var voiceCapture: VoiceUtteranceCapture?
 
   public init(
     draft: RecordDraft,
     requestedCollectionIDs: [RecordCollectionID] = [],
+    optionalCollectionID: RecordCollectionID? = nil,
     bufferEntryID: BufferEntryID? = nil,
     recognitionText: String? = nil,
-    draftInput: BufferDraftInputIntent? = nil
+    draftInput: BufferDraftInputIntent? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) {
     precondition(requestedCollectionIDs.count <= RecordGraphLimits.maximumRouteCollections)
     self.bufferEntryID = bufferEntryID
     self.recognitionText = recognitionText
     self.draftInput = draftInput
+    self.voiceCapture = voiceCapture
     self.draft = draft
     self.requestedCollectionIDs = requestedCollectionIDs
+    self.optionalCollectionID = optionalCollectionID
   }
-}
-
-public protocol RecordSource: Sendable {
-  func capture() async throws -> RecordCaptureEnvelope?
 }
 
 public protocol RecordIngestionSink: Sendable {
   @discardableResult
   func ingest(_ envelope: RecordCaptureEnvelope) async throws -> RecordProjection
-}
-
-public struct RecordDeliveryRequest: Sendable, Equatable {
-  public let record: Record
-  public let membershipID: RecordMembershipID
-  public let collectionID: RecordCollectionID
-  public let targetApplication: FocusedApplicationIdentity?
-
-  public init(
-    record: Record,
-    membershipID: RecordMembershipID,
-    collectionID: RecordCollectionID,
-    targetApplication: FocusedApplicationIdentity? = nil
-  ) {
-    self.record = record
-    self.membershipID = membershipID
-    self.collectionID = collectionID
-    self.targetApplication = targetApplication
-  }
 }
 
 public struct RecordDeliveryReceipt: Codable, Sendable, Equatable {
@@ -71,11 +55,6 @@ public struct RecordDeliveryReceipt: Codable, Sendable, Equatable {
     self.sink = sink
     self.deliveredAt = deliveredAt
   }
-}
-
-public protocol RecordSink: Sendable {
-  var identity: RecordSinkIdentity { get }
-  func deliver(_ request: RecordDeliveryRequest) async throws -> RecordDeliveryReceipt
 }
 
 public struct RecordGraphPersistenceBlobReference: Codable, Sendable, Equatable, Hashable {
@@ -136,5 +115,4 @@ public struct RecordGraphPersistenceWriteSnapshot: Sendable, Equatable {
 public protocol RecordGraphPersistenceStore: Sendable {
   func loadRecordGraph() async throws -> RecordGraphPersistenceReadSnapshot
   func replaceRecordGraph(with snapshot: RecordGraphPersistenceWriteSnapshot) async throws -> Int64
-  func removeRecordGraph() async throws -> RecordGraphRemovalResult
 }

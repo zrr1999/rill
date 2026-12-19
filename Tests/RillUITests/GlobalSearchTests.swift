@@ -1,3 +1,4 @@
+import RillDomainTestSupport
 import Foundation
 import XCTest
 
@@ -6,16 +7,34 @@ import XCTest
 
 @MainActor
 final class GlobalSearchIndexTests: XCTestCase {
+  func testNavigationReflectsChangedWorkflowAndLanguageDuringSearch() {
+    let search = GlobalSearchModel()
+    var workflow = makeWorkflow(name: "Before")
+    let first = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertTrue(first.contains { $0.title == "Before" })
+    search.query = "After"
+    workflow.name = "After"
+    let renamed = search.navigationResults(language: .english, workflows: [workflow])
+    XCTAssertFalse(renamed.contains { $0.title == "Before" })
+    XCTAssertTrue(renamed.contains { $0.title == "After" })
+    let translated = search.navigationResults(language: .simplifiedChinese, workflows: [workflow])
+    XCTAssertNotEqual(translated.map(\.title), renamed.map(\.title))
+    XCTAssertFalse(search.navigationResults(language: .simplifiedChinese, workflows: []).contains { $0.title == "After" })
+  }
+
   func testSettingsSectionsFollowProgressiveImportanceOrder() {
     XCTAssertEqual(
       SettingsSection.allCases,
       [
         .permissions,
         .speech,
-        .providers,
+        .decision,
+        .llm,
+        .tts,
         .input,
         .voiceAssistant,
         .recordPanel,
+        .inputMethod,
         .vocabulary,
         .language,
         .privacy,
@@ -26,17 +45,35 @@ final class GlobalSearchIndexTests: XCTestCase {
     )
   }
 
-  func testSharedModelsArePresentedAsProvidersInsteadOfAssistantPersonality() {
+  func testSpeechServiceUsesLocalizedLabelsAndKeepsASRSearchTerms() {
     XCTAssertEqual(
       SettingsSection.speech.title(language: .english),
-      "Providers & Models"
+      "Speech Recognition"
     )
     XCTAssertEqual(
       SettingsSection.speech.title(language: .simplifiedChinese),
-      "提供商与模型"
+      "语音识别"
     )
-    XCTAssertTrue(SettingsSection.speech.searchKeywords.contains("tts"))
+    XCTAssertFalse(SettingsSection.speech.searchKeywords.contains("tts"))
+    XCTAssertTrue(SettingsSection.tts.searchKeywords.contains("tts"))
     XCTAssertFalse(SettingsSection.voiceAssistant.searchKeywords.contains("tts"))
+  }
+
+  func testDecisionModelsAreDiscoverableAndRouteToTheirSettingsPaneInEveryLanguage() {
+    for language in AppLanguage.allCases {
+      let results = GlobalSearchIndex.makeResults(
+        language: language, workflows: [], historyRecords: [], receipts: [], historyPreviewMode: .full)
+      for query in ["jev", "TypeSafe", "  JEV  ", "Clef 2", "clef-2", "Cloudflare Clef Flash"] {
+        let destinations = GlobalSearchIndex.filter(results, query: query).map(\.destination)
+        XCTAssertTrue(destinations.contains(.settings(.decision)), "\(language) \(query)")
+        for item in SettingsItem.allCases {
+          XCTAssertTrue(destinations.contains(.settingItem(item)), "\(language) \(query) \(item)")
+          let request = SettingsNavigationRequest(section: .speech, item: item)
+          XCTAssertEqual(request.section, .decision)
+          XCTAssertEqual(request.item, item)
+        }
+      }
+    }
   }
 
   func testHistoryRetryCopyIsFixedInBothLanguages() {
@@ -159,16 +196,16 @@ final class GlobalSearchIndexTests: XCTestCase {
     )
 
     let speechSettings = GlobalSearchIndex.filter(results, query: "openai key")
-    XCTAssertEqual(speechSettings.map(\.destination), [.settings(.providers)])
-    XCTAssertEqual(GlobalSearchIndex.filter(results, query: "DeepSeek").map(\.destination), [.settings(.providers)])
+    XCTAssertEqual(speechSettings.map(\.destination), [.settings(.llm)])
+    XCTAssertEqual(GlobalSearchIndex.filter(results, query: "DeepSeek").map(\.destination), [.settings(.llm)])
     for query in ["Jev", "TypeSafe"] {
       XCTAssertEqual(
         GlobalSearchIndex.filter(results, query: query).map(\.destination),
-        [.settings(.providers), .settingItem(.jevCredential), .settingItem(.jevPolishing)])
+        [.settings(.decision), .settingItem(.jevCredential), .settingItem(.jevPolishing)])
     }
     XCTAssertEqual(
-      GlobalSearchIndex.filter(results, query: "API 密钥").map(\.destination),
-      [.settings(.providers), .settingItem(.jevCredential)])
+      Set(GlobalSearchIndex.filter(results, query: "API 密钥").map(\.destination)),
+      Set([.settingItem(.jevCredential), .settings(.decision), .settings(.llm)]))
     XCTAssertTrue(
       GlobalSearchIndex.filter(results, query: "sensevoice").isEmpty,
       "Preview-only model names must not leak into the public search index."
@@ -204,7 +241,7 @@ final class GlobalSearchIndexTests: XCTestCase {
   func testPlannedWorkflowsStayOutOfProductSearch() {
     let active = makeWorkflow(name: "Ready Workflow")
     var planned = makeWorkflow(name: "Future Workflow")
-    planned.metadata[WorkflowMetadataKey.availability] = WorkflowAvailability.planned.rawValue
+    planned.properties.availability = .planned
 
     let results = GlobalSearchIndex.makeStaticResults(
       language: .english,
@@ -286,10 +323,7 @@ final class GlobalSearchIndexTests: XCTestCase {
     WorkflowDefinition(
       name: name,
       trigger: .manual,
-      pipeline: PipelineDeclaration(
-        recognizerID: "sherpa-onnx.local",
-        outputActions: []
-      ),
+      plan: makeTestAudioPlan(recognizerID: "sherpa-onnx.local"),
       ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "blue")
     )
   }

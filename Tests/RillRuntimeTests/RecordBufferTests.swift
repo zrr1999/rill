@@ -294,12 +294,12 @@ struct RecordBufferTests {
 }
 
 actor BufferCatalogFake: RecordCatalogPersistenceStore {
-  private var payloadReadAction: (@Sendable () async -> Void)?
+  private var payloadReadAction: (@Sendable () async throws -> Void)?
   private var commitAction: (@Sendable () async -> Void)?
 
   func beforeNextCommit(_ action: @escaping @Sendable () async -> Void) { commitAction = action }
 
-  func beforeNextPayloadRead(_ action: @escaping @Sendable () async -> Void) {
+  func beforeNextPayloadRead(_ action: @escaping @Sendable () async throws -> Void) {
     payloadReadAction = action
   }
 
@@ -310,6 +310,13 @@ actor BufferCatalogFake: RecordCatalogPersistenceStore {
   var mutations: [RecordCatalogMutation] = []
   var rejects = false
   func rejectNext() { rejects = true }
+  func removeBufferInputTimestamps() throws {
+    for node in nodes.values where node.kind == .bufferEntry {
+      var entry = try JSONDecoder().decode(BufferEntry.self, from: node.value)
+      entry.enqueuedAt = nil
+      nodes[node.key] = .init(kind: node.kind, id: node.id, value: try JSONEncoder().encode(entry))
+    }
+  }
   func makeLegacy() throws {
     try setCatalogVersion(2)
     nodes = nodes.filter { ![.buffer, .bufferEntry, .bufferClock].contains($0.value.kind) }
@@ -351,13 +358,10 @@ actor BufferCatalogFake: RecordCatalogPersistenceStore {
   func loadRecordPayload(_ reference: RecordGraphPersistenceBlobReference) async throws -> Data {
     if let action = payloadReadAction {
       payloadReadAction = nil
-      await action()
+      try await action()
     }
     return try #require(blobs[reference.recordID]?.payload)
   }
   func loadRecordGraph() async throws -> RecordGraphPersistenceReadSnapshot { .empty }
   func replaceRecordGraph(with snapshot: RecordGraphPersistenceWriteSnapshot) async throws -> Int64 { throw RecordStoreError.persistenceUnavailable }
-  func removeRecordGraph() async throws -> RecordGraphRemovalResult {
-    throw RecordStoreError.persistenceUnavailable
-  }
 }

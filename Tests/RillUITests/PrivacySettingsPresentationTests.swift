@@ -46,6 +46,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertFalse(harness.model.settings.privacyPolicySettings.cloudConfirmationRequired)
     XCTAssertEqual(harness.model.settings.privacyPolicySettings.historyPreviewMode, .disabled)
     XCTAssertFalse(harness.model.settings.privacyPolicySettings.secureInputConservativeMode)
+    XCTAssertEqual(harness.model.settings.privacyPolicySettings.clipboardSecretHandling, .vault)
     XCTAssertEqual(try privacySettingsSource.currentSettings(), harness.model.settings.privacyPolicySettings)
 
     harness.model.setSensitiveAppRuleEnabled(ruleID, isEnabled: true)
@@ -53,6 +54,8 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     harness.model.setPrivacyCloudConfirmationRequired(true)
     harness.model.setPrivacyHistoryPreviewMode(.restricted)
     harness.model.setPrivacySecureInputConservativeMode(true)
+    harness.model.setClipboardSecretHandling(.ignore)
+    XCTAssertEqual(try privacySettingsSource.currentSettings().clipboardSecretHandling, .ignore)
     await harness.model.settings.writes.flush()
 
     let snapshot = await settingsStore.activitySnapshot()
@@ -66,7 +69,22 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "true")
     XCTAssertEqual(snapshot.storage[.privacyHistoryPreviewMode], PrivacyHistoryPreviewMode.restricted.rawValue)
     XCTAssertEqual(snapshot.storage[.privacySecureInputConservativeMode], "true")
+    XCTAssertEqual(snapshot.storage[.privacyClipboardSecretHandling], "ignore")
     XCTAssertEqual(snapshot.atomicWriteCount, 1)
+  }
+
+  func testClipboardVaultPolicyRoundTripsAndRejectsMalformedValues() throws {
+    for mode in SystemClipboardSecretHandling.allCases {
+      let values = try AppSettingsCodec.privacySettingsStorageValues(for: .init(clipboardSecretHandling: mode))
+      XCTAssertEqual(try AppSettingsCodec.decodePrivacyPolicySettings(from: values).clipboardSecretHandling, mode)
+    }
+    XCTAssertThrowsError(
+      try AppSettingsCodec.decodePrivacyPolicySettings(from: [.privacyClipboardSecretHandling: "invalid"]))
+    let json = try JSONEncoder().encode(PrivacyPolicySettings(clipboardSecretHandling: .normal))
+    var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+    legacy.removeValue(forKey: "clipboardSecretHandling")
+    let policy = try JSONDecoder().decode(PrivacyPolicySettings.self, from: JSONSerialization.data(withJSONObject: legacy))
+    XCTAssertEqual(policy.clipboardSecretHandling, .vault)
   }
 
   func testCustomSensitiveAppRuleCRUDValidationAndRecommendedRestore() async throws {
@@ -114,13 +132,16 @@ final class PrivacySettingsPresentationTests: XCTestCase {
         context: runtimeContext,
         workflow: WorkflowDefinition(
           name: "Cloud Text Test",
-          pipeline: PipelineDeclaration(
-            recognizerID: "sherpa-onnx.local",
-            postProcessSteps: [
-              PostProcessStep(kind: .llmRewrite, prompt: "Rewrite")
-            ],
-            outputActions: []
-          ),
+          plan: WorkflowPlan(
+            setup: WorkflowSetupPhase(speechRoute: WorkflowSpeechRoute(recognizerID: "sherpa-onnx.local")),
+            process: WorkflowProcessPhase(
+              steps: [
+                WorkflowProcessStep(kind: .recognizeSpeech), WorkflowProcessStep(kind: .resolveUncertainty, uncertaintyPolicy: .init()),
+                WorkflowProcessStep(kind: .applyVocabulary),
+              ]
+                + ([
+                  PostProcessStep(kind: .llmRewrite, prompt: "Rewrite", reasoning: .some(.none))
+                ]).map(WorkflowProcessStep.init)), output: WorkflowOutputPhase(actions: [], deliveryPolicy: .init(strategy: .immediate))),
           ui: WorkflowUIConfig(symbolName: "cloud", accentColorName: "blue")
         )
       )
@@ -191,7 +212,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertEqual(snapshot.atomicSnapshots.count, 2)
     XCTAssertEqual(snapshot.atomicSnapshots[0][.privacyCloudConfirmationRequired], "false")
     XCTAssertEqual(snapshot.atomicSnapshots[1][.privacyCloudConfirmationRequired], "true")
-    XCTAssertTrue(snapshot.atomicSnapshots.allSatisfy { $0.count == 5 })
+    XCTAssertTrue(snapshot.atomicSnapshots.allSatisfy { Set($0.keys) == AppSettingsCodec.privacySettingKeys })
     XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "true")
   }
 
@@ -291,7 +312,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
 
       let snapshot = await store.snapshot()
       XCTAssertEqual(snapshot.atomicSnapshots.count, 1)
-      XCTAssertEqual(snapshot.atomicSnapshots[0].count, 5)
+      XCTAssertEqual(Set(snapshot.atomicSnapshots[0].keys), AppSettingsCodec.privacySettingKeys)
       XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "false")
       XCTAssertEqual(snapshot.storage[.privacyHistoryPreviewMode], PrivacyHistoryPreviewMode.disabled.rawValue)
       XCTAssertFalse(try source.currentSettings().cloudConfirmationRequired)
@@ -353,11 +374,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
 
     XCTAssertNil(harness.model.settings.privacySettingsLoadError)
     XCTAssertEqual(try privacySettingsSource.currentSettings(), .defaults)
-    XCTAssertTrue(
-      harness.model.history.eventFeed.contains {
-        $0.english == "The LLM Provider credential could not be read from secure storage."
-      }
-    )
+    XCTAssertEqual(harness.model.settings.openAICredentialAvailability, .inaccessible)
   }
 
   func testMissingPersistentSettingsStoreKeepsRuntimePrivacyClosed() async {
@@ -380,35 +397,13 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     }
   }
 
-  func testPrivacyRouteHintsUseUnifiedLocalization() {
-    XCTAssertEqual(
-      L10n.privacySettingsSpeechRouteHint(.localSpeech, language: .english),
-      "Local route: recognition stays on this Mac."
-    )
+  func testHistoryPreviewModeUsesUnifiedLocalization() {
     XCTAssertEqual(
       L10n.privacySettingsHistoryPreviewMode(.restricted, language: .simplifiedChinese),
       "受限预览"
     )
   }
 
-  func testWorkflowDetailIncludesLocalSpeechPrivacyRouteHint() {
-    let workflow = WorkflowDefinition(
-      name: "Local Dictation with Cloud Text Rewrite",
-      trigger: .manual,
-      pipeline: PipelineDeclaration(
-        recognizerID: "sherpa-onnx.local",
-        postProcessSteps: [
-          PostProcessStep(kind: .llmRewrite, prompt: "Rewrite")
-        ],
-        outputActions: [OutputActionReference(id: "system-clipboard.copy")]
-      ),
-      ui: WorkflowUIConfig(symbolName: "cloud", accentColorName: "blue")
-    )
-
-    let detail = VoiceWorkflowPresentation(workflow: workflow).detail(language: .english)
-
-    XCTAssertTrue(detail.contains("Privacy: Stays on this Mac"))
-  }
 }
 
 private enum ControlledPrivacySettingsStoreError: Error {

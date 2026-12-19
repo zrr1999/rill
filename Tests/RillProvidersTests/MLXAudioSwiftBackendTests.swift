@@ -48,28 +48,6 @@ final class MLXAudioSwiftBackendTests: XCTestCase {
     )
   }
 
-  func testLegacyWorkflowOverrideCannotChangeGlobalASR() {
-    let workflow = WorkflowDefinition(
-      name: "MLX override",
-      pipeline: PipelineDeclaration(recognizerID: "local-speech", outputActions: []),
-      ui: WorkflowUIConfig(symbolName: "waveform", accentColorName: "accent"),
-      metadata: [
-        WorkflowMetadataKey.localSpeechModelOverride:
-          MLXAudioModelID.qwen3ASR17BInt8.rawValue
-      ]
-    )
-
-    XCTAssertEqual(
-      LocalSpeechModelCatalog.effectiveModelIdentifier(
-        settings: LocalSpeechSettings(
-          model: "sherpa-onnx-qwen3-asr-0.6b-int8-2026-03-25"
-        ),
-        workflow: workflow
-      ),
-      MLXAudioModelID.qwen3ASR06BInt8.rawValue
-    )
-  }
-
   func testNativeSwiftBackendAdvertisesQwenContextKeyterms() {
     let supervisor = SpeechWorkerSupervisor(
       configuration: .init(executableURL: URL(fileURLWithPath: "/usr/bin/false"))

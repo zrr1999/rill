@@ -1,13 +1,44 @@
 import AppKit
 import RillUI
+import RillPlatform
 import SwiftUI
 
 @main
+private enum RillEntryPoint {
+  @MainActor static func main() {
+    let arguments = CommandLine.arguments
+    if arguments.dropFirst().first == "--validate-workflows" {
+      guard arguments.count == 3 else { exit(2) }
+      do {
+        _ = try BuiltinWorkflowCatalog(directory: URL(fileURLWithPath: arguments[2])).manifest()
+        exit(0)
+      } catch {
+        FileHandle.standardError.write(Data("Invalid workflow resources: \(error.localizedDescription)\n".utf8))
+        exit(1)
+      }
+    }
+    if arguments.contains("--smoke-launch") {
+      guard Bundle.main.object(forInfoDictionaryKey: "RillBuildKind") as? String == "preflight",
+        arguments.count == 3, arguments[1] == "--smoke-launch",
+        let phase = LaunchSmoke(rawValue: arguments[2])
+      else { exit(2) }
+      do {
+        try phase.run()
+      } catch {
+        FileHandle.standardError.write(Data("Cannot initialize isolated launch storage.\n".utf8))
+        exit(1)
+      }
+    }
+    RillApplication.main()
+  }
+}
+
 struct RillApplication: App {
   fileprivate static let mainWindowID = "main"
 
   @NSApplicationDelegateAdaptor(VoiceInputApplicationDelegate.self)
   private var applicationDelegate
+  private let updater = AppUpdater()
   @State private var container: AppContainer
   private let recordPanelController: RecordPanelController
   private let liveSubtitlePanelController: LiveSubtitlePanelController
@@ -21,14 +52,14 @@ struct RillApplication: App {
     recordPanelController.configureDrafts(
       model: container.model, output: container.bufferOutput,
       editingActivity: container.setDraftEditorActive)
-    let showPanel: (RecordPanelPresentation.Mode, Bool, Bool) -> Void = {
+    let showPanel: (RecordPanelPresentation.Mode?, Bool) -> Void = {
       [
         weak recordPanelController, weak model = container.model,
         delivery = container.systemClipboardCaptureController.recordDelivery
-      ] mode, toggle, activate in
+      ] mode, toggle in
       guard let recordPanelController, let model else { return }
       recordPanelController.show(
-        model: model, mode: mode, toggle: toggle, activate: activate,
+        model: model, mode: mode, toggle: toggle,
         deliverSelection: { subject, target in
           await delivery.reuseRecord(
             subject,
@@ -44,10 +75,12 @@ struct RillApplication: App {
         }
       )
     }
-    container.model.installRecordPanelAction { showPanel(.collections, true, true) }
-    container.model.recordWorkspace.buffers.openEditorAction = { showPanel(.drafts, false, true) }
-    container.bufferOutput.presentStatus = { showPanel(.drafts, false, false) }
-    recordPanelController.startCollectionObservation { showPanel(.drafts, false, false) }
+    container.model.launcher.showPanel = { [weak recordPanelController, weak model = container.model] in
+      guard let model, !model.isApplicationShuttingDown else { return }
+      recordPanelController?.showLauncher(model: model)
+    }
+    container.model.installRecordPanelAction { showPanel(nil, true) }
+    container.model.recordWorkspace.buffers.openEditorAction = { showPanel(.drafts, false) }
     container.model.voice.installLiveSubtitlePanelAction {
       [liveSubtitlePanelController] snapshot, language in
       liveSubtitlePanelController.update(snapshot: snapshot, language: language)
@@ -62,6 +95,10 @@ struct RillApplication: App {
     self._container = State(initialValue: container)
     self.recordPanelController = recordPanelController
     self.liveSubtitlePanelController = liveSubtitlePanelController
+    RillIntentBridge.install(
+      model: container.model,
+      recording: container.recordingSessionManager
+    )
     let shutdown = container.shutdown
     applicationDelegate.installEscapeAction {
       container.model.voice.stopSpeechPlaybackIfActive()
@@ -75,6 +112,7 @@ struct RillApplication: App {
   var body: some Scene {
     Window(container.model.localizedWindowTitle, id: Self.mainWindowID) {
       MainShellView(model: container.model)
+        .environment(updater?.settings)
         .environment(\.locale, container.model.settings.language.formattingLocale)
     }
     .defaultSize(width: 960, height: 720)
@@ -123,7 +161,7 @@ private struct MenuBarContent: View {
   }
 
   private func openMainWindowFromMenu() {
-    NSApp.activate(ignoringOtherApps: true)
+    NSApp.activate()
 
     if let existingWindow = NSApp.windows.first(where: { window in
       window.title == model.localizedWindowTitle && window.isVisible
@@ -136,7 +174,7 @@ private struct MenuBarContent: View {
   }
 
   private func openAboutFromMenu() {
-    NSApp.activate(ignoringOtherApps: true)
+    NSApp.activate()
     NSApp.orderFrontStandardAboutPanel(nil)
   }
 
