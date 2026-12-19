@@ -351,6 +351,15 @@ extension SettingsView {
         } else {
           Text(text(.shortcutHelp)).font(.caption).foregroundStyle(.secondary)
         }
+        ForEach(ProjectEditor.allCases, id: \.self) { editor in
+          Toggle(
+            String(format: text(.source), editor.rawValue),
+            isOn: Binding(
+              get: { model.launcher.projectEditors.contains(editor) },
+              set: { model.setLauncherProjects(editor, enabled: $0) })
+          )
+        }
+        Text(text(.projectsHelp)).font(.caption).foregroundStyle(.secondary)
       }
       .disabled(!model.settings.canMutateScalarSettings(in: .launcher))
     }

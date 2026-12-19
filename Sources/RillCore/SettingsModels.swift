@@ -65,6 +65,9 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case corpusRecordingArchiveEnabled = "audio.benchmark-archive-enabled"
   // Retired output preference; workflow companion files own output choices.
   case builtinPushToTalkOutputMode = "workflow.builtin-push-to-talk.output-mode"
+  case launcherCursorProjectsEnabled = "launcher.cursor-projects-enabled"
+  case launcherVSCodeProjectsEnabled = "launcher.vscode-projects-enabled"
+  case launcherCodexProjectsEnabled = "launcher.codex-projects-enabled"
   case launcherShortcutEnabled = "launcher.shortcut-enabled"
   case longRecordingModeEnabled = "recording.long-mode-enabled"
   case recordingDurationLimit = "recording.duration-limit"

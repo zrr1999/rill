@@ -210,7 +210,7 @@ Drafts uses one mounted `NSTextView` with native selection, undo, scrolling, and
 
 ### Launcher
 
-The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. A launch runs after the panel has closed.
+The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. Command-P limits results to recent projects without clearing the query. Projects show a text path and editor name alongside the local or remote icon. A launch runs after the panel has closed.
 
 ### Unified panel
 

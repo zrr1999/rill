@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -8,7 +8,9 @@ This notice describes the data behavior of the current Rill build. It is a techn
 
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
 
-Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The launcher keeps up to 32 successfully opened application URLs in memory until quit. The optional Command-Space shortcut is off by default.
+Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The optional Command-Space shortcut is off by default.
+
+Project sources are off by default and enabled separately. For Cursor and VS Code, the launcher reads local recent history, including folder and workspace locations and remote identifiers. Individual file entries are discarded. For Codex, it reads only saved project roots in the local project list, not threads or prompts. Opening in Codex sends the selected local folder path to the desktop app to start a new thread. The list is released when the launcher closes. Disabling an editor clears choices that depend on it as their only source or chosen editor. Up to 32 successful application or project choices, including target locations and the selected editor, are kept in memory until quit. Rill does not write them to its database, sync them, or send them to a model. Searching does not connect to remote hosts. Opening a project passes its location to the selected editor, which may connect to the remote environment.
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
 

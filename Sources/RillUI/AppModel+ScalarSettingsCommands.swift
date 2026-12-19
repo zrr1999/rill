@@ -1,6 +1,12 @@
 import RillCore
 
 extension AppModel {
+  func setLauncherProjects(_ editor: ProjectEditor, enabled: Bool) {
+    guard settings.canMutateScalarSettings(in: .launcher) else { return }
+    launcher.configureProjects(editor, enabled: enabled)
+    persistStringSetting(enabled ? "true" : "false", for: editor.provider.settingKey)
+  }
+
   func setLauncherShortcutEnabled(_ enabled: Bool) {
     guard settings.canMutateScalarSettings(in: .launcher) else { return }
     launcher.configureShortcut(enabled: enabled)

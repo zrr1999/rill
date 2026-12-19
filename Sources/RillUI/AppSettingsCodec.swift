@@ -8,7 +8,9 @@ enum AppSettingsCodec {
   static let vocabularyRulesSettingKey = AppSettingKey(rawValue: "vocabulary.rules")!
   static let vocabularyLibrarySettingKey = AppSettingKey.vocabularyLibrary
   static let workflowLibrarySettingKey = AppSettingKey.workflowLibrary
-  static let settingsLoadKeys: [AppSettingKey] = [
+  static let launcherSettingKeys = ProjectEditor.allCases.map { $0.provider.settingKey } + [.launcherShortcutEnabled]
+  static let settingsLoadKeys = baseSettingKeys + launcherSettingKeys
+  private static let baseSettingKeys: [AppSettingKey] = [
     .interfaceLanguage,
     .voiceSetupCompleted,
     .customWorkflows,
@@ -55,7 +57,6 @@ enum AppSettingsCodec {
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
     .corpusRecordingArchiveEnabled,
-    .launcherShortcutEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
   ]
@@ -282,7 +283,8 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherCodexProjectsEnabled,
+      .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -586,11 +588,8 @@ enum AppSettingsCodec {
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
     }
-    if let value = values[.launcherShortcutEnabled], storedBooleanIfValid(value) == nil {
-      invalidKeys.insert(.launcherShortcutEnabled)
-    }
-    if let value = values[.longRecordingModeEnabled], storedBooleanIfValid(value) == nil {
-      invalidKeys.insert(.longRecordingModeEnabled)
+    for key in launcherSettingKeys + [.longRecordingModeEnabled] {
+      if let value = values[key], storedBooleanIfValid(value) == nil { invalidKeys.insert(key) }
     }
     if let value = values[.recordingDurationLimit],
       RecordingDurationLimit(rawValue: value) == nil

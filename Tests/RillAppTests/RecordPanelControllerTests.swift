@@ -92,6 +92,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     let model = makeModel(
       launcher: LauncherModel(
         applications: { [app] in [app] },
+        recentProjects: { _ in [] },
         perform: { command in
           XCTAssertFalse(controller.isVisible)
           performed.append(command)
@@ -125,7 +126,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     XCTAssertTrue(panel.performKeyEquivalent(with: digit))
     await Task.yield()
     XCTAssertFalse(panel.isVisible)
-    XCTAssertEqual(performed, [.openApplication(app)])
+    XCTAssertEqual(performed, [.open(.application(app))])
     await controller.shutdown()
   }
 
@@ -135,6 +136,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     let model = makeModel(
       launcher: LauncherModel(
         applications: { [app] in [app] },
+        recentProjects: { _ in [] },
         perform: { command in
           XCTAssertFalse(controller.isVisible)
           performed.append(command)
@@ -143,6 +145,14 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     controller.showLauncher(model: model)
     await model.launcher.waitForSearch()
     let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
+    XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("p", code: 35, panel: panel)))
+    await model.launcher.waitForSearch()
+    XCTAssertTrue(model.launcher.projectsOnly)
+    XCTAssertTrue(model.launcher.results.isEmpty)
+    panel.cancelOperation(nil)
+    XCTAssertTrue(panel.isVisible)
+    XCTAssertFalse(model.launcher.projectsOnly)
+    await model.launcher.waitForSearch()
     let actions = try launcherKey("k", code: 40, panel: panel)
     XCTAssertTrue(panel.performKeyEquivalent(with: actions))
     panel.cancelOperation(nil)
@@ -155,7 +165,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     XCTAssertTrue(panel.performKeyEquivalent(with: actions))
     XCTAssertTrue(panel.performKeyEquivalent(with: try launcherKey("2", code: 19, panel: panel)))
     await waitForMainRunLoopDefaultMode()
-    XCTAssertEqual(performed, [.openApplication(app), .reveal(app.url)])
+    XCTAssertEqual(performed, [.open(.application(app)), .reveal(.application(app))])
     XCTAssertFalse(panel.isVisible)
     await controller.shutdown()
   }
@@ -165,7 +175,7 @@ final class RecordPanelControllerReduceMotionTests: XCTestCase {
     let model = makeModel(
       launcher: LauncherModel(
         applications: { [app] in [app] },
-        perform: { _ in XCTFail("Superseded launch") }, setShortcut: { _ in true }))
+        recentProjects: { _ in [] }, perform: { _ in XCTFail("Superseded launch") }, setShortcut: { _ in true }))
     controller.showLauncher(model: model)
     await model.launcher.waitForSearch()
     let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "launcher.page" && $0.isVisible })
