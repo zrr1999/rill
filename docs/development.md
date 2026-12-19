@@ -73,13 +73,15 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 `Coverage` 作业负责采集覆盖率并上传到 Codecov。SonarQube Cloud 统一使用自动分析，通过 GitHub 集成读取源码并发布独立检查；源码与测试范围由根目录的 `.sonarcloud.properties` 配置。CI 和 CE 不再运行 SonarScanner，也不需要 `SONAR_TOKEN`。自动分析不接收覆盖率报告，覆盖率由 Codecov 和本地报告负责。
 
-[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现用的命令在各自的工作流步骤中。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
+[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现命令见各作业及其引用的组合 Action。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
 
 ## GitHub Actions
 
 常规 CI 仅监听目标为 `main` 的 PR 和合并队列，不在合并后的 push 或手动事件中重复运行。合并队列事件执行干净的测试与打包检查；PR 在各检查成功后保存构建缓存，供同一 PR 的后续更新和重试恢复。缓存按测试或打包用途、工具链和依赖区分，失败时不写入缓存。CE 负责定时及手动持续评估，触发条件、并发组与权限独立配置。
 
-mise-action 缓存工具安装；独立的 Actions cache 保留 uv 下载和 prek hook 环境，按工具与依赖锁文件失效。它们与 Swift 构建缓存分别管理。
+工作流负责触发条件、作业依赖、运行环境、权限和超时。检出仓库后，CI 和 CE 从 `.github/actions/` 引用共用步骤：`setup-tools` 准备工具与缓存，`audit-dependencies`、`coverage` 和 `preview-simulation` 分别执行依赖审计、覆盖率采集和预览性能测量。
+
+`setup-tools` 通过 mise-action 缓存工具安装；独立的 Actions cache 保留 uv 下载和 prek hook 环境，按工具与依赖锁文件失效。它们与 Swift 构建缓存分别管理。
 
 开发工具测试由独立 job 执行。macOS tests job 执行仓库脚本检查及领域、原生、压力与桌面测试；`Build Rill.app` job 构建一次 Release，装配、签名并验证同一份 App，再归档供验收使用。依赖审计和秘密扫描由静态检查工作流负责。本地可分别运行 `mise run check`、`mise run test --desktop --evidence` 和 `mise run package:smoke`；脚本和开发工具的定向命令见[测试](#测试)。
 
