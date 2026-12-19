@@ -19,7 +19,9 @@ struct ContextMemoryControllerTests {
     case revoked, unknownFocus, otherWorkflow, shutdown
   }
 
-  @Test(arguments: Startup.allCases)
+  // Each case starts an app model on the main actor. Concurrent fixtures can consume
+  // another recording's 250 ms reference preparation budget.
+  @Test(.serialized, arguments: Startup.allCases)
   func restoresOnlyCurrentConsentWhenContextLoadsBeforeCredentials(_ scenario: Startup) async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rill-context-startup-\(UUID())")
     defer { try? FileManager.default.removeItem(at: directory) }
