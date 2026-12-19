@@ -54,6 +54,37 @@ final class EditorProjectHistoryTests: XCTestCase {
     }
   }
 
+  func testCodexReadsOnlyOrderedLocalProjectRootsWithoutFallingBackToThreads() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    XCTAssertThrowsError(try EditorProjectHistory.readCodex(at: url))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    var handle: OpaquePointer?
+    XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
+    let db = try XCTUnwrap(handle)
+    defer { sqlite3_close(db) }
+    let setup = """
+      CREATE TABLE projects(id TEXT PRIMARY KEY, position INTEGER);
+      CREATE TABLE project_roots(project_id TEXT, position INTEGER, path TEXT);
+      CREATE TABLE threads(cwd TEXT);
+      INSERT INTO threads VALUES ('/private/thread');
+      INSERT INTO projects VALUES ('a', 1), ('b', 0);
+      INSERT INTO project_roots VALUES
+        ('a', 0, '/work/Atlas'), ('a', 1, '/other/Atlas'), ('b', 1, '/work/Atlas/'),
+        ('b', 0, '/work/中文 + %20?#'), ('a', 2, 'relative'), ('a', 3, 'ssh://host/root'),
+        ('a', 4, '//host/path'), ('a', 5, '/one/../two'), ('a', 6, '/bad' || char(0) || 'path'),
+        ('deleted', 0, '/orphan');
+      """
+    XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
+    let before = try Data(contentsOf: url)
+    let projects = try EditorProjectHistory.readCodex(at: url)
+    XCTAssertEqual(projects.map(\.path), ["/work/中文 + %20?#", "/work/Atlas", "/other/Atlas"])
+    XCTAssertEqual(projects.dropFirst().first, RecentProject(uri: "file:///work/Atlas"))
+    XCTAssertEqual(try Data(contentsOf: url), before)
+    XCTAssertEqual(sqlite3_exec(db, "DELETE FROM projects", nil, nil, nil), SQLITE_OK)
+    XCTAssertTrue(try EditorProjectHistory.readCodex(at: url).isEmpty)
+  }
+
   func testReadOnlyHistoryIncludesUncheckpointedWALAndNeverRevivesClearedHistory() throws {
     let manager = FileManager.default
     let root = manager.temporaryDirectory.appending(path: UUID().uuidString)

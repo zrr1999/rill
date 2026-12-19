@@ -217,7 +217,13 @@ final class RecordQuickPanelRenderTests: XCTestCase {
       let checkout = try XCTUnwrap(RecentProject(uri: "file:///Projects/Experiments/Atlas"))
       let launcher = LauncherModel(
         applications: { apps },
-        recentProjects: { $0 == .cursor ? [shared, remote, checkout] : [workspace, shared] },
+        recentProjects: { editor in
+          switch editor {
+          case .cursor: [shared, remote]
+          case .vsCode: [workspace, shared]
+          case .codex: [checkout, shared]
+          }
+        },
         perform: { _ in }, setShortcut: { _ in !dark })
       let model = makeHarness(launcher: launcher).model
       model.applyLanguage(dark ? .english : .simplifiedChinese)
@@ -238,8 +244,7 @@ final class RecordQuickPanelRenderTests: XCTestCase {
       launcher.toggleActions()
       try await renderScene("actions")
       launcher.stop()
-      launcher.configureProjects(.cursor, enabled: true)
-      launcher.configureProjects(.vsCode, enabled: true)
+      for editor in ProjectEditor.allCases { launcher.configureProjects(editor, enabled: true) }
       launcher.start()
       await launcher.waitForSearch()
       try await renderScene("mixed")
@@ -263,7 +268,7 @@ final class RecordQuickPanelRenderTests: XCTestCase {
             .environment(\.colorScheme, dark ? .dark : .light))
         let scene = unavailable ? "settings-unavailable" : "settings"
         try await render(
-          settings, size: NSSize(width: 540, height: unavailable ? 396 : 330), dark: dark,
+          settings, size: NSSize(width: 540, height: unavailable ? 436 : 370), dark: dark,
           to: output.appending(path: "launcher-\(scene)-\(style).png"), settle: true)
       }
       launcher.shutdown()

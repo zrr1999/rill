@@ -8,29 +8,54 @@ package enum EditorProjectHistory {
   @concurrent
   package static func read(_ editor: ProjectEditor) async throws -> [RecentProject] {
     let manager = FileManager.default
-    guard let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-    else { throw CocoaError(.fileNoSuchFile) }
-    let locations: [URL] =
-      switch editor {
-      case .cursor:
-        [support.appending(path: "Cursor/User/globalStorage/state.vscdb")]
-      case .vsCode:
-        [
-          manager.homeDirectoryForCurrentUser.appending(path: ".vscode-shared/sharedStorage/state.vscdb"),
-          support.appending(path: "Code/User/globalStorage/state.vscdb"),
-        ]
-      }
-    return try read(locations: locations)
+    let home = manager.homeDirectoryForCurrentUser
+    switch editor.provider.history {
+    case .code(let folder, let shared):
+      guard let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      else { throw CocoaError(.fileNoSuchFile) }
+      var locations = [support.appending(path: "\(folder)/User/globalStorage/state.vscdb")]
+      if shared { locations.insert(home.appending(path: ".vscode-shared/sharedStorage/state.vscdb"), at: 0) }
+      return try read(locations: locations)
+    case .codex:
+      return try readCodex(at: home.appending(path: ".codex/state_5.sqlite"))
+    }
   }
 
-  static func read(locations: [URL]) throws -> [RecentProject] {
+  private static func connection(at url: URL) throws -> DatabaseQueue {
+    try Task.checkCancellation()
     var configuration = Configuration()
     configuration.readonly = true
     configuration.prepareDatabase { try $0.execute(sql: "PRAGMA trusted_schema = OFF") }
+    return try DatabaseQueue(path: url.path, configuration: configuration)
+  }
+
+  static func readCodex(at url: URL) throws -> [RecentProject] {
+    try connection(at: url).read { database in
+      // Use the sidebar's project and root order, never thread working directories.
+      let paths = try Data.fetchCursor(
+        database,
+        sql: """
+          SELECT CAST(r.path AS BLOB) FROM projects p JOIN project_roots r ON r.project_id = p.id
+          WHERE typeof(r.path) = 'text' AND length(CAST(r.path AS BLOB)) <= 16384
+          ORDER BY p.position, p.id, r.position LIMIT 512
+          """)
+      var seen = Set<RecentProject>()
+      var projects: [RecentProject] = []
+      while let data = try paths.next() {
+        try Task.checkCancellation()
+        guard let path = String(data: data, encoding: .utf8), path.hasPrefix("/"), !path.hasPrefix("//"),
+          let project = RecentProject(uri: URL(filePath: path, directoryHint: .isDirectory).absoluteString),
+          seen.insert(project).inserted
+        else { continue }
+        projects.append(project)
+      }
+      return projects
+    }
+  }
+
+  static func read(locations: [URL]) throws -> [RecentProject] {
     for url in locations where FileManager.default.fileExists(atPath: url.path) {
-      try Task.checkCancellation()
-      let connection = try DatabaseQueue(path: url.path, configuration: configuration)
-      let data = try connection.read { database in
+      let data = try connection(at: url).read { database in
         try Data.fetchOne(
           database,
           sql: """

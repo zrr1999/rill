@@ -8,7 +8,9 @@ enum AppSettingsCodec {
   static let vocabularyRulesSettingKey = AppSettingKey(rawValue: "vocabulary.rules")!
   static let vocabularyLibrarySettingKey = AppSettingKey.vocabularyLibrary
   static let workflowLibrarySettingKey = AppSettingKey.workflowLibrary
-  static let settingsLoadKeys: [AppSettingKey] = [
+  static let launcherSettingKeys = ProjectEditor.allCases.map { $0.provider.settingKey } + [.launcherShortcutEnabled]
+  static let settingsLoadKeys = baseSettingKeys + launcherSettingKeys
+  private static let baseSettingKeys: [AppSettingKey] = [
     .interfaceLanguage,
     .voiceSetupCompleted,
     .customWorkflows,
@@ -55,9 +57,6 @@ enum AppSettingsCodec {
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
     .corpusRecordingArchiveEnabled,
-    .launcherCursorProjectsEnabled,
-    .launcherVSCodeProjectsEnabled,
-    .launcherShortcutEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
   ]
@@ -284,7 +283,8 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherCodexProjectsEnabled,
+      .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -588,7 +588,7 @@ enum AppSettingsCodec {
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
     }
-    for key: AppSettingKey in [.launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherShortcutEnabled, .longRecordingModeEnabled] {
+    for key in launcherSettingKeys + [.longRecordingModeEnabled] {
       if let value = values[key], storedBooleanIfValid(value) == nil { invalidKeys.insert(key) }
     }
     if let value = values[.recordingDurationLimit],

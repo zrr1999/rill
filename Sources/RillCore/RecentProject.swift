@@ -1,10 +1,5 @@
 import Foundation
 
-package enum ProjectEditor: String, CaseIterable, Sendable {
-  case cursor = "Cursor"
-  case vsCode = "VS Code"
-}
-
 /// Identity includes the remote endpoint. No filesystem lookup is needed to
 /// normalize a history entry, even for an unmounted volume or an offline host.
 package struct RecentProject: Hashable, Sendable {

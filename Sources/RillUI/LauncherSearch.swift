@@ -34,7 +34,7 @@ struct LauncherEntry: Identifiable, Sendable {
   func commands(editors: [ProjectEditor]) -> [LauncherCommand] {
     var actions = [primaryCommand]
     if case .project(let project, let preferred, let sources) = target {
-      for editor in editors where editor != preferred {
+      for editor in editors where editor != preferred && editor.provider.destination(for: project) != nil {
         actions.append(.open(.project(project, using: editor, sources: sources)))
       }
     }
@@ -76,7 +76,7 @@ struct LauncherEntry: Identifiable, Sendable {
     }
   }
 
-  // Only ranks are comparable. Interleave by rank, with Cursor first on ties.
+  // Only ranks are comparable. Interleave by rank, breaking ties in registration order.
   @concurrent
   static func projects(
     _ histories: [ProjectEditor: [RecentProject]], recent: [LauncherTarget]

@@ -190,6 +190,49 @@ final class LauncherTests: XCTestCase {
     launcher.shutdown()
   }
 
+  func testCodexSharesLocalFoldersButNeverOffersRemoteOrWorkspaceActions() async throws {
+    let folder = try XCTUnwrap(RecentProject(uri: "file:///work/Atlas"))
+    let remote = try XCTUnwrap(RecentProject(uri: "vscode-remote://ssh-remote+build/work/Atlas"))
+    let workspace = try XCTUnwrap(RecentProject(uri: "file:///work/team.code-workspace", isWorkspace: true))
+    let launcher = LauncherModel(
+      applications: { [] }, recentProjects: { $0 == .codex ? [folder] : [folder, remote, workspace] },
+      perform: { _ in }, setShortcut: { _ in true })
+    let store = UITestSettingsStore(storage: [.launcherVSCodeProjectsEnabled: "true"])
+    let model = makeHarness(settingsStore: store, launcher: launcher).model
+    await model.waitForInitialVoiceConfiguration()
+    XCTAssertEqual(launcher.projectEditors, [.vsCode])
+    model.setLauncherProjects(.codex, enabled: true)
+    launcher.start()
+    await launcher.waitForSearch()
+    XCTAssertEqual(launcher.results.map(\.id), [.project(folder), .project(remote), .project(workspace)])
+    launcher.toggleActions()
+    let codex = try XCTUnwrap(launcher.command(at: 1))
+    XCTAssertEqual(codex, .open(.project(folder, using: .codex, sources: [.vsCode, .codex])))
+    launcher.toggleActions()
+    launcher.move(1)
+    launcher.toggleActions()
+    XCTAssertEqual(launcher.actions?.commands, [.open(.project(remote, using: .vsCode, sources: [.vsCode]))])
+    launcher.toggleActions()
+    launcher.move(1)
+    launcher.toggleActions()
+    let target = LauncherTarget.project(workspace, using: .vsCode, sources: [.vsCode])
+    XCTAssertEqual(launcher.actions?.commands, [.open(target), .reveal(target)])
+    launcher.stop()
+    try await launcher.execute(codex)
+    launcher.start()
+    await launcher.waitForSearch()
+    XCTAssertEqual(launcher.command(), codex)
+    await model.flushPendingPersistenceWrites()
+    let activity = await store.activitySnapshot()
+    XCTAssertEqual(activity.storage[.launcherCodexProjectsEnabled], "true")
+    model.setLauncherProjects(.vsCode, enabled: false)
+    await launcher.waitForSearch()
+    XCTAssertEqual(launcher.results.map(\.id), [.project(folder)])
+    XCTAssertEqual(launcher.command(), .open(.project(folder, using: .codex, sources: [.codex])))
+    launcher.shutdown()
+    await model.recordWorkspace.shutdown()
+  }
+
   func testProjectReadFailureIsIndependentAndSettingsAreOptIn() async throws {
     let sample = try XCTUnwrap(RecentProject(uri: "file:///work/Local"))
     let application = app("Notes")

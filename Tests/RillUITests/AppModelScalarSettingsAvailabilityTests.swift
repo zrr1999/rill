@@ -16,6 +16,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
       .localSpeechPrewarm: "later",
       .launcherCursorProjectsEnabled: "unknown",
       .launcherVSCodeProjectsEnabled: "unknown",
+      .launcherCodexProjectsEnabled: "unknown",
       .launcherShortcutEnabled: "unknown",
       .longRecordingModeEnabled: "occasionally",
     ]
@@ -126,7 +127,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
 
   func testLauncherWaitsForReadablePreferencesBeforeEnablingHistory() async {
     let store = UITestSettingsStore(
-      storage: [.launcherCursorProjectsEnabled: "true", .launcherVSCodeProjectsEnabled: "false"],
+      storage: [.launcherCursorProjectsEnabled: "true", .launcherVSCodeProjectsEnabled: "false", .launcherCodexProjectsEnabled: "true"],
       unavailableKeys: [.launcherVSCodeProjectsEnabled])
     let model = makeHarness(settingsStore: store).model
     await waitUntil { !model.settings.isLoading }
@@ -135,7 +136,7 @@ final class AppModelScalarSettingsAvailabilityTests: XCTestCase {
     await store.setUnavailableKeys([])
     model.retryUnavailableScalarSettings(in: .launcher)
     await waitUntil { model.settings.canMutateScalarSettings(in: .launcher) }
-    XCTAssertEqual(model.launcher.projectEditors, [.cursor])
+    XCTAssertEqual(model.launcher.projectEditors, [.cursor, .codex])
     model.beginApplicationShutdown()
     await model.recordWorkspace.shutdown()
   }

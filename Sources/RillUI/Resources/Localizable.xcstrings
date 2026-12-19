@@ -15152,13 +15152,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read folders and workspaces from the selected editors’ local histories. Remote connections start only when you open a project."
+            "value": "Read project lists on this Mac. Codex opens local folders in a new thread. Remote connections start only when you open a project."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从所选编辑器的本地历史读取文件夹与工作区。只有打开远程项目时，编辑器才会发起连接。"
+            "value": "从本机读取项目列表。Codex 仅支持本地文件夹，打开时新建对话。只有打开远程项目时，编辑器才会发起连接。"
           }
         }
       }

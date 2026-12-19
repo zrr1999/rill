@@ -95,7 +95,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .input:
       [.longRecordingModeEnabled, .recordingDurationLimit]
     case .launcher:
-      [.launcherShortcutEnabled, .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled]
+      Set(AppSettingsCodec.launcherSettingKeys)
     }
   }
 
@@ -923,7 +923,7 @@ extension AppModel {
       }
     case .launcher:
       for editor in ProjectEditor.allCases {
-        if let enabled = values[editor.projectSourceKey].flatMap(AppSettingsCodec.storedBooleanIfValid) {
+        if let enabled = values[editor.provider.settingKey].flatMap(AppSettingsCodec.storedBooleanIfValid) {
           launcher.configureProjects(editor, enabled: enabled)
         }
       }
