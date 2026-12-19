@@ -30,7 +30,9 @@ count in the output must match the expectation. Swift checks this during executi
 and the Python reporter independently checks the raw output against the corpus.
 Other content retains the existing normalization rule.
 
-Both rewrite suites use the packaged cleanup step, including its content check.
+Both rewrite suites use the packaged cleanup step. The evaluations score meaning
+and literal preservation separately from delivery. A mismatch affects the
+evaluation result and does not cause the app to discard a completed rewrite.
 Each sample runs with and without a synthetic reference, alternating order between
 repetitions. The long suite spans about 100 to 1,000 characters. It counts exact
 literal occurrences against the input, checks for at least one phrase in each
