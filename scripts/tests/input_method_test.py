@@ -6,9 +6,13 @@
 """Check input method data and signing during packaging."""
 
 from pathlib import Path
+import hashlib
+import io
+import os
 import plistlib
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -86,14 +90,145 @@ class InputMethodIconTests(unittest.TestCase):
 class InputMethodDataTests(unittest.TestCase):
     def test_modified_cache_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            dictionary = root / "pinyin_simp.dict.yaml"
-            dictionary.write_bytes(b"original")
-            manifest = {"pinyin": {"filename": dictionary.name, "sha256": assembly.sha256(dictionary)}}
-            dictionary.write_bytes(b"modified")
-            with patch.object(assembly, "DATA_CACHE", root), patch.object(assembly, "DATA_MANIFEST", manifest):
+            root = Path(temporary).resolve()
+            original_digest = hashlib.sha256(b"original").hexdigest()
+            cached = root / "default-assets" / original_digest / "pinyin_simp.dict.yaml"
+            cached.parent.mkdir(parents=True)
+            cached.write_bytes(b"modified")
+            manifest = {"pinyin": {"filename": cached.name, "sha256": original_digest}}
+            with (
+                patch.dict(os.environ, {"RILL_INPUT_METHOD_CACHE_DIR": str(root)}, clear=False),
+                patch.object(assembly, "DATA_MANIFEST", manifest),
+            ):
                 with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                     assembly.prepare_data(root / "resources")
+
+    def test_shared_cache_root_respects_override_ci_and_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            override = root / "custom-cache"
+            with patch.dict(os.environ, {"RILL_INPUT_METHOD_CACHE_DIR": str(override), "CI": "true"}, clear=False):
+                self.assertEqual(assembly.default_cache_root(), override)
+            with patch.dict(os.environ, {"CI": "true"}, clear=False):
+                os.environ.pop("RILL_INPUT_METHOD_CACHE_DIR", None)
+                self.assertEqual(assembly.default_cache_root(), assembly.ROOT / ".artifacts/input-method-cache")
+            with patch.dict(os.environ, {"CI": "false"}, clear=False):
+                os.environ.pop("RILL_INPUT_METHOD_CACHE_DIR", None)
+                self.assertEqual(assembly.default_cache_root(), Path.home() / "Library/Caches/Rill/InputMethodAssets")
+
+            link = root / "linked-cache"
+            target = root / "real"
+            target.mkdir()
+            link.symlink_to(target)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                assembly.prepare_cache_root(link)
+
+            lock_dir = root / "locks"
+            lock_dir.mkdir()
+            outside = root / "outside.lock"
+            outside.touch()
+            (lock_dir / "bad.lock").symlink_to(outside)
+            with self.assertRaises(OSError):
+                with assembly.cache_lock(lock_dir, "bad"):
+                    pass
+
+    def test_runtime_and_data_assets_are_reused_across_checkouts_and_digest_bumps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            shared_cache = root / "shared-cache"
+            checkout_a = root / "checkout-a"
+            checkout_b = root / "checkout-b"
+            checkout_a.mkdir()
+            checkout_b.mkdir()
+
+            payload_bytes = b"rime-runtime-binary"
+            archive_buffer = io.BytesIO()
+            with tarfile.open(fileobj=archive_buffer, mode="w:bz2") as bundle:
+                info = tarfile.TarInfo("dist/lib/librime.1.0.0.dylib")
+                info.size = len(payload_bytes)
+                bundle.addfile(info, io.BytesIO(payload_bytes))
+            archive_bytes = archive_buffer.getvalue()
+            rime_manifest = {
+                "version": "1.0.0",
+                "archive_url": "https://example.invalid/rime.tar.bz2",
+                "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
+                "files": [
+                    {
+                        "path": "lib/librime.1.0.0.dylib",
+                        "sha256": hashlib.sha256(payload_bytes).hexdigest(),
+                    }
+                ],
+            }
+            dict_v1 = b"pinyin-dictionary-v1"
+            dict_v2 = b"pinyin-dictionary-v2"
+            manifest_v1 = {
+                "pinyin": {
+                    "filename": "pinyin_simp.dict.yaml",
+                    "url": "https://example.invalid/pinyin-v1.yaml",
+                    "sha256": hashlib.sha256(dict_v1).hexdigest(),
+                }
+            }
+            manifest_v2 = {
+                "pinyin": {
+                    "filename": "pinyin_simp.dict.yaml",
+                    "url": "https://example.invalid/pinyin-v2.yaml",
+                    "sha256": hashlib.sha256(dict_v2).hexdigest(),
+                }
+            }
+
+            downloads = []
+
+            def fake_urlopen(url, timeout=60):
+                downloads.append(url)
+                if url.endswith(".tar.bz2"):
+                    return io.BytesIO(archive_bytes)
+                return io.BytesIO(dict_v1 if "v1" in url else dict_v2)
+
+            with (
+                patch.dict(os.environ, {"RILL_INPUT_METHOD_CACHE_DIR": str(shared_cache), "CI": "false"}, clear=False),
+                patch.object(assembly, "RIME_MANIFEST", rime_manifest),
+                patch.object(assembly, "DATA_MANIFEST", manifest_v1),
+                patch.object(assembly.urllib.request, "urlopen", side_effect=fake_urlopen),
+            ):
+                with patch.object(assembly, "ROOT", checkout_a):
+                    runtime_a = assembly.prepare_runtime()
+                    asset_a = assembly.asset("pinyin")
+                with patch.object(assembly, "ROOT", checkout_b):
+                    runtime_b = assembly.prepare_runtime()
+                    asset_b = assembly.asset("pinyin")
+
+                # Corrupting the extracted runtime triggers verified recovery on the next prepare.
+                (runtime_a / "lib/librime.1.0.0.dylib").write_bytes(b"corrupted")
+                runtime_recovered = assembly.prepare_runtime()
+
+                # A newer manifest digest for the same filename never collides with the older cached file.
+                with patch.object(assembly, "DATA_MANIFEST", manifest_v2):
+                    asset_v2 = assembly.asset("pinyin")
+
+            self.assertEqual(runtime_a, runtime_b)
+            self.assertEqual(runtime_recovered, runtime_a)
+            self.assertEqual((runtime_recovered / "lib/librime.1.0.0.dylib").read_bytes(), payload_bytes)
+            self.assertEqual(asset_a, asset_b)
+            self.assertNotEqual(asset_a, asset_v2)
+            self.assertEqual(asset_a.read_bytes(), dict_v1)
+            self.assertEqual(asset_v2.read_bytes(), dict_v2)
+            self.assertTrue(runtime_a.is_relative_to(shared_cache))
+            self.assertTrue(asset_a.is_relative_to(shared_cache))
+            self.assertEqual(len(downloads), 4)
+            self.assertFalse((checkout_a / ".artifacts").exists())
+            self.assertFalse((checkout_b / ".artifacts").exists())
+
+            # A symlink placed at the cached asset target is rejected.
+            other = root / "other.yaml"
+            other.write_bytes(dict_v2)
+            asset_v2.unlink()
+            asset_v2.symlink_to(other)
+            with (
+                patch.dict(os.environ, {"RILL_INPUT_METHOD_CACHE_DIR": str(shared_cache), "CI": "false"}, clear=False),
+                patch.object(assembly, "DATA_MANIFEST", manifest_v2),
+            ):
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    assembly.asset("pinyin")
 
 
 if __name__ == "__main__":
