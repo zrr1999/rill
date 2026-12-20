@@ -20,13 +20,15 @@ Swift 依赖由 `Package.swift` 和 `Package.resolved` 共同声明，构建包�
 
 SwiftBuild 默认按 `Package.swift` 的最低 macOS 版本编译 App 和依赖的 Metal 资源，显式传入的目标平台参数优先。Xcode 27.0 的 Debug 构建可能对 `mlx-swift_Cmlx.bundle/Contents/MacOS` 报 `missing creator for mutated node`。仅含一份 Swift 源码和一份 Metal 内核的 Swift 包也能通过 `swift build --build-system swiftbuild` 复现。SwiftBuild 在调试签名阶段查找资源包中不存在的可执行文件。保留默认调试权限，方便附加调试器。Release 打包仍校验 Metal 资源和签名。
 
-完整依赖图通过 SwiftBuild 编译 String Catalog。`test-domain` 定向入口使用独立构建目录和缩小的依赖图；仅指定测试过滤器不保证缩小首次编译范围。定向领域测试可以使用：
+完整依赖图通过 SwiftBuild 编译 String Catalog。`test-domain` 和 `--no-mlx`（`build-no-mlx` / `test-no-mlx`）入口各自使用 `.artifacts/build/` 下的独立构建目录和缩小的依赖图；仅指定测试过滤器不保证缩小首次编译范围。不涉及语音 Worker 或 MLX 的日常 App、UI 和输入法改动，可以使用：
 
 ```bash
+mise run build --no-mlx
+mise run test --no-mlx
 mise exec -- uv run --no-build --script scripts/build_driver.py test-domain --filter SessionCoordinatorTests
 ```
 
-该入口保留锁文件校验，不能替代完整生产依赖图上的 CI 验证。工具链、SDK、依赖声明或构建参数变化时，相应缓存会失效；普通源码修改走增量构建。相应的测试或打包命令附加 `--clean` 可使用干净构建，具体 CI 缓存策略见 [工作流配置](../.github/workflows/ci-tests.yml)。
+上述缩小依赖图的入口保留锁文件校验，不能替代完整生产依赖图上的 CI 验证。工具链、SDK、依赖声明或构建参数变化时，相应缓存会失效；普通源码修改走增量构建。相应的测试或打包命令附加 `--clean` 可使用干净构建，具体 CI 缓存策略见 [工作流配置](../.github/workflows/ci-tests.yml)。
 
 本地增量 Release 在当前 worktree 缓存 SwiftPM 包清单，并固定编译器的彩色诊断选项，避免在终端和自动化工具间切换时重新编译。语音 worker 产物可以跨 worktree 复用。构建驱动校验 worker 的输入与产物，无法确认时回退源码构建。CI、正式公证发布和显式 `--worker-cache off` 的 Release 构建均关闭这两种缓存。
 
