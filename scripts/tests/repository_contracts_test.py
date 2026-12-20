@@ -85,6 +85,7 @@ class RepositoryContractsTests(unittest.TestCase):
              "--signing-identity", "unknown"],
             [sys.executable, scripts / "assemble_input_method.py", "--executable", "x", "--output", "out.app",
              "--unsigned", "--signing-identity", "-"],
+            [sys.executable, scripts / "worktree_pool.py", "acquire"],
             [sys.executable, "-O", scripts / "validate_input_method.py", "bundle", "Rill.app"],
         ):
             with self.subTest(command=command):
