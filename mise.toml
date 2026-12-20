@@ -69,3 +69,28 @@ run = "scripts/package_smoke.sh{% if usage.clean %} --clean{% endif %}"
 description = "Audit locked Swift revisions and Python dependencies against OSV"
 extends = "no-args"
 run = "uv run --no-build --script scripts/audit_dependencies.py"
+
+[tasks."wt:status"]
+description = "Inspect fixed worktree pool slots"
+raw_args = true
+run = "uv run --no-build --script scripts/worktree_pool.py status"
+
+[tasks."wt:acquire"]
+description = "Acquire or reuse a worktree pool slot for a branch or PR stack"
+raw_args = true
+run = "uv run --no-build --script scripts/worktree_pool.py acquire"
+
+[tasks."wt:release"]
+description = "Release a clean worktree pool slot while keeping build caches"
+raw_args = true
+run = "uv run --no-build --script scripts/worktree_pool.py release"
+
+[tasks."wt:prune"]
+description = "Prune stale build caches inside idle pool slots (dry-run by default)"
+raw_args = true
+run = "uv run --no-build --script scripts/worktree_pool.py prune"
+
+[tasks."wt:gc"]
+description = "Inspect or remove stale build caches in non-pool worktrees (dry-run by default)"
+raw_args = true
+run = "uv run --no-build --script scripts/worktree_pool.py gc"

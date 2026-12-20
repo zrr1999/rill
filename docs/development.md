@@ -42,6 +42,21 @@ mise exec -- uv run --no-build --script scripts/build_driver.py release --worker
 
 清理只针对非活动缓存。手动装配时使用构建驱动的 `--result-file` 回执和 `assemble_app_bundle.sh --build-result`，避免从多个构建目录混取产物。回执绑定源码和独立产物快照；App Intents 元数据与 Release 可执行文件一同保存和校验。手动创建的回执快照由调用者在装配结束后清理。
 
+### 工作树池与产物清理
+
+并行任务优先使用固定 4 槽位工作树池（默认位于 `.agents/worktrees/github/zrr1999/rill/slot-1..4`），保持绝对路径稳定以复用 `.build` 和 `.artifacts/build/release` 的增量构建缓存：
+
+```bash
+mise run wt:status
+mise run wt:acquire -- feat/example --create --task example
+mise run wt:acquire -- feat/layer-2 --create --base feat/layer-1 --stack my-stack
+mise run wt:release -- slot-1
+mise run wt:prune -- --idle-days 14
+mise run wt:gc -- --idle-days 7
+```
+
+同一 PR stack 传入相同 `--stack` 时，优先留在当前栈占用的干净槽位或复用最近承载过该栈的空闲槽位。`wt:release` 校验工作区干净、无活跃构建锁且无未推送提交（可用 `--allow-unpushed` 覆盖）后才切回 detached 默认分支，清除 `.artifacts/` 下除 `build/` 外的单次验证产物，不删除本地分支，并只读提示可回收的非池工作树构建缓存。`wt:prune` 与 `wt:gc` 默认预演，显式传 `--apply` 才删除闲置的可重建构建目录，不删除源码、未提交改动、非构建证据或托管工作树目录本身。
+
 ## 测试
 
 `mise run test` 是日常入口。需要单独排查某一组时，从仓库根目录运行：
