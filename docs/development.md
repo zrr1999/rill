@@ -89,7 +89,7 @@ Workflow 文件名和 job ID 使用小写 kebab-case。文件按职责使用 `ci
 
 [Policy - Check](../.github/workflows/policy-check.yml) 只读校验 PR 元数据，检出 base commit 的模板。标题规范化由独立的 [Policy - Fix](../.github/workflows/policy-fix.yml) 执行，以 `contents: read` 读取默认分支配置，并仅为该 job 授予所需的 `pull-requests: write` 和 `actions: write`；不检出 PR 代码，也不读取上游运行产物。
 
-jactionlint 本地离线检查 Git 可见的 workflow 和 action 文件，并实际运行 ShellCheck 与 Ruff；下载依赖中的第三方 action 不属于扫描输入。zizmor 继续检查安全规则。仓库 CE 在受信任的主分支执行严格在线审计，查询失败不能算作通过。CodeQL 分析 Swift、C、Python 与 Actions。Swift 源码分析使用独立的 native 构建目录，避开 tracer 与 SwiftBuild Metal 资源编译的冲突；这份分析产物不用于 App 装配，生产构建仍使用 SwiftBuild；`mise run audit:dependencies` 使用 OSV-Scanner 审计 Swift 锁定版本、精确 Git 提交和全部受 Git 跟踪的 uv 锁文件（`uv.lock` 和 `*.py.lock`）。
+官方 `jdx/arbitre` Action 在 CI 中离线检查 workflow 与本地 action 文件；zizmor 继续在 prek 中检查安全规则。仓库 CE 在受信任的主分支执行 `jdx/arbitre` 严格在线审计，查询失败不能算作通过。CodeQL 分析 Swift、C、Python 与 Actions。Swift 源码分析使用独立的 native 构建目录，避开 tracer 与 SwiftBuild Metal 资源编译的冲突；这份分析产物不用于 App 装配，生产构建仍使用 SwiftBuild；`mise run audit:dependencies` 使用 OSV-Scanner 审计 Swift 锁定版本、精确 Git 提交和全部受 Git 跟踪的 uv 锁文件（`uv.lock` 和 `*.py.lock`）。
 
 仓库规则使用实际检查名称：[Policy - Check](../.github/workflows/policy-check.yml) 的检查是 `PR message`，[CI - Tests](../.github/workflows/ci-tests.yml) 的汇总检查是 `Release preflight`。后者要求范围判定、开发工具测试、所需的 tests / release lane 和 Record workload 检查成功，仅接受范围判定明确不需要运行的跳过项；失败、取消或缺少范围输出均阻断。[CI - Static Checks](../.github/workflows/ci-static-checks.yml) 的汇总检查 `Static checks` 要求文档与仓库检查、Actions、Python、C/C++ 的 CodeQL 分析及 Swift/Python 依赖审计全部成功。失败、取消或跳过均阻断。合并规则应同时要求这三项 CodeQL 检查和 `Dependency Vulnerabilities`。修改检查名称时同步核对[当前仓库规则](https://github.com/zrr1999/rill/rules/23828255)，合并步骤见[发布文档](releasing.md#合并门禁)。
 
@@ -124,8 +124,8 @@ CI 把启动结果单独写入摘要和报告中的 `launch.log`。该步骤暂�
 脚本按职责使用，不按 CI 步骤各建一个入口：
 
 - 文件读写：`scripts/file_io.py` 统一校验 JSON 清单、计算文件摘要并原子替换输出。清单拒绝重复字段，读取时检查大小和文件变化。构建回执允许使用软链接，缓存清单必须是普通文件。
-- 仓库检查：`mise run check` 执行 prek；工作流、密钥和迁移边界使用同一个
-  `scripts/check_repository.sh` 入口，分别由 jactionlint、Gitleaks 和仓库规则负责。
+- 仓库检查：`mise run check` 执行 prek；密钥、迁移边界和提交消息校验使用同一个
+  `scripts/check_repository.sh` 入口，分别由 Gitleaks、仓库规则和 Zendev 负责，工作流检查由 CI 中的官方 `jdx/arbitre` Action 负责。
 - 构建与验证：`scripts/test.sh` 负责测试，`scripts/package_smoke.sh` 验证 Release 装配；`scripts/build_driver.py` 管 SwiftPM 构建、
   缓存和产物回执。CI 使用官方 `actions/cache`；依赖键来自 `Package.resolved`，另用构建驱动
   识别 runner 已安装的 Xcode、SDK 和 Metal 编译器。mise 的锁文件只覆盖 mise 安装的工具。

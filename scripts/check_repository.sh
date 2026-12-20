@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate Git-visible workflow files or scan the repository for secrets.
+# Scan the repository for secrets or validate repository domain and commit policies.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
@@ -7,30 +7,6 @@ error() {
   echo "✗ $*" >&2
   return 1
 }
-
-check_workflows() (
-  cd "$PROJECT_DIR" || return
-  local file_list path
-  local -a files=()
-  file_list="$(mktemp "${TMPDIR:-/tmp}/rill-workflows.XXXXXX")" || return
-  trap 'rm -f -- "$file_list"' EXIT
-  if ! git ls-files --cached --others --exclude-standard -z >"$file_list"; then
-    error "Cannot enumerate Git-visible workflow files"
-    return
-  fi
-  while IFS= read -r -d '' path; do
-    case "$path" in
-    .github/workflows/*.yml | .github/workflows/*.yaml | .github/workflows/actions.lock | .github/dependabot.yml | .github/dependabot.yaml | action.yml | action.yaml | */action.yml | */action.yaml)
-      [[ -e "$path" || -L "$path" ]] && files+=("$path")
-      ;;
-    esac
-  done <"$file_list"
-  if [[ ${#files[@]} -eq 0 ]]; then
-    error "No repository workflows or actions found"
-    return
-  fi
-  jactionlint --shellcheck=shellcheck --ruff=ruff "$@" "${files[@]}"
-)
 
 copy_current_source_snapshot() {
   local project_dir="$1"
@@ -239,10 +215,6 @@ check_commit_messages() (
 
 main() {
   case "${1:-}" in
-  workflows)
-    shift
-    check_workflows "$@"
-    ;;
   commit-messages)
     shift
     check_commit_messages "$@"
@@ -259,7 +231,7 @@ main() {
     fi
     ;;
   *)
-    echo "Usage: $0 {workflows [jactionlint arguments] | secrets | record-boundary | commit-messages [BASE [HEAD]]}" >&2
+    echo "Usage: $0 {secrets | record-boundary | commit-messages [BASE [HEAD]]}" >&2
     return 2
     ;;
   esac
