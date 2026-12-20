@@ -7,8 +7,11 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import io
+import os
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
@@ -20,18 +23,57 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
-from file_io import read_json, sha256
+from file_io import read_json, read_regular_file, sha256
 
 ROOT = Path(__file__).resolve().parent.parent
 RIME_MANIFEST = read_json(ROOT / "scripts/rime_runtime_manifest.json")
 DATA_MANIFEST_PATH = ROOT / "scripts/input_method_data_manifest.json"
 DATA_MANIFEST = read_json(DATA_MANIFEST_PATH)
-DATA_CACHE = ROOT / ".artifacts/input-method/default-assets"
 DEFAULT_PROFILE = ROOT / "Resources/InputMethodDefaultProfile"
 CODESIGN = "/usr/bin/codesign"
 
 
+def default_cache_root() -> Path:
+    configured = os.environ.get("RILL_INPUT_METHOD_CACHE_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    if os.environ.get("CI", "").lower() == "true":
+        return ROOT / ".artifacts/input-method-cache"
+    return Path.home() / "Library/Caches/Rill/InputMethodAssets"
+
+
+def prepare_cache_root(root: Path | None = None) -> Path:
+    cache_root = default_cache_root() if root is None else root
+    if cache_root.is_symlink():
+        raise ValueError("Input method cache root must not be a symlink")
+    cache_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if cache_root.stat().st_uid != os.getuid():
+        raise ValueError("Input method cache root must belong to the current user")
+    cache_root.chmod(0o700)
+    return cache_root
+
+
+@contextmanager
+def cache_lock(lock_dir: Path, name: str):
+    if lock_dir.is_symlink():
+        raise ValueError("Input method cache lock directory must not be a symlink")
+    lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = lock_dir / f"{name}.lock"
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(lock_path, flags, 0o600)
+    with os.fdopen(fd, "r+b") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("Input method cache lock must be a regular file")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def verify_runtime(directory: Path) -> bool:
+    if directory.is_symlink() or not directory.is_dir():
+        return False
     return all(
         (directory / name).is_file()
         and not (directory / name).is_symlink()
@@ -41,49 +83,78 @@ def verify_runtime(directory: Path) -> bool:
     )
 
 
+def _runtime_ready(destination: Path, digest: str) -> bool:
+    receipt = destination / "archive.sha256"
+    if destination.is_symlink() or not destination.is_dir():
+        return False
+    try:
+        recorded = read_regular_file(receipt).decode("utf-8").strip()
+    except (OSError, ValueError):
+        return False
+    return recorded == digest and verify_runtime(destination)
+
+
 def prepare_runtime() -> Path:
     version = RIME_MANIFEST["version"]
     digest = RIME_MANIFEST["archive_sha256"]
-    destination = ROOT / ".artifacts" / "rime" / version
-    receipt = destination / "archive.sha256"
-    if receipt.is_file() and receipt.read_text().strip() == digest and verify_runtime(destination):
-        return destination
-    archive_cache = destination.parent / f"rime-{version}.tar.bz2"
-    if archive_cache.is_file():
-        archive = archive_cache.read_bytes()
-    else:
-        with urllib.request.urlopen(RIME_MANIFEST["archive_url"], timeout=60) as response:
-            archive = response.read()
-    if hashlib.sha256(archive).hexdigest() != digest:
-        raise ValueError("Rime archive checksum mismatch")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
-        staging = Path(temporary)
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as bundle:
-            bundle.extractall(staging, filter="data")
-        if not verify_runtime(staging / "dist"):
-            raise ValueError("Rime runtime file checksum mismatch")
-        (staging / "dist" / "archive.sha256").write_text(digest + "\n")
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.move(str(staging / "dist"), destination)
+    cache_root = prepare_cache_root()
+    rime_root = cache_root / "rime"
+    if rime_root.is_symlink():
+        raise ValueError("Rime runtime cache directory must not be a symlink")
+    cache_key = f"{version}-{digest[:16]}"
+    destination = rime_root / cache_key
+    with cache_lock(cache_root / "locks", f"rime-{cache_key}"):
+        if _runtime_ready(destination, digest):
+            return destination
+        if destination.is_symlink():
+            raise ValueError("Rime runtime cache destination must not be a symlink")
+        archive_cache = rime_root / f"rime-{version}.tar.bz2"
+        if archive_cache.is_file() and not archive_cache.is_symlink():
+            archive = read_regular_file(archive_cache, max_bytes=256 * 1024 * 1024)
+        else:
+            with urllib.request.urlopen(RIME_MANIFEST["archive_url"], timeout=60) as response:
+                archive = response.read()
+        if hashlib.sha256(archive).hexdigest() != digest:
+            raise ValueError("Rime archive checksum mismatch")
+        rime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=rime_root) as temporary:
+            staging = Path(temporary)
+            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as bundle:
+                bundle.extractall(staging, filter="data")
+            if not verify_runtime(staging / "dist"):
+                raise ValueError("Rime runtime file checksum mismatch")
+            (staging / "dist" / "archive.sha256").write_text(digest + "\n")
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            elif destination.exists():
+                destination.unlink()
+            os.replace(staging / "dist", destination)
     return destination
 
 
 def asset(name: str) -> Path:
     entry = DATA_MANIFEST[name]
-    DATA_CACHE.mkdir(parents=True, exist_ok=True)
-    target = DATA_CACHE / entry["filename"]
-    if not target.exists():
-        with tempfile.TemporaryDirectory(dir=DATA_CACHE) as temporary:
-            download = Path(temporary) / "download"
-            with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            if sha256(download) != entry["sha256"]:
-                raise ValueError(f"{name} download checksum mismatch")
-            download.replace(target)
-    if target.is_symlink() or sha256(target) != entry["sha256"]:
-        raise ValueError(f"{name} cached asset checksum mismatch")
+    digest = entry["sha256"]
+    cache_root = prepare_cache_root()
+    data_root = cache_root / "default-assets"
+    if data_root.is_symlink():
+        raise ValueError("Input method data cache directory must not be a symlink")
+    entry_dir = data_root / digest
+    target = entry_dir / entry["filename"]
+    with cache_lock(cache_root / "locks", f"asset-{name}-{digest[:16]}"):
+        if entry_dir.is_symlink():
+            raise ValueError("Input method data cache entry must not be a symlink")
+        entry_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not target.exists() and not target.is_symlink():
+            with tempfile.TemporaryDirectory(dir=entry_dir) as temporary:
+                download = Path(temporary) / "download"
+                with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                if sha256(download) != digest:
+                    raise ValueError(f"{name} download checksum mismatch")
+                os.replace(download, target)
+        if target.is_symlink() or not target.is_file() or sha256(target) != digest:
+            raise ValueError(f"{name} cached asset checksum mismatch")
     return target
 
 
