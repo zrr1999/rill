@@ -44,8 +44,11 @@ run = "uv run --no-build --locked --script scripts/docs.py"
 
 [tasks.build]
 description = "Build one Debug product"
-usage = 'arg "[product]" default="RillApp"'
-run = 'uv run --no-build --script scripts/build_driver.py build --product "${usage_product?}"'
+usage = """
+arg "[product]" default="RillApp"
+flag "--no-mlx" help="Skip MLX dependencies when building RillApp or RillInputMethod"
+"""
+run = 'uv run --no-build --script scripts/build_driver.py {% if usage.no_mlx %}build-no-mlx{% else %}build{% endif %} --product "${usage_product?}"'
 
 [tasks.test]
 description = "Run macOS tests (desktop and test evidence are opt-in)"
@@ -53,8 +56,9 @@ usage = """
 flag "--clean" help="Start with a clean Debug build arena"
 flag "--desktop" help="Also run tests requiring an unlocked macOS desktop"
 flag "--evidence" help="Run Record stress tests and save UI renders"
+flag "--no-mlx" help="Skip MLX targets and dependencies for faster App, UI, and IME test runs"
 """
-run = "scripts/test.sh{% if usage.clean %} --clean{% endif %}{% if usage.desktop %} --desktop{% endif %}{% if usage.evidence %} --evidence{% endif %}"
+run = "scripts/test.sh{% if usage.clean %} --clean{% endif %}{% if usage.desktop %} --desktop{% endif %}{% if usage.evidence %} --evidence{% endif %}{% if usage.no_mlx %} --no-mlx{% endif %}"
 
 [tasks."package:smoke"]
 description = "Build the release App and verify packaging and ad-hoc signing"

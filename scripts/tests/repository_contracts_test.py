@@ -118,30 +118,38 @@ start_report() { :; }
 finish_report() { :; }
 report_source_evidence() { :; }
 info() { :; }
-run_stage() { case "$1" in *-tests) shift; "$@";; esac; }
+run_stage() { case "$1" in clean|*-tests) shift; "$@";; esac; }
 locked_swift() { echo "$*"; }
 """
         )
         modules = ["RillRuntimeTests", "RillCoreTests", "RillUITests", "RillPlatformTests", "RillAppTests"]
-        for desktop in (False, True):
-            command = ["bash", str(script)] + (["--desktop"] if desktop else [])
-            output = subprocess.check_output(command, text=True, env={
-                **os.environ, "PROJECT_DIR": str(self.root), "RILL_RECORD_STRESS": "0",
-            })
-            lanes = [line.split() for line in output.splitlines() if line.startswith("test ")]
-            for module in modules:
-                for interactive in (False, True):
-                    name = f"{module}.Fixture/test{'Desktop' if interactive else ''}Property"
-                    with self.subTest(desktop=desktop, name=name):
-                        matching = [
-                            args for args in lanes
-                            if ("--filter" not in args or re.search(args[args.index("--filter") + 1], name))
-                            and ("--skip" not in args or not re.search(args[args.index("--skip") + 1], name))
-                        ]
-                        self.assertEqual(len(matching), int(desktop or not interactive))
-                        if matching:
-                            parallel = not interactive and module in ("RillCoreTests", "RillRuntimeTests")
-                            self.assertEqual("--parallel" in matching[0], parallel)
+        for no_mlx in (False, True):
+            prefix = "test-no-mlx " if no_mlx else "test "
+            for desktop in (False, True):
+                command = ["bash", str(script), "--clean"]
+                if desktop:
+                    command.append("--desktop")
+                if no_mlx:
+                    command.append("--no-mlx")
+                output = subprocess.check_output(command, text=True, env={
+                    **os.environ, "PROJECT_DIR": str(self.root), "RILL_RECORD_STRESS": "0",
+                })
+                lines = output.splitlines()
+                self.assertIn("clean-no-mlx" if no_mlx else "clean", lines)
+                lanes = [line.split() for line in lines if line.startswith(prefix)]
+                for module in modules:
+                    for interactive in (False, True):
+                        name = f"{module}.Fixture/test{'Desktop' if interactive else ''}Property"
+                        with self.subTest(no_mlx=no_mlx, desktop=desktop, name=name):
+                            matching = [
+                                args for args in lanes
+                                if ("--filter" not in args or re.search(args[args.index("--filter") + 1], name))
+                                and ("--skip" not in args or not re.search(args[args.index("--skip") + 1], name))
+                            ]
+                            self.assertEqual(len(matching), int(desktop or not interactive))
+                            if matching:
+                                parallel = not interactive and module in ("RillCoreTests", "RillRuntimeTests")
+                                self.assertEqual("--parallel" in matching[0], parallel)
 
     def test_package_smoke_only_archives_a_verified_build_and_always_cleans_up(self):
         scripts = PROJECT / "scripts"
