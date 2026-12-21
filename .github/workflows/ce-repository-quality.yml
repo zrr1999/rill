@@ -25,21 +25,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Install locked development tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: "2026.12.7"
+          version: "2026.12.14"
       - name: Resolve locked packages before tracing
         run: |
           swift package --scratch-path .artifacts/build/codeql --force-resolved-versions resolve
           git diff --exit-code -- Package.resolved
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: swift
           build-mode: manual
       - name: Build application sources with tracing
         # SwiftBuild's Metal resource compilation fails under the macOS tracer.
         run: uv run --no-build --script scripts/build_driver.py build --build-system native --scratch-path .artifacts/build/codeql --arch arm64
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:swift
 
