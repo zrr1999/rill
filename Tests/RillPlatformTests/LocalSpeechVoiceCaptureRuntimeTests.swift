@@ -285,13 +285,23 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
 
   private func assertSealedCaptureDuringRetirement(cancel: Bool) async throws {
     let source = TestLocalSpeechAudioCaptureSource()
-    let gate = PreviewRetirementGate()
+    let retirementStarted = DispatchSemaphore(value: 0)
+    let gate = PreviewRetirementGate { retirementStarted.signal() }
     let runID = UUID()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.success("preview")], retirementGate: gate)
     let sealed = expectation(description: "All accepted samples sealed")
     let writer = try TestLocalSpeechRecordingWriter(
       fileURL: makeLocalSpeechOutputURL(runID: runID),
-      failure: .none, onFinalize: { sealed.fulfill() })
+      failure: .none,
+      beforeFinalize: {
+        XCTAssertEqual(
+          retirementStarted.wait(timeout: .now() + 3), .success,
+          "Preview retirement must start before WAV sealing"
+        )
+      },
+      onFinalize: {
+        sealed.fulfill()
+      })
     let runtime = LocalSpeechVoiceCaptureRuntime(
       permissionCheck: { true }, sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
@@ -1441,6 +1451,7 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   let fileURL: URL
 
   private let failure: Failure
+  private let beforeFinalize: @Sendable () -> Void
   private let onFinalize: @Sendable () -> Void
   private let lock = NSLock()
   private var storedFrameCount = 0
@@ -1450,7 +1461,13 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   var finalizeCount: Int { lock.withLock { storedFinalizeCount } }
   private var storedRemoveFrameLimitCount = 0
 
-  init(fileURL: URL, failure: Failure, onFinalize: @escaping @Sendable () -> Void = {}) throws {
+  init(
+    fileURL: URL,
+    failure: Failure,
+    beforeFinalize: @escaping @Sendable () -> Void = {},
+    onFinalize: @escaping @Sendable () -> Void = {}
+  ) throws {
+    self.beforeFinalize = beforeFinalize
     self.onFinalize = onFinalize
     self.fileURL = fileURL
     self.failure = failure
@@ -1504,6 +1521,7 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
       if failure == .finalize {
         throw TestLocalSpeechFailure.writerFinalize
       }
+      beforeFinalize()
       isClosed = true
       storedFinalizeCount += 1
       onFinalize()
@@ -1949,11 +1967,15 @@ private func readLocalSpeechWaveSamples(from url: URL) throws -> [Float] {
 }
 
 private actor PreviewRetirementGate {
+  private let onEnter: @Sendable () -> Void
   private var entered = false
   private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiter: CheckedContinuation<Void, Never>?
 
+  init(onEnter: @escaping @Sendable () -> Void = {}) { self.onEnter = onEnter }
+
   func enter() async {
+    onEnter()
     entered = true
     enteredWaiters.forEach { $0.resume() }
     enteredWaiters.removeAll()
