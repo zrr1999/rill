@@ -65,7 +65,7 @@ provenance; packaging validates the image and rendered renditions directly.
 | File | Reviewed SHA-256 |
 | --- | --- |
 | `Rill.svg` | `8d68b101dba2818f6312a38f92d3128be91e6ed1483d87cbc4ef9fac89fe494e` |
-| `AppIcon-1024-routed-voice-cursor.png` | `c6c6bd3647ca2cc2ae860c27832d2f8150c5832320ed7b4b7b95eae902fe2642` |
+| `AppIcon-1024-routed-voice-cursor.png` | `4ad22514f382e1a0ffed41e6e20f529f6b940d216cb2144873e5282bfca84aa3` |
 | `RillMenuBar.svg` | `7b0c39721acffe472f39125ed3db33a7d7b64a7d7c53571ddfec8b4189361388` |
 | `RillMenuBarTemplate.pdf` | `868bc83786453d77c52659e1d545f3c6780da0548dc4d1f350824dfe22304480` |
 | `RillMenuBarRecordsTemplate.pdf` | `b048f2ae23909b39d5d9d01232dd6f98ae62aac9f8174ac20b6c79aa8384c749` |
