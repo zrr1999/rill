@@ -72,6 +72,7 @@ class PublicationTests(unittest.TestCase):
         (self.dist / release.SUM).write_text(f"{hashlib.sha256(image).hexdigest()}  Rill.dmg\n")
         self.write_item()
         self.release = None
+        self.release_id = "12"
         self.remote_object = self.obj
         self.writes = []
         self.interrupt_after_first = False
@@ -113,9 +114,13 @@ class PublicationTests(unittest.TestCase):
         if args[0] == "api":
             if "/git/ref/" in args[1]:
                 return self.remote_object
-            if args[1] == "--paginate":
-                return "12" if self.release else ""
-            if args[1].endswith("/releases/12"):
+            if args[1] == "graphql":
+                self.assertIn(f"query={release.RELEASE_BY_TAG_QUERY}", args)
+                self.assertIn(f"owner={release.OWNER}", args)
+                self.assertIn(f"name={release.NAME}", args)
+                self.assertIn(f"tag={self.tag}", args)
+                return self.release_id if self.release else ""
+            if args[1].endswith(f"/releases/{self.release_id}"):
                 return json.dumps(self.release)
             self.fail(args)
         self.assertEqual(args[0], "release")
@@ -208,6 +213,12 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             self.stage()
         self.requests.assert_not_called()
+
+    def test_unexpected_release_identifier_is_rejected(self):
+        self.release = {"draft": True, "prerelease": False, "assets": [], "html_url": "https://github.com/zrr1999/rill/releases/test"}
+        self.release_id = "../releases"
+        with self.assertRaisesRegex(ValueError, "Unexpected release identifier"):
+            self.stage()
 
 
 if __name__ == "__main__":
