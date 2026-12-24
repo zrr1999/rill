@@ -59,7 +59,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/zendev-lab/zendev"
-rev = "66d020624b6d3e318c3e5c26acab29458998b74d"  # frozen: v0.6.0
+rev = "81ed5ffd0ca2fc51e035c38b9de6853a22131f16"  # frozen: v0.7.0
 hooks = [
   { id = "zendev-message-fix", stages = ["commit-msg"] },
 ]
