@@ -76,7 +76,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
 
       - name: Test evaluation tools without model or provider access
         run: uv run --no-build --locked --project tools pytest tools/tests
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
 
       - name: Identify the build toolchain
         id: toolchain
@@ -273,15 +273,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
 
       - name: Validate performance workload correctness
         run: bash scripts/build_benchmarks.sh
 
     if: needs.scope.outputs.performance_workloads == 'true'
   # Keep the exact required-check name configured in the main ruleset.
-  preflight:
-    name: Release preflight
+  required:
+    name: All Required Checks Passed (Tests)
     needs:
       - scope
       - tool-tests
@@ -323,8 +323,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/coverage
+      - uses: $/.github/actions/setup-tools
+      - uses: $/.github/actions/coverage
 
   preview-simulation:
     name: Record preview CPU simulation
@@ -339,4 +339,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/preview-simulation
+      - uses: $/.github/actions/preview-simulation

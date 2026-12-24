@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
 
       - name: Build documentation and validate Cloudflare static assets
         run: |
@@ -86,11 +86,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/audit-dependencies
+      - uses: $/.github/actions/setup-tools
+      - uses: $/.github/actions/audit-dependencies
 
-  checks:
-    name: Static checks
+  # Keep the exact required-check name configured in the main ruleset.
+  required:
+    name: All Required Checks Passed (Static Checks)
     needs: [lint, codeql, dependencies]
     if: ${{ always() }}
     runs-on: ubuntu-latest

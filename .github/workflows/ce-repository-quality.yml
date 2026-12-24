@@ -51,8 +51,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/audit-dependencies
+      - uses: $/.github/actions/setup-tools
+      - uses: $/.github/actions/audit-dependencies
 
   workflow-audit:
     name: Online Workflow Audit
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
         with:
           install_args: uv node
 
@@ -127,8 +127,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/setup-tools
-      - uses: ./.github/actions/coverage
+      - uses: $/.github/actions/setup-tools
+      - uses: $/.github/actions/coverage
 
   preview-simulation:
     name: Record preview CPU simulation
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/preview-simulation
+      - uses: $/.github/actions/preview-simulation
 
   mutation:
     name: Mutation Tests
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
+      - uses: $/.github/actions/setup-tools
 
       - name: Run mutation tests
         shell: bash
