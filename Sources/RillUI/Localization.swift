@@ -93,6 +93,9 @@ extension L10n {
     case voiceSetupAccessibilityNeeded
     case voiceSetupAccessibilityOptional
     case voiceSetupLocalPreparing
+    case voiceSetupKeepResident
+    case voiceSetupResidencyDetail
+    case voiceSetupLocalDisabled
     case voiceSetupLocalReady
     case voiceSetupLocalArchitectureUnsupported
     case voiceSetupLocalTrustMaterialUnavailable

@@ -13582,6 +13582,23 @@
         }
       }
     },
+    "interface.voiceSetupKeepResident": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the speech model in memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让语音识别模型常驻内存"
+          }
+        }
+      }
+    },
     "interface.voiceSetupLoading": {
       "extractionState": "manual",
       "localizations": {
@@ -13612,6 +13629,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "此构建未包含兼容的本地语音运行时。请使用受支持的 Rill 构建。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupLocalDisabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local speech recognition is off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音识别已停用"
           }
         }
       }
@@ -13690,13 +13724,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The selected local model is loaded for this app session."
+            "value": "The selected local model is ready to use."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所选本地模型已在本次 App 会话中加载。"
+            "value": "所选本地模型已就绪。"
           }
         }
       }
@@ -13724,13 +13758,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not prepared yet. It can download on first use; prepare now to avoid that delay."
+            "value": "Download the model now or on first use. You can choose whether to keep it in memory after setup."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未准备。首次使用时可以自动下载；现在准备可避免首次运行等待。"
+            "value": "可现在下载，也可首次使用时自动下载。准备好后可选择是否常驻内存。"
           }
         }
       }
@@ -13928,13 +13962,30 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable and prepare model"
+            "value": "Prepare model"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用并准备模型"
+            "value": "准备模型"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupResidencyDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, Rill loads the model when needed. Keeping it in memory speeds up dictation but uses more RAM."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认按需加载。常驻可加快听写启动，但会持续占用内存。"
           }
         }
       }
