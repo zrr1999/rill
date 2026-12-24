@@ -65,34 +65,42 @@ final class UIRenderEvidenceTests: XCTestCase {
       globalInputCapability: .permissionRequired
     ).model
     let ready = makeHarness(permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    let disabled = makeHarness(settingsStore: UITestSettingsStore(storage: [.enabledSpeechModels: "[]"])).model
+    await disabled.waitForInitialVoiceConfiguration()
     await setup.waitForInitialVoiceConfiguration()
     await ready.waitForInitialVoiceConfiguration()
-    ready.prepareLocalSpeechModel(enablingSelection: true)
+    ready.prepareLocalSpeechModel()
     await ready.voice.waitForLocalSpeechPreparation()
     XCTAssertTrue(ready.voiceSetupReadiness.isComplete)
     for language in AppLanguage.allCases {
+      disabled.setInterfaceLanguage(language)
       setup.setInterfaceLanguage(language)
       ready.setInterfaceLanguage(language)
       for dark in [false, true] {
         let appearance = dark ? "dark" : "light"
+        try await render(
+          MainShellView(model: disabled), size: NSSize(width: 820, height: 620), dark: dark, language: language,
+          to: output.appendingPathComponent("speech-disabled-\(language.rawValue)-\(appearance).png"))
         if let appPath = ProcessInfo.processInfo.environment["RILL_UI_APP_PATH"] {
           try await render(
             VoiceSetupPermissionInstructions(pane: .inputMonitoring, language: language, applicationURL: URL(filePath: appPath)),
             size: NSSize(width: 256, height: 205), dark: dark, language: language,
             to: output.appendingPathComponent("permission-guide-\(language.rawValue)-\(appearance).png"))
         }
-        for (name, model) in [("permissions", setup), ("practice", ready), ("result", ready)] {
+        for (name, model) in [("permissions", setup), ("practice", ready), ("resident", ready), ("result", ready)] {
+          ready.setSpeechModelResident(ready.selectedTrustedLocalSpeechModelIdentifier, resident: name == "resident")
           ready.voiceSetupPractice.phase =
             name == "result"
             ? .result(language == .simplifiedChinese ? "周五下午一起去散步。" : "Let's go for a walk on Friday afternoon.") : .ready
           try await render(
             VoiceSetupView(model: model).frame(maxWidth: .infinity, maxHeight: .infinity),
-            size: NSSize(width: 470, height: name == "permissions" ? 410 : 320),
+            size: NSSize(width: 470, height: name == "permissions" ? 440 : 360),
             dark: dark, language: language,
             to: output.appendingPathComponent("\(name)-\(language.rawValue)-\(appearance).png"))
         }
       }
     }
+    await disabled.recordWorkspace.shutdown()
   }
 
   func testRenderClipboardVault() async throws {

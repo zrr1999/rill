@@ -80,10 +80,13 @@ public enum MenuBarSystemSymbolPolicy {
 public enum MenuBarVoiceSetupStatus: Sendable, Equatable {
   case loading
   case incomplete
+  case disabled
   case ready
 
   init(readiness: VoiceSetupReadiness) {
-    if readiness.isComplete {
+    if readiness.provider == .localDisabled {
+      self = .disabled
+    } else if readiness.isComplete {
       self = .ready
     } else if readiness.globalInput == .checking
       || readiness.provider == .loading
@@ -165,6 +168,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return L10n.string(.menuStatusSetupLoading, language: language)
+    case .disabled:
+      return L10n.text(.voiceSetupLocalDisabled, language: language)
     case .incomplete:
       return L10n.string(.menuStatusFinishSetup, language: language)
     case .ready:
@@ -186,6 +191,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return L10n.string(.menuStatusSetupLoadingDetail, language: language)
+    case .disabled:
+      return nil
     case .incomplete:
       return L10n.string(.menuStatusFinishSetupDetail, language: language)
     case .ready:
@@ -210,6 +217,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return RillSystemSymbol.hourglassCircle.rawValue
+    case .disabled:
+      return RillSystemSymbol.pauseCircleFill.rawValue
     case .incomplete:
       return RillSystemSymbol.exclamationmarkCircleFill.rawValue
     case .ready:
@@ -498,7 +507,7 @@ public struct MenuBarStatusView: View {
         Label(panelState.statusTitle, systemImage: panelState.statusSystemImage)
       }
       .accessibilityIdentifier("menu.status.open-activity")
-    } else if panelState.voiceSetupStatus == .ready || model.voice.isRunning {
+    } else if panelState.voiceSetupStatus == .ready || panelState.voiceSetupStatus == .disabled || model.voice.isRunning {
       Label(panelState.statusTitle, systemImage: panelState.statusSystemImage)
         .accessibilityIdentifier("menu.status.summary")
     } else {

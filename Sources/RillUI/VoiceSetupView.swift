@@ -63,9 +63,47 @@ public struct VoiceSetupView: View {
         providerSetupRows(readiness.provider)
         privacySetupRows(readiness)
       }
+      if readiness.provider.isReady, !model.didFinishVoiceSetup, !model.trustedLocalSpeechModels.isEmpty {
+        residencyChoice
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .rillCard(.prominent)
+  }
+
+  private var residencyChoice: some View {
+    let language = model.settings.language
+    let selected = model.selectedTrustedLocalSpeechModelIdentifier
+    return Toggle(
+      isOn: Binding(
+        get: { model.settings.residentSpeechModelIDs.contains(selected) },
+        set: { model.setSpeechModelResident(selected, resident: $0) }
+      )
+    ) {
+      Text(L10n.text(.voiceSetupKeepResident, language: language))
+      Text(L10n.text(.voiceSetupResidencyDetail, language: language))
+    }
+    .toggleStyle(.checkbox)
+    .disabled(!model.settings.canMutateScalarSettings(in: .localSpeech))
+    .accessibilityIdentifier("voice-setup.keep-resident")
+    .alert(
+      L10n.settingsText(.settingsResidentMemoryWarning, language: language),
+      isPresented: Binding(
+        get: { model.pendingResidentSpeechModelBudget != nil },
+        set: { if !$0 { model.cancelPendingResidentSpeechModels() } }
+      ), presenting: model.pendingResidentSpeechModelBudget
+    ) { _ in
+      Button(L10n.settingsText(.settingsEnableAnyway, language: language)) { model.confirmPendingResidentSpeechModels() }
+      Button(L10n.recordText(.cancel, language: language), role: .cancel) { model.cancelPendingResidentSpeechModels() }
+    } message: { budget in
+      Text(
+        L10n.settingsResidentMemoryBudget(
+          estimatedGigabytes: Double(budget.estimatedPeakByteCount) / 1_073_741_824,
+          estimatedFractionPercent: budget.estimatedFraction * 100,
+          modelList: budget.models.map(\.id).joined(separator: ", "),
+          language: language
+        ))
+    }
   }
 
   @ViewBuilder
@@ -217,6 +255,8 @@ public struct VoiceSetupView: View {
         symbol: RillSystemSymbol.hourglass.rawValue,
         color: .secondary
       )
+    case .localDisabled:
+      EmptyView()
     case .localPreparing(let progress):
       VStack(alignment: .leading, spacing: 6) {
         setupRow(
@@ -254,7 +294,7 @@ public struct VoiceSetupView: View {
         symbol: RillSystemSymbol.questionmarkCircleFill.rawValue,
         color: .orange,
         actionTitle: L10n.text(.voiceSetupPrepareModel, language: model.settings.language),
-        action: { model.prepareLocalSpeechModel(enablingSelection: true) }
+        action: model.prepareLocalSpeechModel
       )
     case .localNeedsPreparation(let downloadIfNeeded):
       setupRow(
@@ -263,7 +303,7 @@ public struct VoiceSetupView: View {
         symbol: RillSystemSymbol.arrowDownCircleFill.rawValue,
         color: .orange,
         actionTitle: L10n.text(.voiceSetupPrepareModel, language: model.settings.language),
-        action: { model.prepareLocalSpeechModel(enablingSelection: true) }
+        action: model.prepareLocalSpeechModel
       )
     case .localPreparationFailed:
       setupRow(

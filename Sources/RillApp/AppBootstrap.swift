@@ -1845,6 +1845,7 @@ private enum AppModelFactory {
               let preparedModel = try await providers.mlxAudioSwiftRecognizer.prepareModel(
                 modelIdentifier: modelIdentifier,
                 downloadIfNeeded: settings.downloadIfNeeded,
+                releaseWhenIdle: !settings.residentModelIDs.contains(modelIdentifier),
                 progress: { update in
                   progressCallback(AppBootstrap.localSpeechPreparationProgress(update))
                 }

@@ -424,7 +424,7 @@ public struct MainShellView: View {
       model.considerInitialVoiceSetup()
     }
     .toolbar {
-      if model.voiceSetupPresentation != .waiting, !model.voiceSetupReadiness.isComplete || !model.didFinishVoiceSetup {
+      if model.shouldOfferVoiceSetup {
         voiceSetupToolbarItem
       }
       ToolbarSpacer(.fixed, placement: .primaryAction)
