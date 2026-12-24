@@ -34,7 +34,21 @@ private enum RillEntryPoint {
 }
 
 struct RillApplication: App {
-  fileprivate static let mainWindowID = "main"
+  private static let mainWindowID = "main"
+
+  static func setMainWindowOpen(_ isOpen: Bool) {
+    let policy: NSApplication.ActivationPolicy = isOpen ? .regular : .accessory
+    if NSApp.activationPolicy() != policy, !NSApp.setActivationPolicy(policy) {
+      NSLog("Rill could not change its activation policy to %@", String(describing: policy))
+    }
+  }
+
+  static func openMainWindow(_ openWindow: OpenWindowAction) {
+    // AppKit must see a regular app when it hands over the menu bar.
+    setMainWindowOpen(true)
+    NSApp.activate()
+    openWindow(id: mainWindowID)
+  }
 
   @NSApplicationDelegateAdaptor(VoiceInputApplicationDelegate.self)
   private var applicationDelegate
@@ -111,7 +125,7 @@ struct RillApplication: App {
 
   var body: some Scene {
     Window(container.model.localizedWindowTitle, id: Self.mainWindowID) {
-      MainShellView(model: container.model)
+      MainShellView(model: container.model, onWindowOpenChange: Self.setMainWindowOpen)
         .environment(updater?.settings)
         .environment(\.locale, container.model.settings.language.formattingLocale)
     }
@@ -154,23 +168,10 @@ private struct MenuBarContent: View {
   var body: some View {
     MenuBarStatusView(
       model: model,
-      openMainWindow: openMainWindowFromMenu,
+      openMainWindow: { RillApplication.openMainWindow(openWindow) },
       openAbout: openAboutFromMenu,
       quitApplication: { NSApp.terminate(nil) }
     )
-  }
-
-  private func openMainWindowFromMenu() {
-    NSApp.activate()
-
-    if let existingWindow = NSApp.windows.first(where: { window in
-      window.title == model.localizedWindowTitle && window.isVisible
-    }) {
-      existingWindow.makeKeyAndOrderFront(nil)
-      return
-    }
-
-    openWindow(id: RillApplication.mainWindowID)
   }
 
   private func openAboutFromMenu() {
@@ -189,7 +190,7 @@ private struct RillSettingsCommands: Commands {
     CommandGroup(replacing: .appSettings) {
       Button(L10n.text(.settingsMenuCommand, language: language)) {
         model.presentSettings()
-        openWindow(id: RillApplication.mainWindowID)
+        RillApplication.openMainWindow(openWindow)
       }
       .keyboardShortcut(",", modifiers: .command)
     }

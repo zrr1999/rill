@@ -1,4 +1,5 @@
 import RillTestSupport
+import SwiftUI
 import XCTest
 @testable import RillCore
 @testable import RillWorkflows
@@ -66,6 +67,31 @@ final class UnifiedWorkspaceTests: XCTestCase {
     let results = GlobalSearchIndex.makeStaticResults(language: .english, workflows: [])
     XCTAssertTrue(GlobalSearchIndex.filter(results, query: "Jev API").contains { $0.destination == .settingItem(.jevCredential) })
     XCTAssertTrue(GlobalSearchIndex.filter(results, query: "润色 判断").contains { $0.destination == .settingItem(.jevPolishing) })
+  }
+
+  func testOnlyClosingTheMainWindowEndsItsApplicationMenuSession() async {
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    model.voiceSetupPresentation = .dismissed
+    let frame = NSRect(x: 0, y: 0, width: 960, height: 720)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    var changes: [Bool] = []
+    let shell = MainShellView(model: model) { changes.append($0) }
+    let host = NSHostingView(rootView: shell)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(changes, [true])
+
+    model.presentSettings()
+    host.layoutSubtreeIfNeeded()
+    let panel = NSPanel(contentRect: frame, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.close()
+    XCTAssertEqual(changes, [true])
+
+    window.close()
+    XCTAssertEqual(changes, [true, false])
   }
 
   func testClosingSettingsClearsReturnIntentAndCannotReopenComparison() {
