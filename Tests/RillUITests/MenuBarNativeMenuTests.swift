@@ -51,21 +51,30 @@ final class MenuBarNativeMenuTests: XCTestCase {
         settingsStore: UITestSettingsStore(storage: [.interfaceLanguage: language.rawValue])
       ).model
       await model.waitForInitialVoiceConfiguration()
+      var openedSections: [SidebarSection] = []
       let menu = NSHostingMenu(
-        rootView: MenuBarStatusView(model: model).labelStyle(.titleOnly)
+        rootView: MenuBarStatusView(model: model, openMainWindow: { openedSections.append(model.selectedSidebarSection) })
+          .labelStyle(.titleOnly)
       )
       menu.update()
 
-      let firstAction = try XCTUnwrap(
-        menu.items.firstIndex {
-          $0.title == L10n.launcher(.menu, language: language)
-        })
-      let actions = menu.items[firstAction...].filter { !$0.isSeparatorItem }
+      let destinations = menu.items.prefix { !$0.isSeparatorItem }
+      XCTAssertEqual(
+        destinations.map(\.title),
+        [
+          L10n.string(.menuOpenMainWindow, language: language),
+          L10n.workspace(.allRecords, language: language),
+          L10n.text(.sidebarStream, language: language),
+          L10n.launcher(.menu, language: language),
+          L10n.string(.menuOpenDrafts, language: language),
+        ])
+      let first = try XCTUnwrap(destinations.first)
+      XCTAssertEqual(first.keyEquivalent.lowercased(), "o")
+      XCTAssertTrue(first.keyEquivalentModifierMask.contains(.command))
+      XCTAssertTrue(first.keyEquivalentModifierMask.contains(.shift) || first.keyEquivalent == "O")
+      let copyIndex = try XCTUnwrap(menu.items.firstIndex { $0.title == L10n.string(.menuCopyLastResult, language: language) })
+      let actions = Array(destinations) + menu.items[copyIndex...].filter { !$0.isSeparatorItem }
       XCTAssertEqual(actions.count, 12)
-      var didShowLauncher = false
-      model.launcher.showPanel = { didShowLauncher = true }
-      menu.performActionForItem(at: firstAction)
-      XCTAssertTrue(didShowLauncher)
       for item in actions {
         XCTAssertNotNil(item.image, "Missing native menu icon: \(item.title)")
         XCTAssertNil(item.view, "Use native menu items: \(item.title)")
@@ -73,16 +82,25 @@ final class MenuBarNativeMenuTests: XCTestCase {
       let settings = actions.filter { $0.title == L10n.text(.settingsTitle, language: language) }
       XCTAssertEqual(settings.count, 1)
       XCTAssertEqual(settings.first?.keyEquivalent, ",")
-      XCTAssertEqual(
-        actions.prefix(4).map(\.title),
-        [
-          L10n.launcher(.menu, language: language),
-          L10n.string(.menuOpenDrafts, language: language),
-          L10n.workspace(.allRecords, language: language),
-          L10n.text(.sidebarStream, language: language),
-        ])
+
+      model.selectSidebarSection(.workflows)
+      var didShowLauncher = false
+      model.launcher.showPanel = { didShowLauncher = true }
+      for index in 0..<4 { menu.performActionForItem(at: index) }
+      XCTAssertEqual(openedSections, [.workflows, .records, .stream])
+      XCTAssertTrue(didShowLauncher)
       await model.recordWorkspace.shutdown()
     }
+  }
+
+  func testShutdownMenuOmitsNavigationAndSeparators() {
+    _ = NSApplication.shared
+    let model = makeHarness().model
+    model.beginApplicationShutdown()
+    let menu = NSHostingMenu(rootView: MenuBarStatusView(model: model))
+    menu.update()
+    XCTAssertEqual(menu.items.first?.title, L10n.string(.applicationShutdownTitle, language: model.settings.language))
+    XCTAssertFalse(menu.items.contains { $0.isSeparatorItem || $0.title == L10n.string(.menuOpenMainWindow, language: model.settings.language) })
   }
 
   func testVoiceMenuUsesWorkflowOutputChoices() async throws {

@@ -354,30 +354,17 @@ public struct MenuBarStatusView: View {
 
   public var body: some View {
     Group {
-      statusHeader
-
       if !model.isApplicationShuttingDown {
-        Divider()
-
         Button {
-          model.launcher.showPanel?()
+          openMainWindow()
         } label: {
           Label(
-            L10n.launcher(.menu, language: model.settings.language),
-            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+            L10n.string(.menuOpenMainWindow, language: model.settings.language),
+            systemImage: RillSystemSymbol.macwindow.rawValue
           )
         }
-        .accessibilityIdentifier("menu.open-launcher")
-
-        Button {
-          model.recordWorkspace.buffers.openEditorAction()
-        } label: {
-          Label(
-            L10n.string(.menuOpenDrafts, language: model.settings.language),
-            systemImage: RillSystemSymbol.squareAndPencil.rawValue
-          )
-        }
-        .accessibilityIdentifier("menu.open-drafts")
+        .keyboardShortcut("o", modifiers: [.command, .shift])
+        .accessibilityIdentifier("menu.open-main-window")
 
         Button {
           model.selectSidebarSection(.records)
@@ -402,6 +389,32 @@ public struct MenuBarStatusView: View {
         }
         .accessibilityIdentifier("menu.open-activity")
 
+        Button {
+          model.launcher.showPanel?()
+        } label: {
+          Label(
+            L10n.launcher(.menu, language: model.settings.language),
+            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-launcher")
+
+        Button {
+          model.recordWorkspace.buffers.openEditorAction()
+        } label: {
+          Label(
+            L10n.string(.menuOpenDrafts, language: model.settings.language),
+            systemImage: RillSystemSymbol.squareAndPencil.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-drafts")
+
+        Divider()
+      }
+
+      statusHeader
+
+      if !model.isApplicationShuttingDown {
         Divider()
 
         Button {
@@ -447,16 +460,6 @@ public struct MenuBarStatusView: View {
         .accessibilityIdentifier("menu.workflows")
 
         Divider()
-
-        Button {
-          openMainWindow()
-        } label: {
-          Label(
-            L10n.string(.menuOpenMainWindow, language: model.settings.language),
-            systemImage: RillSystemSymbol.macwindow.rawValue
-          )
-        }
-        .keyboardShortcut("o", modifiers: [.command, .shift])
 
         Button {
           model.presentSettings()
