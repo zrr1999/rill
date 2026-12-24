@@ -169,6 +169,8 @@ Settings has six sidebar pages: General, Input, Model services, Vocabulary & Mem
 
 Main-window navigation keeps All Records, Activity, and Workflows in one top group, Collections below, and a glass Settings button in the bottom safe-area bar. `ToolbarSpacer` separates global search from the contextual toolbar actions. A single toolbar search opens grouped results. The Records compact Back path preserves selection; exact record navigation opens detail again even for the same selected record.
 
+The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, and Open Drafts. Status and recovery items follow these destinations so changing status never moves the first command.
+
 ## Elevation & Depth
 
 Native window and panel depth carries the hierarchy. The unified panel uses Liquid Glass for the page, navigation sidebar, mode track, selected mode, and action buttons. Reading surfaces, record previews, and draft editing stay opaque. Reduce Transparency or Increase Contrast selects an opaque control background through `RillGlass`. Each mounted mode owns a separate `GlassEffectContainer` so hidden effects cannot join the visible pane. The header has its own container. Custom effects apply directly to their content; native `.glass` and `.glassProminent` button styles own pointer, pressed, and disabled feedback. The primary action uses the system accent color. Reading surfaces, record previews, and draft editing stay opaque; individual records do not receive glass shells.
