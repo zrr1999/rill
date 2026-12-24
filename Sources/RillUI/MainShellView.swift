@@ -190,11 +190,13 @@ public struct MainShellView: View {
   @State private var sidebarFocusRequestGeneration = 0
   @State private var sidebarFocusCoordinator = SidebarFocusCoordinator()
   @FocusState private var settingsBackButtonFocused: Bool
+  private let onWindowOpenChange: @MainActor (Bool) -> Void
   private let sidebarFocusTurnWaiter: @MainActor @Sendable () async -> Void
   static let leadingSections: [SidebarSection] = [.records, .stream, .workflows]
 
-  public init(model: AppModel) {
+  public init(model: AppModel, onWindowOpenChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
     self.model = model
+    self.onWindowOpenChange = onWindowOpenChange
     sidebarFocusTurnWaiter = {
       await waitForMainRunLoopDefaultMode()
     }
@@ -205,6 +207,7 @@ public struct MainShellView: View {
     sidebarFocusTurnWaiter: @escaping @MainActor @Sendable () async -> Void
   ) {
     self.model = model
+    self.onWindowOpenChange = { _ in }
     self.sidebarFocusTurnWaiter = sidebarFocusTurnWaiter
   }
 
@@ -411,6 +414,7 @@ public struct MainShellView: View {
     }
     .background(
       SettingsWindowCloseObserver {
+        onWindowOpenChange(false)
         model.discardComparisonReturn()
         model.inputMethod?.cancelUpdate()
         model.inputMethod?.showsUpdateCompletion = false
@@ -427,6 +431,7 @@ public struct MainShellView: View {
       globalSearchToolbarItem
     }
     .onAppear {
+      onWindowOpenChange(true)
       model.refreshPermissions()
     }
     .task {

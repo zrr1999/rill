@@ -1153,14 +1153,12 @@ private struct FloatingRecordCollectionsView: View {
       onShowRecord: { id in
         Task { await model.showRecord(id) }
         onShowRecord()
-        NSApp.activate()
-        openWindow(id: "main")
+        RillApplication.openMainWindow(openWindow)
       }, onClose: onClose,
       onConfigureJev: { request in
         content.onConfigureJev()
         model.showSettings(request.section, item: request.item)
-        NSApp.activate()
-        openWindow(id: "main")
+        RillApplication.openMainWindow(openWindow)
       }
     )
     .id(ObjectIdentifier(content.session))

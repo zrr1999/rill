@@ -198,6 +198,8 @@ the application's own menu-bar icon retains its unboxed outline.
 
 ### Native actions and navigation
 
+The main window gives Rill a Dock icon and the native application menu when active. Closing it returns Rill to the menu bar. The quick panel and recording overlay leave the foreground app’s menu in place.
+
 Use native buttons and menus. Main-window and floating-workspace output uses `.glassProminent`; secondary copy and administration remain separate actions. Compact panel controls use `.controlSize(.small)`. Records keeps Copy reachable and secondary actions in the More menu. Selection, hover, keyboard focus, and inactive-window appearance come from native controls. Functional icons use SF Symbols through existing project conventions; icon-only buttons retain help and accessibility labels.
 
 The floating workspace uses a quiet text action for finishing editing or adding a draft, native `.glass` for Copy, and accent-colored `.glassProminent` for Send or Paste. Native styles own activation, accessibility, and pointer feedback. Actions keep their intrinsic label width inside a footer at least 56pt tall. The Collections footer shows the controller-provided delivery target as supporting text; Paste keeps a short visible label and exposes the full target in help and accessibility text. Long target names yield space before action labels do. Small custom draft actions keep a minimum 28pt hit height.
