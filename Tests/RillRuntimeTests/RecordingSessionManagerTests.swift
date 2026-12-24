@@ -2930,6 +2930,8 @@ final class RecordingSessionManagerTests: XCTestCase {
       eventBus: eventBus,
       diagnostics: diagnostics
     )
+    let releaseGate = RecordingReleaseSleepGate()
+    var pending = releaseGate.pending.makeAsyncIterator()
     let manager = makeTestRecordingSessionManager(
       audioCaptureService: audioCaptureService,
       hotkeyTap: HotkeyEventTap(),
@@ -2941,7 +2943,8 @@ final class RecordingSessionManagerTests: XCTestCase {
       eventBus: eventBus,
       diagnostics: diagnostics,
       privacyRunGate: makeRecordingTestPrivacyGate(),
-      workflowProvider: { [workflow] }
+      workflowProvider: { [workflow] },
+      deferredReleaseSleep: { await releaseGate.sleep(for: $0) }
     )
 
     await manager.processHotkeyEvent(
@@ -2951,14 +2954,20 @@ final class RecordingSessionManagerTests: XCTestCase {
     while await audioCaptureService.snapshot() == nil {
       await Task.yield()
     }
+    let request = await audioCaptureService.snapshot()
+    let runID = try XCTUnwrap(request?.runID)
 
     await manager.processHotkeyEvent(
       HotkeyEventTap.Event.pushToTalkReleased(.fnHold)
     )
-    try? await Task.sleep(for: .milliseconds(40))
+    let pendingRelease = await pending.next()
+    let release = try XCTUnwrap(pendingRelease)
+    XCTAssertEqual(release.duration, .milliseconds(140))
+
     await manager.processHotkeyEvent(
       HotkeyEventTap.Event.pushToTalkPressed(.fnHold)
     )
+    release.continuation.resume()
     await audioCaptureService.allowStartToFinish()
     await manager.waitForHotkeyLifecycleTasksToDrainForTesting()
 
@@ -2966,13 +2975,8 @@ final class RecordingSessionManagerTests: XCTestCase {
     let currentState = await manager.currentState()
 
     XCTAssertEqual(cancelCallCount, 0)
-    if case .recording = currentState {
-      XCTAssertTrue(true)
-    } else {
-      XCTFail(
-        "Expected recording state after the deferred release was cancelled by a repeated press."
-      )
-    }
+    XCTAssertEqual(currentState, .recording(runID))
+    await manager.stopForApplicationShutdown()
   }
 
   func testTapInterruptionWhilePreparingStillDeliversFinalPhysicalRelease() async throws {
