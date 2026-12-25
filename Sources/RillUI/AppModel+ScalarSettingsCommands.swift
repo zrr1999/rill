@@ -1,6 +1,28 @@
 import RillCore
 
 extension AppModel {
+  func setScreenshotShortcut(_ shortcut: KeyboardShortcut?) {
+    guard settings.canMutateScalarSettings(in: .input) else { return }
+    applyScreenshotShortcut(shortcut)
+    if !screenshotShortcutConflict {
+      persistStringSetting(shortcut?.storageString ?? "off", for: .screenshotHotkey)
+    }
+  }
+
+  func applyScreenshotShortcut(_ shortcut: KeyboardShortcut?) {
+    if let shortcut,
+      !GlobalHotkeyPolicy.acceptsScreenshot(shortcut)
+        || .keyboardShortcut(shortcut) == settings.recordPanelHotkeyBinding
+        || .keyboardShortcut(shortcut) == settings.bufferOutputHotkeyBinding
+    {
+      screenshotShortcutConflict = true
+      return
+    }
+    screenshotShortcutConflict = false
+    settings.screenshotShortcut = shortcut
+    updateScreenshotShortcut?(shortcut)
+  }
+
   func setLauncherProjects(_ editor: ProjectEditor, enabled: Bool) {
     guard settings.canMutateScalarSettings(in: .launcher) else { return }
     launcher.configureProjects(editor, enabled: enabled)

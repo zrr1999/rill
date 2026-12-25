@@ -60,7 +60,7 @@ enum HotkeyCaptureFocusMove {
 }
 
 struct HotkeyRecorderView: View {
-  let binding: HotkeyBindingDescriptor
+  let binding: HotkeyBindingDescriptor?
   let language: AppLanguage
   let beginRecordPanelShortcutRecording: () -> UUID
   let endRecordPanelShortcutRecording: (UUID) -> Void
@@ -68,6 +68,7 @@ struct HotkeyRecorderView: View {
   let onRecord: (RillCore.KeyboardShortcut) -> Void
   let onReset: () -> Void
   var commandLabel: String? = nil
+  var resetLabel: String? = nil
   var identifier = "settings.clipboard-hotkey"
 
   @State private var isRecording = false
@@ -125,11 +126,11 @@ struct HotkeyRecorderView: View {
         .accessibilityHint(L10n.text(.recordPanelHotkeyHint, language: language))
         .accessibilityIdentifier("\(identifier).record")
 
-        Button(L10n.text(.recordPanelHotkeyReset, language: language)) {
+        Button(resetLabel ?? L10n.text(.recordPanelHotkeyReset, language: language)) {
           cancelRecording()
           onReset()
         }
-        .help(L10n.settingsText(.settingsHotkeyResetHelp, language: language))
+        .help(resetLabel ?? L10n.settingsText(.settingsHotkeyResetHelp, language: language))
         .accessibilityIdentifier("\(identifier).reset")
       }
 
@@ -158,6 +159,8 @@ struct HotkeyRecorderView: View {
     }
 
     switch binding {
+    case nil:
+      return L10n.text(.screenshotUnassigned, language: language)
     case .doubleCommand:
       return L10n.text(.recordPanelHotkeyDefault, language: language)
     case .keyboardShortcut(let shortcut):

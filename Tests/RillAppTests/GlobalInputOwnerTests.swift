@@ -130,6 +130,18 @@ final class GlobalInputOwnerTests: XCTestCase {
     XCTAssertEqual(probe.uninstallCount, 1)
   }
 
+  func testOwnerRoutesScreenshotWithoutClipboardCapture() async {
+    let tap = HotkeyEventTap()
+    let requested = expectation(description: "Screenshot requested")
+    let owner = GlobalInputOwner(
+      hotkeyTap: tap, installTap: { true }, uninstallTap: {},
+      permissionChecker: { true }, screenshotHandler: { requested.fulfill() })
+    await owner.start()
+    tap.testingEmit(.screenshotRequested)
+    await fulfillment(of: [requested], timeout: 2)
+    await owner.stop()
+  }
+
   func testOwnerRoutesRunScopedEscapeCancellation() async {
     let hotkeyTap = HotkeyEventTap()
     let probe = GlobalInputOwnerProbe(installationOutcomes: [true])

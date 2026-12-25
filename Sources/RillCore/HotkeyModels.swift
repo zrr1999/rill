@@ -91,6 +91,15 @@ public enum GlobalHotkeyPolicy {
     return nil
   }
 
+  /// Keep the macOS screenshot and clipboard variants and Weft's own ⇧⌘2 available.
+  public static func acceptsScreenshot(_ shortcut: KeyboardShortcut) -> Bool {
+    guard accepts(shortcut), shortcut != .outputNext, ![48, 53].contains(shortcut.keyCode) else { return false }
+    let digits: Set<UInt16> = [19, 20, 21, 23, 22]
+    return
+      !(digits.contains(shortcut.keyCode)
+      && (shortcut.modifiers == [.shift, .command] || shortcut.modifiers == [.control, .shift, .command]))
+  }
+
   public static func accepts(_ shortcut: KeyboardShortcut) -> Bool {
     rejection(for: shortcut) == nil
   }

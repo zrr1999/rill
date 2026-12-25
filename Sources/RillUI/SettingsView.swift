@@ -182,6 +182,24 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
+          Section(L10n.text(.screenshotTitle, language: model.settings.language)) {
+            HotkeyRecorderView(
+              binding: model.settings.screenshotShortcut.map(HotkeyBindingDescriptor.keyboardShortcut),
+              language: model.settings.language,
+              beginRecordPanelShortcutRecording: model.beginRecordPanelShortcutRecording,
+              endRecordPanelShortcutRecording: model.endRecordPanelShortcutRecording,
+              commitRecordPanelShortcutRecording: model.commitRecordPanelShortcutRecording,
+              onRecord: { model.setScreenshotShortcut($0) },
+              onReset: { model.setScreenshotShortcut(nil) },
+              commandLabel: L10n.text(.screenshotShortcut, language: model.settings.language),
+              resetLabel: L10n.text(.screenshotClear, language: model.settings.language),
+              identifier: "settings.screenshot-hotkey"
+            )
+            .disabled(!model.settings.canMutateScalarSettings(in: .input))
+            if model.screenshotShortcutConflict {
+              Text(L10n.text(.screenshotConflict, language: model.settings.language)).foregroundStyle(.red)
+            }
+          }
           launcherSettingsSection
           if let input = model.inputMethod {
             InputMethodSettingsView(

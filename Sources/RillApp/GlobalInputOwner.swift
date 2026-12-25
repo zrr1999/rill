@@ -15,6 +15,7 @@ actor GlobalInputOwner {
   private let uninstallTap: @Sendable () -> Void
   private let permissionChecker: @Sendable () -> Bool
   private let capabilityObserver: @Sendable (GlobalInputCapability) async -> Void
+  private let screenshotHandler: @MainActor @Sendable () -> Void
   private let liveAudioCancellationHandler: @Sendable (UUID) async -> Void
 
   private var started = false
@@ -32,6 +33,7 @@ actor GlobalInputOwner {
       PermissionGate.hasGlobalInputAccess()
     },
     capabilityObserver: @escaping @Sendable (GlobalInputCapability) async -> Void = { _ in },
+    screenshotHandler: @escaping @MainActor @Sendable () -> Void = {},
     liveAudioCancellationHandler: @escaping @Sendable (UUID) async -> Void = { _ in }
   ) {
     self.hotkeyTap = hotkeyTap
@@ -40,6 +42,7 @@ actor GlobalInputOwner {
     self.uninstallTap = uninstallTap ?? { hotkeyTap.uninstall() }
     self.permissionChecker = permissionChecker
     self.capabilityObserver = capabilityObserver
+    self.screenshotHandler = screenshotHandler
     self.liveAudioCancellationHandler = liveAudioCancellationHandler
   }
 
@@ -89,6 +92,10 @@ actor GlobalInputOwner {
   }
 
   private func handle(_ event: HotkeyEventTap.Event) async {
+    if case .screenshotRequested = event, started, !stopped {
+      await screenshotHandler()
+      return
+    }
     if case .liveAudioCancellationRequested(let runID) = event {
       await liveAudioCancellationHandler(runID)
       return

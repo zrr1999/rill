@@ -6,6 +6,23 @@ import RillCore
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
+struct ScreenCaptureExclusions {
+  private let identifiers: Set<String>
+
+  init(_ applications: Set<String>) {
+    identifiers = Set(applications.map { SensitiveAppRule(bundleIdentifier: $0).normalizedBundleIdentifier })
+  }
+
+  func isSensitive(_ bundleIdentifier: String) -> Bool {
+    identifiers.contains(SensitiveAppRule(bundleIdentifier: bundleIdentifier).normalizedBundleIdentifier)
+  }
+
+  func applications(in content: SCShareableContent) -> [SCRunningApplication] {
+    let ownPID = ProcessInfo.processInfo.processIdentifier
+    return content.applications.filter { $0.processID == ownPID || isSensitive($0.bundleIdentifier) }
+  }
+}
+
 @MainActor
 public final class ScreenContextCapture: ScreenContextCapturing {
   public init() {}
@@ -23,16 +40,13 @@ public final class ScreenContextCapture: ScreenContextCapturing {
     else {
       throw ContextCorrectionError.invalidReference
     }
-    let excludingApplications = Set(excludingApplications.map { SensitiveAppRule(bundleIdentifier: $0).normalizedBundleIdentifier })
+    let exclusions = ScreenCaptureExclusions(excludingApplications)
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     try Task.checkCancellation()
     guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
       throw ContextCorrectionError.invalidReference
     }
-    let ownPID = ProcessInfo.processInfo.processIdentifier
-    let excluded = content.applications.filter {
-      $0.processID == ownPID || excludingApplications.contains(SensitiveAppRule(bundleIdentifier: $0.bundleIdentifier).normalizedBundleIdentifier)
-    }
+    let excluded = exclusions.applications(in: content)
     guard !excluded.contains(where: { $0.processID == pid }) else { throw ContextCorrectionError.invalidReference }
     let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
     let configuration = SCStreamConfiguration()

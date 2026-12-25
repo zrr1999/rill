@@ -58,6 +58,9 @@ public final class AppModel {
   /// asking the shell to reclaim the sidebar; typed destinations own that focus.
   public internal(set) var settingsSidebarFocusRestoreGeneration: UInt64 = 0
   package let launcher: LauncherModel
+  @ObservationIgnored package var takeScreenshot: (() -> Void)?
+  @ObservationIgnored package var updateScreenshotShortcut: ((KeyboardShortcut?) -> Void)?
+  var screenshotShortcutConflict = false
   let recordInteractions: RecordInteractionServices
   internal var workflowEditorNavigationRequest: WorkflowEditorNavigationRequest?
 

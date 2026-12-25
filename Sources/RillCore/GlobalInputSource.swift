@@ -6,6 +6,7 @@ public enum PushToTalkGesture: String, Sendable, Equatable {
 }
 
 public enum GlobalInputEvent: Sendable, Equatable {
+  case screenshotRequested
   case recordPanelRequested
   case recordBufferOutputRequested
   case pushToTalkPressed(PushToTalkGesture)
