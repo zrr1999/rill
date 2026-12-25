@@ -200,7 +200,7 @@ the application's own menu-bar icon retains its unboxed outline.
 
 ### Native actions and navigation
 
-The main window gives Rill a Dock icon and the native application menu when active. Closing it returns Rill to the menu bar. The quick panel and recording overlay leave the foreground app’s menu in place.
+The main window gives Rill a Dock icon and the native application menu when active. Closing it returns Rill to the menu bar. Both the application menu and the menu bar extra place Check for Updates… immediately below Settings. The command stays visible but disabled when the updater is unavailable. The quick panel and recording overlay leave the foreground app’s menu in place.
 
 Use native buttons and menus. Main-window and floating-workspace output uses `.glassProminent`; secondary copy and administration remain separate actions. Compact panel controls use `.controlSize(.small)`. Records keeps Copy reachable and secondary actions in the More menu. Selection, hover, keyboard focus, and inactive-window appearance come from native controls. Functional icons use SF Symbols through existing project conventions; icon-only buttons retain help and accessibility labels.
 

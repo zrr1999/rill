@@ -25235,7 +25235,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新渠道"
+            "value": "更新通道"
           }
         }
       }
@@ -25269,7 +25269,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "稳定版只接收正式更新。每日版还会在代码有变化时接收预发布版本。切回稳定版不会自动降级。"
+            "value": "默认只接收正式版。选择每日版后，还会在代码有变化时收到预发布版本。切回正式版不会自动降级。"
           }
         }
       }
@@ -25320,7 +25320,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "稳定版"
+            "value": "正式版"
           }
         }
       }

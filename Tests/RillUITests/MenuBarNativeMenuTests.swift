@@ -74,14 +74,19 @@ final class MenuBarNativeMenuTests: XCTestCase {
       XCTAssertTrue(first.keyEquivalentModifierMask.contains(.shift) || first.keyEquivalent == "O")
       let copyIndex = try XCTUnwrap(menu.items.firstIndex { $0.title == L10n.string(.menuCopyLastResult, language: language) })
       let actions = Array(destinations) + menu.items[copyIndex...].filter { !$0.isSeparatorItem }
-      XCTAssertEqual(actions.count, 12)
+      XCTAssertEqual(actions.count, 13)
       for item in actions {
         XCTAssertNotNil(item.image, "Missing native menu icon: \(item.title)")
         XCTAssertNil(item.view, "Use native menu items: \(item.title)")
       }
       let settings = actions.filter { $0.title == L10n.text(.settingsTitle, language: language) }
       XCTAssertEqual(settings.count, 1)
-      XCTAssertEqual(settings.first?.keyEquivalent, ",")
+      let settingsItem = try XCTUnwrap(settings.first)
+      XCTAssertEqual(settingsItem.keyEquivalent, ",")
+      let checkTitle = L10n.settingsText(.settingsUpdateCheck, language: language)
+      let check = try XCTUnwrap(menu.item(withTitle: checkTitle))
+      XCTAssertEqual(menu.index(of: check), menu.index(of: settingsItem) + 1)
+      XCTAssertFalse(check.isEnabled)
 
       model.selectSidebarSection(.workflows)
       var didShowLauncher = false
@@ -93,6 +98,32 @@ final class MenuBarNativeMenuTests: XCTestCase {
     }
   }
 
+  func testCheckForUpdatesTracksAvailabilityAndDoesNotOpenTheMainWindow() async throws {
+    _ = NSApplication.shared
+    let model = makeHarness().model
+    await model.waitForInitialVoiceConfiguration()
+    var channel = UpdateChannel.stable
+    var checks: [UpdateChannel] = []
+    let updates = UpdateSettings(
+      channel: channel, automaticallyDownloads: false, changeChannel: { channel = $0 },
+      changeDownloads: { _ in }, checkForUpdates: { checks.append(channel) })
+    let menu = NSHostingMenu(
+      rootView: MenuBarStatusView(model: model, openMainWindow: { XCTFail("Opened main window") })
+        .environment(updates))
+    let title = L10n.settingsText(.settingsUpdateCheck, language: model.settings.language)
+    for (selection, available) in [(UpdateChannel.stable, true), (.nightly, false), (.nightly, true)] {
+      updates.channel = selection
+      updates.canCheckForUpdates = available
+      await waitForMainRunLoopDefaultMode()
+      menu.update()
+      let item = try XCTUnwrap(menu.item(withTitle: title))
+      XCTAssertEqual(item.isEnabled, available)
+      menu.performActionForItem(at: menu.index(of: item))
+    }
+    XCTAssertEqual(checks, [.stable, .nightly])
+    await model.recordWorkspace.shutdown()
+  }
+
   func testShutdownMenuOmitsNavigationAndSeparators() {
     _ = NSApplication.shared
     let model = makeHarness().model
@@ -100,6 +131,7 @@ final class MenuBarNativeMenuTests: XCTestCase {
     let menu = NSHostingMenu(rootView: MenuBarStatusView(model: model))
     menu.update()
     XCTAssertEqual(menu.items.first?.title, L10n.string(.applicationShutdownTitle, language: model.settings.language))
+    XCTAssertNil(menu.item(withTitle: L10n.settingsText(.settingsUpdateCheck, language: model.settings.language)))
     XCTAssertFalse(menu.items.contains { $0.isSeparatorItem || $0.title == L10n.string(.menuOpenMainWindow, language: model.settings.language) })
   }
 
