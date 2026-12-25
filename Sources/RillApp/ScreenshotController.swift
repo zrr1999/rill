@@ -13,6 +13,8 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
   private let pasteboard: SystemClipboardPort
   private var panel: ScreenshotPanel?
   private var savePanel: NSSavePanel?
+  private var webSelection = ScreenshotView.WebSelection.hidden
+  private var webPID: pid_t?
   private var operation: Task<Void, Never>?
   private var watch: Task<Void, Never>?
   private var language = AppLanguage.english
@@ -57,6 +59,13 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
       do {
         let image = try await DesktopScreenshotCapture().capture(displayID: displayID, excludingApplications: excluded)
         guard isCurrent(session) else { return }
+        if let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
+          bundle == "com.zrr1999.weft", !excluded.contains(SensitiveAppRule(bundleIdentifier: bundle).normalizedBundleIdentifier),
+          WeftCaptureClient.isAvailable
+        {
+          webPID = app.processIdentifier
+          webSelection = .offered
+        }
         session.show(image)
         present(session)
       } catch {
@@ -93,9 +102,11 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
     }
     window.command = command
     window.selecting = session.phase == .selecting
+    window.canPickWeb = window.selecting && (webSelection == .offered || webSelection == .unavailable)
     window.delegate = self
     window.title = L10n.text(.screenshotTitle, language: language)
-    let view = ScreenshotView(image: image, phase: session.phase, language: language, perform: command)
+    let view = ScreenshotView(
+      image: image, phase: session.phase, language: language, webSelection: webSelection, perform: command)
     window.contentView = NSHostingView(rootView: view)
     if panel == nil {
       panel = window
@@ -105,7 +116,10 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
   }
 
   private func handle(_ action: ScreenshotCommand, session: ScreenshotSession) {
+    guard webSelection != .connecting || action == .cancel else { return }
     switch action {
+    case .selectWeb:
+      pickWeb(session)
     case .cancel:
       cancel()
     case .retake:
@@ -129,6 +143,40 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
         self.savePanel = nil
         guard self.isCurrent(session), response == .OK, let url = save.url else { return }
         self.export(session, to: url)
+      }
+    }
+  }
+
+  private func pickWeb(_ session: ScreenshotSession) {
+    guard panel?.canPickWeb == true, let screen, let webPID else { return }
+    guard let target = WeftScreenshotTarget.current(on: screen), target.pid == webPID else {
+      webSelection = .unavailable
+      return present(session)
+    }
+    webSelection = .connecting
+    present(session)
+    operation = Task {
+      let result = await WeftScreenshotPicker.pick(target, using: WeftCaptureClient()) {
+        guard self.isCurrent(session), self.panel?.isKeyWindow == true,
+          WeftScreenshotTarget.current(on: screen) == target
+        else { return false }
+        self.dismissPanel()
+        session.releaseDesktop()
+        return true
+      }
+      guard isCurrent(session) else { return }
+      switch result {
+      case .keepDesktop:
+        webSelection = .unavailable
+        present(session)
+      case .cancelled:
+        cancel()
+      case .preview(let image):
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == webPID,
+          session.previewWebSelection(image)
+        else { return cancel() }
+        webSelection = .hidden
+        present(session)
       }
     }
   }
@@ -179,11 +227,17 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
     let save = savePanel
     savePanel = nil
     save?.cancel(nil)
+    dismissPanel()
+    webSelection = .hidden
+    webPID = nil
+    screen = nil
+  }
+
+  private func dismissPanel() {
     panel?.delegate = nil
     panel?.orderOut(nil)
     panel?.contentView = nil
     panel = nil
-    screen = nil
   }
 
   func shutdown() async {
@@ -226,6 +280,18 @@ final class ScreenshotSession {
   func show(_ image: CGImage) {
     guard !closed, self.image == nil else { return }
     self.image = image
+  }
+
+  func releaseDesktop() {
+    guard phase == .selecting else { return }
+    image = nil
+  }
+
+  func previewWebSelection(_ result: CGImage) -> Bool {
+    guard !closed, phase == .selecting, image == nil else { return false }
+    image = result
+    phase = .preview
+    return true
   }
 
   func select(_ pixels: CGRect?) -> Bool {
@@ -274,6 +340,7 @@ final class ScreenshotSession {
 private final class ScreenshotPanel: NSPanel {
   var command: ((ScreenshotCommand) -> Void)?
   var selecting = false
+  var canPickWeb = false
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 
@@ -294,6 +361,9 @@ private final class ScreenshotPanel: NSPanel {
       let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
       switch (event.keyCode, flags) {
       case (53, []): return command?(.cancel) ?? ()
+      case (48, []) where canPickWeb:
+        if !event.isARepeat { command?(.selectWeb) }
+        return
       case (49, []) where selecting: return command?(.entireScreen) ?? ()
       case (36, []), (8, .command): return command?(.copy) ?? ()
       case (1, .command): return command?(.save) ?? ()

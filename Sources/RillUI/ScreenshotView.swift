@@ -3,7 +3,7 @@ import SwiftUI
 
 package enum ScreenshotCommand: Equatable {
   case select(CGRect)
-  case entireScreen, cancel, retake, copy, save
+  case entireScreen, cancel, retake, copy, save, selectWeb
 }
 
 package struct ScreenshotView: View {
@@ -11,13 +11,22 @@ package struct ScreenshotView: View {
     case selecting, preview, exporting, retry
   }
 
+  package enum WebSelection: Equatable {
+    case hidden, offered, connecting, unavailable
+  }
+
+  let webSelection: WebSelection
   let image: CGImage
   let phase: Phase
   let language: AppLanguage
   let perform: (ScreenshotCommand) -> Void
   @GestureState private var selection: CGRect?
 
-  package init(image: CGImage, phase: Phase, language: AppLanguage, perform: @escaping (ScreenshotCommand) -> Void) {
+  package init(
+    image: CGImage, phase: Phase, language: AppLanguage, webSelection: WebSelection = .hidden,
+    perform: @escaping (ScreenshotCommand) -> Void
+  ) {
+    self.webSelection = webSelection
     self.image = image
     self.phase = phase
     self.language = language
@@ -33,11 +42,24 @@ package struct ScreenshotView: View {
       if phase == .selecting {
         ZStack(alignment: .bottom) {
           canvas(size: proxy.size)
+            .allowsHitTesting(webSelection != .connecting)
           if selection == nil {
             HStack(spacing: RillSpacing.card) {
-              Text(text(.screenshotSelect)).font(.callout)
-              Button(text(.screenshotScreen)) { perform(.entireScreen) }
-                .keyboardShortcut(.space, modifiers: [])
+              if webSelection == .connecting {
+                ProgressView().controlSize(.small)
+                Text(text(.screenshotConnecting))
+              } else {
+                Text(text(.screenshotSelect)).font(.callout)
+                if webSelection != .hidden {
+                  Divider().frame(height: 18)
+                  Text(text(webSelection == .offered ? .screenshotWeb : .screenshotWebRetry))
+                    .font(.callout.weight(.medium))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { perform(.selectWeb) }
+                }
+                Button(text(.screenshotScreen)) { perform(.entireScreen) }
+                  .keyboardShortcut(.space, modifiers: [])
+              }
               cancelButton
             }
             .modifier(ScreenshotControls())

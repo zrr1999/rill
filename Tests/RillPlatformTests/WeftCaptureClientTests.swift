@@ -1,0 +1,162 @@
+import Darwin
+import Foundation
+import ImageIO
+import RillCore
+import Testing
+import UniformTypeIdentifiers
+@testable import RillPlatform
+
+@MainActor
+struct WeftCaptureClientTests {
+  enum Scenario: CaseIterable, Sendable {
+    case image, wrongProcess, unsigned, staleReady, staleResult, cancel, stop, stalled, hugeHeader, hugeBody, truncated, invalidImage
+  }
+
+  @Test(arguments: Scenario.allCases)
+  func oneShotHandoff(_ scenario: Scenario) async throws {
+    let server = try CaptureTestListener()
+    let bytes = try Self.png(width: 40)
+    let client =
+      scenario == .unsigned
+      ? WeftCaptureClient(socketURL: server.url)
+      : WeftCaptureClient(socketURL: server.url, resultTimeout: scenario == .stalled ? .milliseconds(100) : .seconds(5)) { !$0.isEmpty }
+    async let accepted: Void = server.serve(scenario, png: bytes) {
+      Task { @MainActor in client.cancel() }
+    }
+    do {
+      try await client.prepare(windowID: 42, expectedPID: scenario == .wrongProcess ? getpid() + 1 : getpid())
+      let result = try await client.begin()
+      #expect(scenario == .image)
+      #expect(result.width == 40)
+      #expect(result.height == 3)
+    } catch {
+      switch scenario {
+      case .image: throw error
+      case .unsigned, .wrongProcess: #expect((error as? POSIXError)?.code == .EACCES)
+      case .stalled: #expect((error as? OperationDeadlineError) == .timedOut)
+      case .cancel: #expect(error is CancellationError)
+      case .stop, .truncated: #expect((error as? POSIXError)?.code == .ECONNRESET)
+      case .invalidImage: #expect((error as? POSIXError)?.code == .EBADMSG)
+      case .hugeHeader, .hugeBody, .staleReady, .staleResult: #expect((error as? POSIXError)?.code == .EPROTO)
+      }
+    }
+    try await accepted
+    await #expect(throws: POSIXError.self) { try await client.begin() }
+  }
+
+  @Test func rejectsOversizeDimensionsBeforeDecoding() throws {
+    let tooWide = try Self.png(width: 16_385)
+    #expect(WeftCaptureClient.decodePNG(tooWide) == nil)
+  }
+
+  private static func png(width: Int) throws -> Data {
+    let context = try #require(
+      CGContext(
+        data: nil, width: width, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, image, nil)
+    try #require(CGImageDestinationFinalize(destination))
+    return data as Data
+  }
+}
+
+/// A real private Unix socket, with no browser or access to a user's profile.
+private final class CaptureTestListener: Sendable {
+  let url = URL(fileURLWithPath: "/tmp/rill-capture-\(UUID().uuidString).sock")
+  let listener: Int32
+
+  init() throws {
+    listener = socket(AF_UNIX, SOCK_STREAM, 0)
+    try #require(listener >= 0)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(url.path.utf8) + [0]) }
+    let result = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    try #require(result == 0 && chmod(url.path, 0o600) == 0 && listen(listener, 1) == 0)
+  }
+
+  deinit {
+    close(listener)
+    unlink(url.path)
+  }
+
+  func serve(_ scenario: WeftCaptureClientTests.Scenario, png: Data, stop: @escaping @Sendable () -> Void) async throws {
+    try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(with: Result { try self.respond(scenario, png: png, stop: stop) })
+      }
+    }
+  }
+
+  private func respond(_ scenario: WeftCaptureClientTests.Scenario, png: Data, stop: @Sendable () -> Void) throws {
+    var poller = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+    try #require(poll(&poller, 1, 5_000) == 1)
+    let fd = accept(listener, nil, nil)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    var one: Int32 = 1
+    try #require(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0)
+    try #require(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one))) == 0)
+    if scenario != .wrongProcess && scenario != .unsigned {
+      let first = try readHeader(fd)
+      try #require(first == WeftCaptureHeader(.prepare, id: first.id, windowID: 42))
+      if scenario == .hugeHeader {
+        try write(Data([0, 0, 4, 1]), fd)
+      } else {
+        try send(WeftCaptureHeader(.ready, id: scenario == .staleReady ? UUID() : first.id), fd)
+        if scenario != .staleReady {
+          let second = try readHeader(fd)
+          try #require(second == WeftCaptureHeader(.begin, id: first.id))
+          switch scenario {
+          case .stalled: break
+          case .stop: stop()
+          case .cancel: try send(WeftCaptureHeader(.cancel, id: first.id), fd)
+          case .hugeBody: try send(WeftCaptureHeader(.result, id: first.id, byteCount: 32 * 1024 * 1024 + 1), fd)
+          case .staleResult: try send(WeftCaptureHeader(.result, id: UUID(), byteCount: png.count), fd)
+          case .truncated:
+            try send(WeftCaptureHeader(.result, id: first.id, byteCount: png.count), fd)
+            return
+          default:
+            let image = scenario == .invalidImage ? Data([0, 1, 2]) : png
+            try send(WeftCaptureHeader(.result, id: first.id, byteCount: image.count), fd)
+            try write(image, fd)
+          }
+        }
+      }
+    }
+    // Clients must release a blocked response reader on timeout and cancel.
+    // An untrusted listener must never receive even a prepare header.
+    var byte: UInt8 = 0
+    try #require(recv(fd, &byte, 1, 0) == 0)
+  }
+
+  private func write(_ data: Data, _ fd: Int32) throws {
+    let n = data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+    try #require(n == data.count)
+  }
+
+  private func send(_ header: WeftCaptureHeader, _ fd: Int32) throws {
+    let bytes = try JSONEncoder().encode(header)
+    var count = UInt32(bytes.count).bigEndian
+    try write(withUnsafeBytes(of: &count) { Data($0) }, fd)
+    try write(bytes, fd)
+  }
+
+  private func readHeader(_ fd: Int32) throws -> WeftCaptureHeader {
+    var count: UInt32 = 0
+    try #require(recv(fd, &count, 4, MSG_WAITALL) == 4)
+    let length = Int(UInt32(bigEndian: count))
+    try #require((1...1024).contains(length))
+    var data = Data(count: length)
+    let read = data.withUnsafeMutableBytes { recv(fd, $0.baseAddress, length, MSG_WAITALL) }
+    try #require(read == length)
+    return try JSONDecoder().decode(WeftCaptureHeader.self, from: data)
+  }
+}
