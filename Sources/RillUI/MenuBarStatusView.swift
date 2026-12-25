@@ -335,6 +335,7 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
 }
 
 public struct MenuBarStatusView: View {
+  @Environment(UpdateSettings.self) private var updates: UpdateSettings?
   @Bindable private var model: AppModel
   private let openMainWindow: () -> Void
   private let openAbout: () -> Void
@@ -469,6 +470,8 @@ public struct MenuBarStatusView: View {
         }
         .keyboardShortcut(",", modifiers: .command)
         .accessibilityIdentifier("menu.open-settings")
+
+        CheckForUpdatesButton(updates: updates, language: model.settings.language)
 
         Button {
           openAbout()

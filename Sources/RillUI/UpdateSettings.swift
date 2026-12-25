@@ -26,9 +26,10 @@ public final class UpdateSettings {
       if automaticallyDownloads != oldValue { changeDownloads(automaticallyDownloads) }
     }
   }
+  package var canCheckForUpdates = true
   private let changeChannel: (UpdateChannel) -> Void
   private let changeDownloads: (Bool) -> Void
-  let checkForUpdates: () -> Void
+  private let performCheck: () -> Void
 
   public init(
     channel: UpdateChannel, automaticallyDownloads: Bool, changeChannel: @escaping (UpdateChannel) -> Void,
@@ -38,7 +39,34 @@ public final class UpdateSettings {
     self.automaticallyDownloads = automaticallyDownloads
     self.changeChannel = changeChannel
     self.changeDownloads = changeDownloads
-    self.checkForUpdates = checkForUpdates
+    self.performCheck = checkForUpdates
+  }
+
+  func checkForUpdates() {
+    if canCheckForUpdates { performCheck() }
+  }
+}
+
+package struct CheckForUpdatesButton: View {
+  private let updates: UpdateSettings?
+  private let language: AppLanguage
+
+  package init(updates: UpdateSettings?, language: AppLanguage) {
+    self.updates = updates
+    self.language = language
+  }
+
+  package var body: some View {
+    Button {
+      updates?.checkForUpdates()
+    } label: {
+      Label(
+        L10n.settingsText(.settingsUpdateCheck, language: language),
+        systemImage: RillSystemSymbol.arrowTriangle2Circlepath.rawValue
+      )
+    }
+    .disabled(updates?.canCheckForUpdates != true)
+    .accessibilityIdentifier("check-for-updates")
   }
 }
 
@@ -52,13 +80,15 @@ struct UpdateSettingsSection: View {
         Text(text(.settingsUpdateStable)).tag(UpdateChannel.stable)
         Text(text(.settingsUpdateNightly)).tag(UpdateChannel.nightly)
       }
+      .pickerStyle(.segmented)
+      .frame(maxWidth: 260)
       Toggle(text(.settingsUpdateDownload), isOn: $updates.automaticallyDownloads)
-      Button(action: updates.checkForUpdates) {
-        Text(text(.settingsUpdateCheck)).foregroundStyle(.primary)
-      }
-      .buttonStyle(.bordered)
+      CheckForUpdatesButton(updates: updates, language: language)
+        .labelStyle(.titleOnly)
+        .foregroundStyle(.primary)
+        .buttonStyle(.bordered)
     } header: {
-      Label(text(.settingsUpdates), systemImage: "arrow.triangle.2.circlepath")
+      Label(text(.settingsUpdates), systemImage: RillSystemSymbol.arrowTriangle2Circlepath.rawValue)
     } footer: {
       Text(text(.settingsUpdateDescription))
     }
