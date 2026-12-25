@@ -8,14 +8,14 @@ import Testing
 @testable import RillWorkflows
 
 struct CleanupProtectionFallbackTests {
-  @Test(arguments: [false, true], CleanupFailureMode.allCases)
-  func failedCleanupIsSkippedAndDeliversOriginalOnce(contextual: Bool, failureMode: CleanupFailureMode) async throws {
+  @Test(arguments: [false, true], CleanupReply.allCases)
+  func deliversCompletedEditOrFallsBackOnce(contextual: Bool, reply: CleanupReply) async throws {
     let settings = OpenAISettings(apiKey: "synthetic-test-key")
-    let client = RejectedCleanupClient()
+    let client = CleanupClient(reply: reply)
     let bus = EventBus()
     let diagnostics = DiagnosticsRecorder(eventBus: bus)
     let transformer = OpenAITextRewriteTransformer(
-      settingsProvider: { _ in settings }, clientFactory: { client }, rewriteTimeout: failureMode == .timeout ? .zero : .seconds(5),
+      settingsProvider: { _ in settings }, clientFactory: { client }, rewriteTimeout: reply == .timeout ? .zero : .seconds(5),
       diagnosticReporter: { await diagnostics.record($0) })
     let receipts = InMemoryWorkflowRunReceiptRepository()
     let output = CleanupFallbackOutput()
@@ -32,7 +32,7 @@ struct CleanupProtectionFallbackTests {
       ? RunContextPreparation.skipped(
         authorization: .init(providerFingerprint: ContextProviderIdentity.fingerprint(settings)),
         audioLifetime: AudioCaptureLifetime(runID: runID), screenEnabled: false, memoryEnabled: false,
-        status: .disabled, vocabularyReference: try CorrectionVocabularyReference(terms: ["两千元"]))
+        status: .disabled, vocabularyReference: try CorrectionVocabularyReference(terms: ["Rill"]))
       : nil
     let audio = try CapturedAudio(
       durationSeconds: 0.3, format: .init(sampleRateHz: 16_000, channelCount: 1, encoding: .pcm16),
@@ -43,33 +43,38 @@ struct CleanupProtectionFallbackTests {
       Issue.record("Expected the recognized text to be delivered: \(outcome)")
       return
     }
-    #expect(summary.finalText == "预算五百元")
-    #expect(await output.texts == ["预算五百元"])
-    #expect(await client.inputs == (failureMode == .timeout ? [] : ["预算五百元"]))
+    let completed = reply == .completed
+    let expected = completed ? "预算 500 元。" : "预算五百元"
+    #expect(summary.finalText == expected)
+    #expect(await output.texts == [expected])
+    #expect(await client.inputs == (reply == .timeout ? [] : ["预算五百元"]))
     let textStep = try #require(summary.correctionSource?.processingSteps?.last)
     #expect(textStep.kind == .llmRewrite)
-    #expect(textStep.result == .skipped)
-    #expect(textStep.outputText == "预算五百元")
-    #expect(summary.correctionSource?.languageModelTraces?.isEmpty != false)
-    #expect(summary.correctionSource?.references?.vocabulary?.status == (contextual ? .deliveryUnconfirmed : nil))
+    #expect(textStep.result == (completed ? .completed : .skipped))
+    #expect(textStep.outputText == expected)
+    #expect((summary.correctionSource?.languageModelTraces ?? []).map(\.responseText) == (completed ? [expected] : []))
+    #expect(summary.correctionSource?.references?.vocabulary?.status == (contextual ? (completed ? .sent : .deliveryUnconfirmed) : nil))
     let receipt = try #require(try await receipts.receipts(matching: .init(runID: runID)).first)
     let rewriteReceipt = try #require(receipt.stepDetails.last)
     #expect(rewriteReceipt.kind == .llmRewrite)
-    #expect(rewriteReceipt.result == .skipped)
+    #expect(rewriteReceipt.result == textStep.result)
     #expect(receipt.actionDetails.count == 1)
     let events = await diagnostics.snapshot()
-    let failure = try #require(events.first { $0.event == "provider.openai.rewrite.failed" })
-    #expect(failure.metadata["outcome"] == (failureMode == .timeout ? "timed-out" : "content-rejected"))
-    #expect(
-      events.contains {
-        $0.event == "session.transform.fallback" && $0.metadata["stepKind"] == "llmRewrite" && $0.metadata["outcome"] == "preserved"
-      })
+    let eventName = completed ? "provider.openai.rewrite.completed" : "provider.openai.rewrite.failed"
+    let event = try #require(events.first { $0.event == eventName })
+    #expect(event.metadata["outcome"] == reply.rawValue)
+    let fallbacks = events.filter { $0.event == "session.transform.fallback" && $0.metadata["stepKind"] == "llmRewrite" }
+    #expect(fallbacks.compactMap { $0.metadata["outcome"] } == (completed ? [] : ["preserved"]))
     await transformer.shutdown()
   }
 }
 
-enum CleanupFailureMode: CaseIterable, Sendable {
-  case invalidResponse, timeout
+enum CleanupReply: String, CaseIterable, Sendable {
+  case completed
+  case empty = "invalid-response"
+  case incomplete
+  case timeout = "timed-out"
+  case networkFailure = "network-failed"
 }
 
 private struct CleanupFallbackRecognizer: SpeechRecognizer {
@@ -79,11 +84,24 @@ private struct CleanupFallbackRecognizer: SpeechRecognizer {
   }
 }
 
-private actor RejectedCleanupClient: OpenAIResponsesServing {
+private actor CleanupClient: OpenAIResponsesServing {
+  let reply: CleanupReply
+  init(reply: CleanupReply) { self.reply = reply }
   private(set) var inputs: [String] = []
   func createResponse(request: OpenAIResponsesRequest, apiKey: String) async throws -> OpenAIResponsesResult {
     inputs.append(request.input)
-    return .init(status: .completed, outputText: "预算两千元。", containsRefusal: false, httpStatusCode: 200)
+    switch reply {
+    case .completed:
+      return .init(status: .completed, outputText: "预算 500 元。", containsRefusal: false, httpStatusCode: 200)
+    case .empty:
+      return .init(status: .completed, outputText: " \n ", containsRefusal: false, httpStatusCode: 200)
+    case .incomplete:
+      return .init(status: .incomplete, outputText: "预算 5", containsRefusal: false, httpStatusCode: 200)
+    case .timeout:
+      throw URLError(.timedOut)
+    case .networkFailure:
+      throw URLError(.notConnectedToInternet)
+    }
   }
 }
 

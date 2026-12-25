@@ -6,6 +6,23 @@ import RillCore
 
 struct CleanupProtectionProviderTests {
   @Test(arguments: [false, true])
+  func shortCleanupAcceptsEditsAroundANegation(contextual: Bool) async throws {
+    let transcript = "那个我们我们先不要发正式版等测试通过以后再发"
+    let output = "我们先不要发正式版，等测试通过以后再发。"
+    let client = CleanupProtectionClient(output: output)
+    let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client })
+    var context = context(try cleanupWorkflow())
+    if contextual { context.correctionRequest = .init(transcript: transcript) }
+    let result = try await transformer.transformWithTrace(text: transcript, step: cleanupStep, context: context)
+    #expect(result.text == output)
+    #expect(result.trace.responseText == output)
+    #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.cleanupFidelity))
+    #expect(!result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.longFormCleanup))
+    #expect(await client.inputs == [transcript])
+    await transformer.shutdown()
+  }
+
+  @Test(arguments: [false, true])
   func oneCleanupRequestReceivesOrderedSegmentsAsData(contextual: Bool) async throws {
     let transcript = "等安装包签名。\n确认通过后，再创建 release。"
     let output = "等安装包签名确认通过后，再创建 release。"
@@ -47,6 +64,7 @@ struct CleanupProtectionProviderTests {
     let result = try await transformer.transformWithTrace(text: contextual ? "short" : transcript, step: cleanupStep, context: context)
     #expect(result.text == proposed)
     #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.longFormCleanup))
+    #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.cleanupFidelity))
     #expect(!result.trace.systemPrompt.contains("private-term"))
     #expect(result.trace.workflowPrompt == (contextual ? "" : LLMTextProcessing.cleanupPrompt))
     #expect(await client.inputs == [transcript])
@@ -67,8 +85,10 @@ struct CleanupProtectionProviderTests {
   }
 
   @Test(arguments: [false, true], ["gpt-5.6-luna", LLMTextProcessing.deepSeekModel])
-  func ordinaryAndContextualCleanupRejectChangedQuantities(contextual: Bool, model: String) async throws {
-    let client = CleanupProtectionClient(output: "预算两千元。")
+  func completedCleanupIsNotVetoedByLiteralDifferences(contextual: Bool, model: String) async throws {
+    let transcript = "预算五百元，请查看 https://example.com/v1 并检查 requestID"
+    let output = "预算 500 元，请查看 https://example.com/v1/ 并检查 requestId。"
+    let client = CleanupProtectionClient(output: output)
     let settings = OpenAISettings(
       apiKey: "synthetic-test-key", baseURL: model.hasPrefix("deepseek") ? LLMTextProcessing.deepSeekBaseURL : OpenAISettings.defaultBaseURL, model: model)
     let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in settings }, clientFactory: { client })
@@ -76,13 +96,15 @@ struct CleanupProtectionProviderTests {
     var context = context(workflow)
     if contextual {
       context.correctionRequest = .init(
-        transcript: "预算五百元", imageSummary: .init(terms: ["两千元"], observations: []),
+        transcript: transcript, imageSummary: .init(terms: ["requestId"], observations: []),
         authorization: .init(providerFingerprint: ContextProviderIdentity.fingerprint(settings)))
     }
-    await #expect(throws: OpenAITextRewriteError.invalidResponse) {
-      _ = try await transformer.transform(text: contextual ? "unrelated upstream text" : "预算五百元", step: cleanupStep, context: context)
-    }
-    #expect(await client.inputs == ["预算五百元"])
+    let result = try await transformer.transformWithTrace(text: contextual ? "unrelated upstream text" : transcript, step: cleanupStep, context: context)
+    #expect(result.text == output)
+    #expect(result.trace.responseText == output)
+    #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.cleanupFidelity))
+    #expect(await client.inputs == [transcript])
+    await transformer.shutdown()
   }
 
   @Test(arguments: [false, true])
@@ -98,14 +120,17 @@ struct CleanupProtectionProviderTests {
   }
 
   @Test(arguments: [PostProcessStepKind.llmRewrite, .llmAnswer])
-  func explicitCustomInstructionsAreNotContentFiltered(kind: PostProcessStepKind) async throws {
+  func customInstructionsDoNotReceiveCleanupGuidance(kind: PostProcessStepKind) async throws {
     var workflow = try cleanupWorkflow()
     let instruction = "Translate the words and numbers into English."
     let step = PostProcessStep(kind: kind, prompt: instruction, reasoning: .some(.none))
     workflow.plan.process.steps = [.init(kind: .init(postProcessKind: kind), prompt: instruction, reasoning: .some(.none))]
     let client = CleanupProtectionClient(output: "Five hundred yuan.")
     let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in .init(apiKey: "test") }, clientFactory: { client })
-    #expect(try await transformer.transform(text: "五百元", step: step, context: context(workflow)) == "Five hundred yuan.")
+    let result = try await transformer.transformWithTrace(text: "五百元", step: step, context: context(workflow))
+    #expect(result.text == "Five hundred yuan.")
+    #expect(!result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.cleanupFidelity))
+    await transformer.shutdown()
   }
 
   @Test func answerTaskUsesAnswerSemantics() async throws {

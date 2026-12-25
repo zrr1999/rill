@@ -519,9 +519,12 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     这是连续口述。按原来的口吻整理成可以直接发送的正文，主动精简表达，完整保留信息。
     每段直接从要说的事开始。删去没有实际含义的铺垫和过渡（如“我想说的是”“然后就是”“还有就是”）、口头停顿和重复起头。
     合并同义反复，理顺语序，拆开长句。话题、步骤或观点切换时另起一段，段落之间空一行。不要另加标题或总结。
-    保留有意强调、更正和全部细节。逐项核对谁在什么条件下做什么，特别注意每处否定的对象、例外、时间顺序和因果。
-    问题仍是问题，可能性、个人判断、建议不能改成事实或决定。数字、单位、网址和代码原样保留。
-    遇到歧义只保留那一处原话，其余部分照常整理。只输出原语言的正文。
+    保留有意强调、更正和全部细节。问题仍是问题，可能性、个人判断、建议不能改成事实或决定。只输出原语言的正文。
+    """
+  static let cleanupFidelity = """
+    对照原文核对谁在什么条件下做什么，特别注意每处否定的对象、例外、时间顺序和因果。
+    保留原文中的数字、单位和版本号，网址、代码和命令行参数按原样保留。
+    遇到歧义只保留那一处原话，其余部分照常整理。
     """
   public static let rewriteContract = """
     Transform only the supplied transcript according to the workflow instruction.
@@ -632,13 +635,9 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
 
     try LanguageModelConfiguration(migrating: settings).validate(reasoning: reasoning)
 
-    let usesDeepSeekRewrite =
-      LLMTextProcessing.usesDeepSeek(settings)
-      && reasoning == .none && step.kind == .llmRewrite
-    let correction = step.kind == .llmRewrite ? context.correctionRequest : nil
-    let protectsCleanup =
-      step.kind == .llmRewrite && (correction != nil || step.preservesContent)
-    let usesRewriteBudget = step.kind == .llmRewrite
+    let isRewrite = step.kind == .llmRewrite
+    let usesDeepSeekRewrite = isRewrite && reasoning == .none && LLMTextProcessing.usesDeepSeek(settings)
+    let correction = isRewrite ? context.correctionRequest : nil
     if let correction {
       guard !correction.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw OpenAITextRewriteError.invalidResponse
@@ -665,20 +664,22 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
       maxOutputTokens: step.kind == .llmAnswer ? 16_384 : Self.maximumOutputTokens,
       reasoning: reasoning,
       temperature: usesDeepSeekRewrite ? 0.1 : nil,
-      timeoutInterval: usesRewriteBudget ? cleanupTimeout : 60
+      timeoutInterval: isRewrite ? cleanupTimeout : 60
     )
     if let correction {
       request.instructions = ContextCorrectionPrompts.correction(longForm: longForm)
       request.referenceImage = ContextProviderIdentity.supportsImages(settings) ? correction.referenceImage : nil
       request.referenceData = try ContextCorrectionPrompts.referenceData(correction)
     }
-    if longForm {
-      request.instructions += "\n\n" + Self.longFormCleanup
-    }
-    let usedRecognitionHints = (Int(context.recognitionResult.metadata["provider.keyterms_used"] ?? "") ?? 0) > 0
-    let referenceTerms = correction?.vocabularyReference?.terms ?? []
-    if protectsCleanup && (usedRecognitionHints || !referenceTerms.isEmpty) {
-      request.instructions += "\n\n" + ContextCorrectionPrompts.termSelection
+    if isRewrite, step.preservesContent || correction != nil {
+      if longForm {
+        request.instructions += "\n\n" + Self.longFormCleanup
+      }
+      request.instructions += "\n\n" + Self.cleanupFidelity
+      let usedRecognitionHints = (Int(context.recognitionResult.metadata["provider.keyterms_used"] ?? "") ?? 0) > 0
+      if usedRecognitionHints || correction?.vocabularyReference?.terms.isEmpty == false {
+        request.instructions += "\n\n" + ContextCorrectionPrompts.termSelection
+      }
     }
     let segmentCount = step.dictationSegments(in: context)
     if let count = segmentCount {
@@ -697,21 +698,14 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     startedEvent.metadata["provider.segment_count"] = segmentCount.map(String.init)
     await diagnosticReporter(startedEvent)
 
-    var contentRejected = false
     do {
       let response = try await createResponse(
-        request: request, apiKey: apiKey, usesRewriteBudget: usesRewriteBudget, authorization: correction?.authorization
+        request: request, apiKey: apiKey, usesRewriteBudget: isRewrite, authorization: correction?.authorization
       )
       try Task.checkCancellation()
       _ = try await authorizedSettings(context: context)
       try ContextProviderIdentity.validate(correction?.authorization, settings: settings)
       let output = try Self.acceptedOutput(from: response)
-      if protectsCleanup,
-        !CleanupContentGuard.accepts(transcript: request.input, proposed: output, longForm: longForm, referenceTerms: referenceTerms)
-      {
-        contentRejected = true
-        throw OpenAITextRewriteError.invalidResponse
-      }
       await diagnosticReporter(
         diagnosticEvent(
           runID: context.runID,
@@ -746,7 +740,7 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
           runID: context.runID,
           event: .providerOpenaiRewriteFailed,
           level: .error,
-          outcome: contentRejected ? "content-rejected" : mapped.diagnosticOutcome,
+          outcome: mapped.diagnosticOutcome,
           duration: startedAt.duration(to: .now),
           httpStatusCode: httpStatusCode
         )
