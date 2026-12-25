@@ -94,6 +94,8 @@ Rill does not yet provide a single "erase everything" command. Use the available
 
 ## Product boundaries
 
+Once Fn dictation starts, switching to another allowed app keeps the recording active. Rill checks the foreground app's identity and Secure Input state without reading a new selection or redirecting the result. Cloud workflows stop if the foreground identity cannot be verified, Secure Input is active or the app's rules forbid capture or cloud processing.
+
 Privacy checks are designed to fail closed when settings, focus identity, exact clipboard-item identity, or a processing destination cannot be verified. A preview or explanation is never an execution authorization; the runtime rechecks applicable policy before side effects.
 
 For captured speech or explicitly supplied text, recoverable rewrite failures (network errors, rate limiting, timeout, incomplete or invalid results) may deliver the complete text from before the rewrite, under the same output and privacy policy. Activity reports skipped cleanup. Partial cloud output is rejected. Cancellation, privacy restrictions, credential/configuration failures, authentication failures and refusal stop delivery; assistant runs never fall back to echoing the request.
@@ -191,6 +193,8 @@ Rill 输入法运行在独立进程中。随包的默认方案不依赖 Squirrel
 Rill 目前没有单一的“清除全部数据”命令。历史、失败录音、凭据和剪贴板数据可使用当前提供的分类控制；Rill 当前不会在 App 内显示或删除可信模型文件。仅移除 App 不一定会删除 Keychain 条目或已下载模型。
 
 ## 产品边界
+
+Fn 听写开始后，切换到其他允许的应用可以继续录音。Rill 会检查前台应用身份和安全输入状态，不读取新应用的选区，也不更改输出目标。前台应用身份无法确认、启用安全输入或应用规则禁止捕获或云端处理时，使用云端的工作流会中止录音。
 
 当设置、焦点身份、精确剪贴板条目身份或处理目的地无法验证时，隐私检查会采用 fail-closed 策略。预览或解释不是执行授权；运行时会在副作用发生前重新检查适用策略。
 

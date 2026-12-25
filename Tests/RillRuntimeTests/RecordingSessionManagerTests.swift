@@ -109,6 +109,7 @@ private actor RecordingRunOrderingProbe {
 
 private actor RecordingFocusIdentityProbe {
   private var currentFocus: FocusPrivacyIdentitySample
+  private var nextSample: XCTestExpectation?
   private var privacyContextCallCount = 0
   private var selectedTextCaptureCallCount = 0
   private var lastExpectedFocus: FocusPrivacyIdentitySample?
@@ -121,11 +122,14 @@ private actor RecordingFocusIdentityProbe {
     currentFocus
   }
 
-  func update(_ focus: FocusPrivacyIdentitySample) {
+  func update(_ focus: FocusPrivacyIdentitySample, sampled: XCTestExpectation? = nil) {
     currentFocus = focus
+    nextSample = sampled
   }
 
   func capturePrivacyContext() -> ContextSnapshot {
+    nextSample?.fulfill()
+    nextSample = nil
     privacyContextCallCount += 1
     return ContextSnapshot(
       focus: currentFocus.focus,
@@ -181,9 +185,11 @@ private func makeRecordingFocusIdentitySample(
 
 private actor RecordingActionProbe {
   private var values: [String] = []
+  private(set) var target: FocusSnapshot?
 
-  func record(_ value: String) {
+  func record(_ value: String, target: FocusSnapshot) {
     values.append(value)
+    self.target = target
   }
 
   func snapshot() -> [String] {
@@ -289,7 +295,7 @@ private struct RecordingAction: OutputAction {
 
   func execute(record: RecordDraft, context: ActionContext) async throws -> ActionResult {
     let text = try record.requireText(for: id)
-    await probe.record(text)
+    await probe.record(text, target: context.contextSnapshot.focus)
     return .copiedToClipboard
   }
 }
@@ -696,6 +702,7 @@ private struct RecordingFocusTargetFixture {
   let manager: RecordingSessionManager
   let audioCaptureService: MockAudioCaptureService
   let focusProbe: RecordingFocusIdentityProbe
+  let actionProbe: RecordingActionProbe
   let eventBus: EventBus
   let queue: CapturedAudioProcessingQueue
 }
@@ -709,10 +716,11 @@ private func makeRecordingFocusTargetFixture(
     async throws -> SpeechRecognitionRequestOptions = { _, _ in .empty }
 ) throws -> RecordingFocusTargetFixture {
   let eventBus = EventBus()
+  let actionProbe = RecordingActionProbe()
   let workflow = WorkflowDefinition(
     name: "Focus-bound recording",
     trigger: .hotkey,
-    plan: makeTestAudioPlan(recognizerID: "recording.recognizer"),
+    plan: makeTestAudioPlan(recognizerID: "recording.recognizer", actions: [OutputActionReference(id: "recording.action")]),
     ui: WorkflowUIConfig(symbolName: "mic", accentColorName: "blue")
   )
   let audio = try CapturedAudio(
@@ -722,10 +730,9 @@ private func makeRecordingFocusTargetFixture(
   )
   let audioCaptureService = MockAudioCaptureService(audio: audio)
   let coordinator = makeTestSessionCoordinator(
-
-    recognizerRegistry: SpeechRecognizerRegistry(recognizers: []),
+    recognizerRegistry: SpeechRecognizerRegistry(recognizers: [RecordingRecognizer(probe: RecordingRequestProbe())]),
     transformerRegistry: TextTransformerRegistry(transformers: []),
-    actionRegistry: OutputActionRegistry(actions: []),
+    actionRegistry: OutputActionRegistry(actions: [RecordingAction(probe: actionProbe)]),
     candidateResolver: CandidateResolver(eventBus: eventBus),
     eventBus: eventBus
   )
@@ -758,6 +765,7 @@ private func makeRecordingFocusTargetFixture(
     manager: manager,
     audioCaptureService: audioCaptureService,
     focusProbe: focusProbe,
+    actionProbe: actionProbe,
     eventBus: eventBus,
     queue: queue
   )
@@ -2297,41 +2305,73 @@ final class RecordingSessionManagerTests: XCTestCase {
     await fixture.queue.shutdown()
   }
 
-  func testLiveCloudCaptureStopsWhenPrivacyFocusIdentityDrifts() async throws {
-    let initialFocus = makeRecordingFocusIdentitySample(activationRevision: 12)
+  func testAllowedForegroundChangeKeepsDictationBoundToPressTargetThroughDelivery() async throws {
+    let initial = makeRecordingFocusIdentitySample(activationRevision: 12)
     let fixture = try makeRecordingFocusTargetFixture(
-      initialFocus: initialFocus,
-      privacyRunGate: makeRecordingCloudTestPrivacyGate()
+      initialFocus: initial,
+      privacyRunGate: PrivacyRunGate(
+        settingsProvider: { .defaults },
+        cloudConfirmationProvider: { _, _, _, _ in true },
+        destinationClassifier: { _ in .classified([.localSpeech, .cloudText]) }
+      )
     )
-
+    let events = await fixture.eventBus.stream()
     await fixture.manager.beginPushToTalk()
     let request = await fixture.audioCaptureService.snapshot()
-    XCTAssertNotNil(request?.audioLifetime)
-
+    let sampled = expectation(description: "Live monitor checked the other app")
     await fixture.focusProbe.update(
+      makeRecordingFocusIdentitySample(
+        applicationName: "TextEdit", bundleIdentifier: "com.apple.TextEdit",
+        processIdentifier: 99, activationRevision: 13
+      ), sampled: sampled
+    )
+    await fulfillment(of: [sampled], timeout: 2)
+    await fixture.manager.endPushToTalk()
+
+    let terminal = await events.first {
+      switch $0 {
+      case .runCompleted, .runFailed, .runCancelled, .runDiscarded: true
+      default: false
+      }
+    }
+    if case .runCompleted(let summary) = terminal {
+      XCTAssertEqual(summary.runID, request?.runID)
+      XCTAssertEqual(summary.finalText, "recorded")
+    } else {
+      XCTFail("An allowed foreground change must not discard the recording.")
+    }
+    let target = await fixture.actionProbe.target
+    let counts = await fixture.focusProbe.snapshot()
+    XCTAssertEqual(counts.selectedTextCapture, 1)
+    XCTAssertEqual(target?.processIdentifier, initial.focus.processIdentifier)
+    XCTAssertEqual(target?.selectedText, "press-target-selection")
+    await fixture.manager.stopForApplicationShutdown()
+    await fixture.queue.shutdown()
+  }
+
+  func testLiveCloudCaptureStopsWhenSecureInputAppearsInAnotherApplication() async throws {
+    try await assertLiveCloudCaptureStops(
       makeRecordingFocusIdentitySample(
         applicationName: "Passwords",
         bundleIdentifier: "com.apple.Passwords",
         processIdentifier: 99,
         secureInput: true,
-        activationRevision: 13
+        activationRevision: 15
       )
     )
-    await waitForLiveRevocation(manager: fixture.manager)
-
-    let lifecycle = await fixture.audioCaptureService.lifecycleCounts()
-    XCTAssertEqual(lifecycle.finish, 0)
-    XCTAssertEqual(lifecycle.cancel, 1)
-    XCTAssertEqual(
-      request?.audioLifetime?.state,
-      .revoked(.authorizationInvalidated)
-    )
-
-    await fixture.manager.stopForApplicationShutdown()
-    await fixture.queue.shutdown()
   }
 
   func testLiveCloudCaptureStopsWhenSecureInputAppearsInSameApplication() async throws {
+    try await assertLiveCloudCaptureStops(makeRecordingFocusIdentitySample(secureInput: true, activationRevision: 14))
+  }
+
+  func testLiveCloudCaptureStopsWhenForegroundIdentityCannotBeVerified() async throws {
+    var focus = ContextSnapshot.empty.focus
+    focus.applicationName = "Unverified"
+    try await assertLiveCloudCaptureStops(FocusPrivacyIdentitySample(focus: focus, applicationActivationRevision: 15))
+  }
+
+  private func assertLiveCloudCaptureStops(_ focus: FocusPrivacyIdentitySample) async throws {
     let initialFocus = makeRecordingFocusIdentitySample(activationRevision: 14)
     let fixture = try makeRecordingFocusTargetFixture(
       initialFocus: initialFocus,
@@ -2342,12 +2382,7 @@ final class RecordingSessionManagerTests: XCTestCase {
     let request = await fixture.audioCaptureService.snapshot()
     XCTAssertNotNil(request?.audioLifetime)
 
-    await fixture.focusProbe.update(
-      makeRecordingFocusIdentitySample(
-        secureInput: true,
-        activationRevision: 14
-      )
-    )
+    await fixture.focusProbe.update(focus)
     await waitForLiveRevocation(manager: fixture.manager)
 
     let lifecycle = await fixture.audioCaptureService.lifecycleCounts()
