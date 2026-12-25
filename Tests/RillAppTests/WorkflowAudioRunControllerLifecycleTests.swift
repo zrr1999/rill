@@ -105,9 +105,13 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
       sessionCoordinator: coordinator,
       eventBus: eventBus
     )
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = LocalTimeline(home: home)
     let controller = makeTestWorkflowAudioRunController(
       audioCaptureService: captureService,
       capturedAudioProcessingQueue: queue,
+      timeline: timeline,
       privacyRunGate: makeWorkflowAudioLifecycleTestPrivacyGate()
     )
     let workflow = WorkflowDefinition(
@@ -119,6 +123,10 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
 
     try await controller.startRun(workflow: workflow, binding: .manual)
     try await controller.finishRun()
+    let events = try timeline.read()
+    XCTAssertEqual(events.map(\.kind), ["dictation.started", "dictation.submitted"])
+    XCTAssertNotNil(events.first?.id)
+    XCTAssertEqual(events.first?.id, events.last?.id)
 
     for _ in 0..<200 {
       if await queue.pendingCount == 0 {
@@ -142,12 +150,16 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
       candidateResolver: CandidateResolver(eventBus: eventBus),
       eventBus: eventBus
     )
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = LocalTimeline(home: home)
     let controller = makeTestWorkflowAudioRunController(
       audioCaptureService: captureService,
       capturedAudioProcessingQueue: makeTestCapturedAudioProcessingQueue(
         sessionCoordinator: coordinator,
         eventBus: eventBus
       ),
+      timeline: timeline,
       privacyRunGate: makeWorkflowAudioLifecycleTestPrivacyGate()
     )
     let workflow = WorkflowDefinition(
@@ -159,6 +171,7 @@ final class WorkflowAudioRunControllerLifecycleTests: XCTestCase {
 
     try await controller.startRun(workflow: workflow, binding: .manual)
     await controller.cancelRun()
+    XCTAssertEqual(try timeline.read().map(\.kind), ["dictation.started"])
 
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
   }

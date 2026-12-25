@@ -90,6 +90,20 @@ the target app.
 6. AppBootstrap-supplied platform output inserts into an authorized target; on
    failure the saved record remains.
 
+Dictation start, submit, and focused insertion also append a content-free line to
+`~/Library/Application Support/LocalTimeline/events.jsonl`.
+AppBootstrap injects one [timeline writer](../Sources/RillCore/LocalTimeline.swift)
+into capture and focused insertion. Both use the [dictation rule](../Sources/RillCore/DictationTimeline.swift)
+on the workflow frozen for the run. Tests and other callers that supply no
+writer leave the shared file untouched. The writer queues each append after
+capture has started, after the stop task is scheduled, and after insertion has
+returned, so the write is not on the capture or paste path. The file stays on
+this Mac: no network connection, no transcript, and no audio. It keeps at most
+1 MiB. When the file exceeds that limit, it drops the oldest whole lines to
+leave at least 16 KiB free for new events. Another process reads the same file
+and orders lines by `t`. Readers lock the file during the snapshot and skip malformed
+lines or lines over 511 bytes excluding the newline. Record commit is unchanged.
+
 ### Application launcher
 
 [LauncherModel](../Sources/RillUI/LauncherModel.swift) owns the query, selection and session-only ordering. Refreshes follow the best match until the user moves the selection or opens its actions. That choice then follows the target across reordering. Dismissal cancels directory refresh and search. Records and the launcher share text folding, pinyin and word matching in [SearchText](../Sources/RillCore/SearchText.swift). Each owns its own results and ranking.

@@ -611,6 +611,7 @@ private enum AppContainerFactory {
     }
     return CoreServices(
       eventBus: eventBus,
+      timeline: LocalTimeline(home: FileManager.default.homeDirectoryForCurrentUser),
       persistence: persistence,
       diagnostics: diagnostics,
       runReceiptRecorder: runReceiptRecorder,
@@ -940,6 +941,7 @@ private enum AppContainerFactory {
           SystemClipboardCopyAction(pasteboard: platform.pasteboard),
           FocusedApplicationInsertAction(
             engine: platform.injectionEngine,
+            timeline: core.timeline,
             cursorPreviewCoordinator: platform.cursorTextPreviewCoordinator
           ),
           providers.speechOutputAction,
@@ -1110,6 +1112,7 @@ private enum AppContainerFactory {
     let workflowAudioRunController = WorkflowAudioRunController(
       audioCaptureService: providers.workflowAudioCaptureService,
       capturedAudioProcessingQueue: assistantQueue,
+      timeline: core.timeline,
       diagnostics: core.diagnostics,
       eventBus: core.eventBus,
       privacyContextProvider: {

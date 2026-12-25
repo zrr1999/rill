@@ -71,6 +71,7 @@ struct UnavailableRunHistoryBrowser: RunHistoryBrowsing {
 
 struct CoreServices {
   let eventBus: EventBus
+  let timeline: LocalTimeline
   let persistence: PersistenceBackends
   let diagnostics: DiagnosticsRecorder
   let runReceiptRecorder: WorkflowRunReceiptRecorder
