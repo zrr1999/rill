@@ -1183,6 +1183,7 @@ private enum AppContainerFactory {
       capabilityObserver: { capability in
         await globalInputCapabilityBridge.update(capability)
       },
+      screenshotHandler: { globalInputCapabilityBridge.model?.takeScreenshot?() },
       liveAudioCancellationHandler: cancelLiveAudio
     )
     return RuntimeServices(
@@ -1578,6 +1579,13 @@ private enum AppContainerFactory {
     model.recordWorkspace.buffers.cancelAction = { bufferOutput.cancel() }
     model.recordWorkspace.buffers.shutdownAction = { await bufferOutput.shutdown() }
     model.recordWorkspace.buffers.start()
+    let screenshot = ScreenshotController(privacy: core.privacySettingsSource, pasteboard: platform.pasteboard)
+    model.takeScreenshot = { [weak model] in
+      guard let model, !model.isApplicationShuttingDown else { return }
+      screenshot.toggle(language: model.settings.language)
+    }
+    model.updateScreenshotShortcut = platform.hotkeyTap.setScreenshotShortcut
+    platform.hotkeyTap.setScreenshotShortcut(model.settings.screenshotShortcut)
     return AppContainer(
       model: model,
       bufferOutput: bufferOutput,
@@ -1590,6 +1598,7 @@ private enum AppContainerFactory {
           await providers.markdownFileAppendCoordinator.seal()
         },
         sealRecordMutations: {
+          await screenshot.shutdown()
           await model.sealRecordMutationsForApplicationShutdown()
         },
         stopStartupTasks: {

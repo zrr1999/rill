@@ -23,6 +23,7 @@ enum AppSettingsCodec {
     .legacyClipboardHistoryVisibility,
     .recordPanelHotkey,
     .bufferOutputHotkey,
+    .screenshotHotkey,
     .legacyClipboardPanelHotkey,
     .preferredSpeechEngine,
     .localSpeechModel,
@@ -284,7 +285,7 @@ enum AppSettingsCodec {
       .openAIBaseURL, .openAIModel:
       .speech
     case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherCodexProjectsEnabled,
-      .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
+      .screenshotHotkey, .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -563,6 +564,11 @@ enum AppSettingsCodec {
     }
     if let value = values[.systemClipboardCaptureEnabled], storedBooleanIfValid(value) == nil {
       invalidKeys.insert(.systemClipboardCaptureEnabled)
+    }
+    if let value = values[.screenshotHotkey], value != "off",
+      KeyboardShortcut(storageString: value).map({ $0.storageString == value && GlobalHotkeyPolicy.acceptsScreenshot($0) }) != true
+    {
+      invalidKeys.insert(.screenshotHotkey)
     }
     if let value = values[.bufferOutputHotkey],
       (HotkeyBindingDescriptor(storageString: value).storageString != value

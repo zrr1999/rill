@@ -1017,6 +1017,10 @@ extension AppModel {
   }
 
   public func setRecordPanelHotkeyShortcut(_ shortcut: KeyboardShortcut) {
+    guard shortcut != settings.screenshotShortcut else {
+      lastFailureResource = L10n.resource("interface.screenshotConflict")
+      return
+    }
     guard GlobalHotkeyPolicy.accepts(shortcut), .keyboardShortcut(shortcut) != settings.bufferOutputHotkeyBinding else {
       lastFailureResource = L10n.resource("surface.shortcutConflictsWithOutputNext")
       return
@@ -1331,6 +1335,10 @@ extension AppModel {
 
 extension AppModel {
   public func setBufferOutputHotkeyShortcut(_ shortcut: KeyboardShortcut) {
+    guard shortcut != settings.screenshotShortcut else {
+      lastFailureResource = L10n.resource("interface.screenshotConflict")
+      return
+    }
     guard GlobalHotkeyPolicy.accepts(shortcut), .keyboardShortcut(shortcut) != settings.recordPanelHotkeyBinding else {
       lastFailureResource = L10n.resource("surface.shortcutConflictsWithTheClipboard")
       return

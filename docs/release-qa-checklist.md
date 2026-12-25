@@ -208,6 +208,12 @@ Use only consented speech and a provider approved for that material.
       from physical Fn release through save and paste. Record model, hardware,
       workflow, results and any remaining gaps without attaching private audio.
 
+## Manual screenshots
+
+- With clipboard capture disabled, use the menu and a recorded shortcut. Check denied permission, recovery, Secure Input and exclusion of sensitive apps.
+- Drag in both directions and press Space on separate 1× and 2× displays, including a secondary display left of the primary one. Confirm the preview and PNG match, including the top edge.
+- Check Escape, lock, Space switch, retry, cancelled save, repeated shortcut, and shutdown. Check focus and VoiceOver in both languages. Verify a new external copy during export survives and Rill does not recapture its own PNG.
+
 ## Clipboard capture control
 
 Run this pass with pre-existing Clipboard history so disabling automatic capture cannot be confused with deleting stored content.

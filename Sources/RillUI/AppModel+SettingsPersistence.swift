@@ -93,7 +93,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
       [.openAIBaseURL, .openAIModel]
 
     case .input:
-      [.longRecordingModeEnabled, .recordingDurationLimit]
+      [.longRecordingModeEnabled, .recordingDurationLimit, .screenshotHotkey]
     case .launcher:
       Set(AppSettingsCodec.launcherSettingKeys)
     }
@@ -931,6 +931,9 @@ extension AppModel {
         launcher.configureShortcut(enabled: enabled)
       }
     case .input:
+      if let value = values[.screenshotHotkey] {
+        applyScreenshotShortcut(KeyboardShortcut(storageString: value))
+      }
       if let rawValue = values[.longRecordingModeEnabled],
         let value = AppSettingsCodec.storedBooleanIfValid(rawValue)
       {
