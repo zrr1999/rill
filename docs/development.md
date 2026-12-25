@@ -72,6 +72,9 @@ mise exec -- uv run --no-build --locked --project tools pytest tools/tests
 RILL_RECORD_STRESS=1 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter RecordCatalogStressTests
 # 原生 UI 渲染证据
 RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build --script scripts/build_driver.py test --filter 'Render|UIRenderEvidence'
+# 取消、重入、乱序、半写入共用一个固定种子。默认 1024 次，随领域测试进入 CI。
+# 同一条序列加长到整晚时只加大次数，不换种子。每个回合含一次提交前取消的 SQLite 事务。
+RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter LifecycleFaultPropertyTests
 ```
 
 `--scripts` 按 Git 索引列出 `scripts/tests/` 下的 `*_test.py` 和 `*_test.sh`，逐个运行，遇到失败立即退出。新增测试用 `git add` 纳入索引后即可运行。
