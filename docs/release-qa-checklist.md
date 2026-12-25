@@ -213,6 +213,8 @@ Use only consented speech and a provider approved for that material.
 - With clipboard capture disabled, use the menu and a recorded shortcut. Check denied permission, recovery, Secure Input and exclusion of sensitive apps.
 - Drag in both directions and press Space on separate 1× and 2× displays, including a secondary display left of the primary one. Confirm the preview and PNG match, including the top edge.
 - Check Escape, lock, Space switch, retry, cancelled save, repeated shortcut, and shutdown. Check focus and VoiceOver in both languages. Verify a new external copy during export survives and Rill does not recapture its own PNG.
+- With signed Weft and Rill builds, verify Tab on a normal HTTPS page. Select a short code block in a comment and drag a region after scrolling. Check for exactly one picker, then one Rill preview, with no Weft menu or automatic output.
+- Reject a mismatched signature, private window and stale document. Test disconnection before and after handoff, focus loss, repeated capture and late replies. Confirm desktop-only behavior with integration disabled.
 
 ## Clipboard capture control
 
