@@ -7,6 +7,32 @@ import Testing
 
 @MainActor
 struct ContextMemoryModelTests {
+  @Test func initialVoiceConfigurationDoesNotWaitForTheMemoryList() async throws {
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    let repository = ContextUIRepository(memoryReadGate: gate.stream)
+    let memory = ContextMemoryModel(
+      repository: repository, settingsStore: UITestSettingsStore(storage: [:]),
+      activate: { _ in true }, revoke: {}, fingerprint: { "fixture" }, screenPermission: { _ in false }, maintain: {})
+    let app = makeHarness().model
+    app.contextMemory = memory
+    memory.load()
+    var ready = false
+    let startup = Task {
+      await app.waitForInitialVoiceConfiguration()
+      ready = true
+    }
+    try await waitUntil { ready }
+    #expect(memory.isAuthorized)
+    #expect(memory.isLoading)
+    gate.continuation.finish()
+    await startup.value
+    try await waitUntil { !memory.isLoading }
+    #expect(await repository.memoryReadCount == 1)
+    await memory.shutdown()
+    await app.stopSettingsReadTasksForApplicationShutdown()
+  }
+
   @Test func vocabularyOnlyConsentPersistsWithoutRequestingScreenPermission() async throws {
     let store = UITestSettingsStore(storage: [:])
     var screenRequests = 0
@@ -180,10 +206,12 @@ actor ContextUIRepository: ContextMemoryRepository {
   private(set) var writeCount = 0
   private var continuation: CheckedContinuation<Void, Never>?
   private let failsWrites: Bool
+  private let memoryReadGate: AsyncStream<Void>?
   private var storedMemories: [LongTermMemory]
   private(set) var memoryReadCount = 0
-  init(failsWrites: Bool = false, memories: [LongTermMemory] = []) {
+  init(failsWrites: Bool = false, memories: [LongTermMemory] = [], memoryReadGate: AsyncStream<Void>? = nil) {
     self.failsWrites = failsWrites
+    self.memoryReadGate = memoryReadGate
     storedMemories = memories
   }
   func replaceMemories(_ memories: [LongTermMemory]) { storedMemories = memories }
@@ -200,6 +228,7 @@ actor ContextUIRepository: ContextMemoryRepository {
   func recordForegroundContextRequest(authorization: ContextReferenceAuthorization, now: Date) async throws {}
   func memories() async throws -> [LongTermMemory] {
     memoryReadCount += 1
+    if let memoryReadGate { for await _ in memoryReadGate {} }
     return storedMemories
   }
   func saveMemory(_ memory: LongTermMemory, expectedRevision: Int64) async throws {
