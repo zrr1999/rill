@@ -358,11 +358,6 @@ extension AppModel {
     )
   }
 
-  public func selectRecommendedLocalSpeechModel() {
-    guard let recommendedLocalSpeechModelIdentifier else { return }
-    selectTrustedLocalSpeechModel(recommendedLocalSpeechModelIdentifier)
-  }
-
   public func selectTrustedLocalSpeechModel(_ modelIdentifier: String) {
     guard trustedLocalSpeechModels.contains(where: { $0.id == modelIdentifier }) else {
       return

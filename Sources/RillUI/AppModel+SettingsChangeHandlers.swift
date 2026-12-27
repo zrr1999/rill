@@ -68,7 +68,7 @@ extension AppModel {
   func handleTTSModelIdentifierChange(from oldValue: String) {
     guard oldValue != self.settings.ttsModelIdentifier else { return }
     persistStringSetting(self.settings.ttsModelIdentifier, for: .ttsModel)
-    voice.synchronizeTTSSelection()
+    voice.resources.selectTTSModel(self.settings.ttsModelIdentifier)
   }
 
   func handleLongRecordingModeChange(from oldValue: Bool) {

@@ -84,18 +84,12 @@ final class SmartCleanupRenderTests: XCTestCase {
     for language in AppLanguage.allCases {
       for dark in [false, true] {
         let decision = JevPanelFixture()
-        let ttsOptions = [
-          TTSModelOption(id: "tts-4bit", precision: "INT4", approximateDownloadByteCount: 1_694_000_000, isDefault: false),
-          TTSModelOption(id: "tts-8bit", precision: "INT8", approximateDownloadByteCount: 1_974_000_000, isDefault: true),
-          TTSModelOption(id: "tts-bf16", precision: "BF16", approximateDownloadByteCount: 2_500_000_000, isDefault: false),
-        ]
         let model = makeHarness(
           workflows: workflows,
           settingsStore: UITestSettingsStore(storage: [
             .openAIBaseURL: LLMTextProcessing.deepSeekBaseURL,
             .openAIModel: LLMTextProcessing.deepSeekModel,
           ]),
-          ttsModelOptions: ttsOptions, defaultTTSModelIdentifier: "tts-8bit",
           recordWorkspace: RecordWorkspaceModel(store: decision.store, cloudRanking: decision.service)
         ).model
         await model.waitForInitialVoiceConfiguration()

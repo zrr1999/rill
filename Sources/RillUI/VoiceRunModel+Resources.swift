@@ -48,10 +48,9 @@ extension VoiceRunModel {
     if wakeWordResourceState.isPreparing { wakeWordResourceState = .notInstalled }
   }
 
-  func synchronizeTTSSelection() {
-    resources.selectTTSModel(settings.ttsModelIdentifier)
-    ttsResourceState =
-      downloadedTTSModelIdentifiers.contains(settings.ttsModelIdentifier) ? .ready : .notInstalled
+  func refreshTTSInventory(afterPreparing modelIDs: Set<String>) {
+    guard !supportedTTSModelIDs.isDisjoint(with: modelIDs) else { return }
+    downloadedTTSModelIdentifiers = resources.downloadedTTSModelIdentifiers().intersection(supportedTTSModelIDs)
   }
 
   func validateWakeWordConfiguration(_ configuration: WakeWordConfiguration) async throws {

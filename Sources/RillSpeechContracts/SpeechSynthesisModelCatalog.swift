@@ -2,9 +2,8 @@ import CryptoKit
 import Foundation
 
 public enum SpeechSynthesisModelID: String, Codable, CaseIterable, Sendable {
-  case qwen3TTS06BCustomVoiceInt4 = "qwen3-tts-0.6b-customvoice-mlx-4bit"
   case qwen3TTS06BCustomVoiceInt8 = "qwen3-tts-0.6b-customvoice-mlx-8bit"
-  case qwen3TTS06BCustomVoiceBF16 = "qwen3-tts-0.6b-customvoice-mlx-bf16"
+  case qwen3TTS17BCustomVoiceInt8 = "qwen3-tts-1.7b-customvoice-mlx-8bit"
 }
 
 public struct SpeechSynthesisModelFile: Equatable, Sendable {
@@ -22,28 +21,12 @@ public struct SpeechSynthesisModelDescriptor: Equatable, Sendable {
 }
 
 public enum SpeechSynthesisModelCatalog {
-  public static let qwen3TTS06BCustomVoiceInt4 = SpeechSynthesisModelDescriptor(
-    id: .qwen3TTS06BCustomVoiceInt4,
-    repository: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit",
-    revision: "08c72cad5e2fd0f41730c8bd1f28149585e46361",
-    approximateDownloadByteCount: 1_694_000_000,
-    files: modelFiles(
-      configByteCount: 6_058,
-      configSHA256: "612cb591b44547319e5c68a78c0e93e4defb57882a4aa9ef5f06cc2f071ed036",
-      modelByteCount: 1_006_772_520,
-      modelSHA256: "4ab02a20be381700f6e73dbb5efdc424cadf9f1d0652cbffd662872ea41e296a",
-      indexByteCount: 71_447,
-      indexSHA256: "f3b84ec5c1b38220008c3a300b8a73502f7d4ec67b232e0193d9376909fc4e3e"
-    )
-  )
-
   public static let qwen3TTS06BCustomVoiceInt8 = SpeechSynthesisModelDescriptor(
     id: .qwen3TTS06BCustomVoiceInt8,
     repository: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
     revision: "049ef77fe8816b536193c0c25f9a214d17921282",
     approximateDownloadByteCount: 1_974_000_000,
     files: modelFiles(
-      configByteCount: 6_058,
       configSHA256: "2eea3665564268139c3beb8d497fd3c2e4524e9eed5452836cdf1de96ed3cdbd",
       modelByteCount: 1_286_743_170,
       modelSHA256: "3bcb2c4a127e6243e81a30b7126c7865f686d3559de4f938e5d3b150c6a9560d",
@@ -52,27 +35,25 @@ public enum SpeechSynthesisModelCatalog {
     )
   )
 
-  public static let qwen3TTS06BCustomVoiceBF16 = SpeechSynthesisModelDescriptor(
-    id: .qwen3TTS06BCustomVoiceBF16,
-    repository: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16",
-    revision: "6415d95f88be018ff9e46813119dc3bc12261328",
-    approximateDownloadByteCount: 2_500_000_000,
+  public static let qwen3TTS17BCustomVoiceInt8 = SpeechSynthesisModelDescriptor(
+    id: .qwen3TTS17BCustomVoiceInt8,
+    repository: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+    revision: "41d3337e8b7f2843a75841595fc14e4b9a7a4b96",
+    approximateDownloadByteCount: 3_080_000_000,
     files: modelFiles(
-      configByteCount: 5_853,
-      configSHA256: "69c1b78421a5e408b5e91a74a9995213546613ffe2a1d87a00c7743900ead6ee",
-      modelByteCount: 1_811_626_550,
-      modelSHA256: "e6eb20e645c5a28ee66bf8434edb5b67a5f151530dab63afe22787d71bcf5382",
-      indexByteCount: 32_289,
-      indexSHA256: "1b1e10fb201a65a1b24991cf8f6800d785441ad9ca0ad83828d6bf00f6d5e8ec"
+      configSHA256: "43f29f9ab55cf387bd2ce1d07e9d95a5ca8974fa2fda4e2b45c13ae64aad3bfa",
+      modelByteCount: 2_393_308_931,
+      modelSHA256: "b696f4bf45f54497b6de758981e76f1410bd68af05a657477dee466b0202df1a",
+      indexByteCount: 71_786,
+      indexSHA256: "2551ed02dc288b90cd6b7ec98652433f08ef2ae98fb3eda5248a4b9e5b47d08b"
     )
   )
 
   public static let defaultModel = qwen3TTS06BCustomVoiceInt8
 
   public static let supportedModels = [
-    qwen3TTS06BCustomVoiceInt4,
     qwen3TTS06BCustomVoiceInt8,
-    qwen3TTS06BCustomVoiceBF16,
+    qwen3TTS17BCustomVoiceInt8,
   ]
 
   public static let supportedModelIdentifiers = Set(
@@ -83,17 +64,14 @@ public enum SpeechSynthesisModelCatalog {
     for id: SpeechSynthesisModelID
   ) -> SpeechSynthesisModelDescriptor {
     switch id {
-    case .qwen3TTS06BCustomVoiceInt4:
-      qwen3TTS06BCustomVoiceInt4
     case .qwen3TTS06BCustomVoiceInt8:
       qwen3TTS06BCustomVoiceInt8
-    case .qwen3TTS06BCustomVoiceBF16:
-      qwen3TTS06BCustomVoiceBF16
+    case .qwen3TTS17BCustomVoiceInt8:
+      qwen3TTS17BCustomVoiceInt8
     }
   }
 
   private static func modelFiles(
-    configByteCount: UInt64,
     configSHA256: String,
     modelByteCount: UInt64,
     modelSHA256: String,
@@ -101,7 +79,7 @@ public enum SpeechSynthesisModelCatalog {
     indexSHA256: String
   ) -> [SpeechSynthesisModelFile] {
     [
-      .init(path: "config.json", byteCount: configByteCount, sha256: configSHA256),
+      .init(path: "config.json", byteCount: 6_058, sha256: configSHA256),
       .init(
         path: "generation_config.json",
         byteCount: 245,

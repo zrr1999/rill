@@ -9,7 +9,7 @@ final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
   func testTTSInventoryUsesPublishedReceiptAndFileInventory() throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let descriptor = SpeechSynthesisModelCatalog.qwen3TTS06BCustomVoiceBF16
+    let descriptor = SpeechSynthesisModelCatalog.qwen3TTS17BCustomVoiceInt8
     let publication =
       root
       .appendingPathComponent("tts", isDirectory: true)
@@ -70,7 +70,7 @@ final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
       isDirectory: true
     )
     let otherPartial = root.appendingPathComponent(
-      ".\(SpeechSynthesisModelID.qwen3TTS06BCustomVoiceBF16.rawValue).old.partial",
+      ".\(SpeechSynthesisModelID.qwen3TTS17BCustomVoiceInt8.rawValue).old.partial",
       isDirectory: true
     )
     let published = root.appendingPathComponent(

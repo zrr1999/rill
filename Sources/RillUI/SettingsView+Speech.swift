@@ -5,16 +5,14 @@ import RillCore
 extension SettingsView {
   var ttsServiceSettingsSection: some View {
     settingsDisclosure(.tts) {
-      Picker(
-        L10n.resource("models.service.tts").string(for: model.settings.language),
+      speechModelPoolSettings(
+        for: .textToSpeech,
         selection: Binding(
-          get: { model.settings.ttsModelIdentifier }, set: { _ = model.setPreferredTTSModel($0) }
+          get: { model.settings.ttsModelIdentifier },
+          set: { _ = model.setPreferredTTSModel($0) }
         )
-      ) {
-        ForEach(model.ttsModelOptions) { option in Text(option.precision).tag(option.id) }
-      }
-      .accessibilityIdentifier("settings.tts.model")
-      speechModelPoolSettings(for: .textToSpeech)
+      )
+      .disabled(model.settings.hasUnavailableScalarSettings(in: .localSpeech))
     }
   }
 
@@ -42,15 +40,6 @@ extension SettingsView {
         .accessibilityIdentifier("settings.local-speech-unavailable")
       }
 
-      LabeledContent(L10n.surface(.currentSpeechModel, language: model.settings.language)) {
-        Text(
-          model.trustedLocalSpeechModels.first { $0.id == model.selectedTrustedLocalSpeechModelIdentifier }
-            .map { model.localSpeechModelDisplayName($0.id) }
-            ?? L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language)
-        )
-        .foregroundStyle(.secondary)
-      }
-
       if let metadataError = model.voice.downloadedLocalSpeechModelsError {
         settingsDomainLoadFailure(
           message: metadataError,
@@ -60,77 +49,13 @@ extension SettingsView {
 
       VStack(alignment: .leading, spacing: RillSpacing.row) {
         if model.localSpeechTrustMaterialAvailable {
-          speechModelPoolSettings(for: .speechToText)
-
-          if model.speechModelResourceCatalog.isEmpty {
-            if !model.trustedLocalSpeechModels.isEmpty {
-              Picker(
-                L10n.text(.localSpeechModel, language: model.settings.language),
-                selection: Binding(
-                  get: { model.selectedTrustedLocalSpeechModelIdentifier },
-                  set: { _ = model.setPreferredLocalSpeechModel($0) }
-                )
-              ) {
-                ForEach(modelsForSelectedLocalSpeechEngine) { descriptor in
-                  Text(
-                    model.settings.language == .english
-                      ? descriptor.englishName
-                      : descriptor.simplifiedChineseName
-                  )
-                  .tag(descriptor.id)
-                }
-              }
-              .pickerStyle(.menu)
-              .disabled(
-                model.settings.isLoading
-                  || !model.settings.canMutateScalarSettings(in: .localSpeech)
-              )
-              .accessibilityIdentifier("settings.local-speech.model")
-
-              if let descriptor = modelsForSelectedLocalSpeechEngine.first(where: {
-                $0.id == model.selectedTrustedLocalSpeechModelIdentifier
-              }) {
-                Text(
-                  model.settings.language == .english
-                    ? descriptor.englishDetail
-                    : descriptor.simplifiedChineseDetail
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("settings.local-speech.trusted-model-detail")
-                Text(model.localSpeechModelHardwareDescription(descriptor))
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .accessibilityIdentifier(
-                    "settings.local-speech.trusted-model-hardware"
-                  )
-                if model.recommendedLocalSpeechModelIdentifier != descriptor.id {
-                  Button(
-                    L10n.settingsText(
-                      .settingsUseHardwareRecommendation,
-                      language: model.settings.language
-                    )
-                  ) {
-                    model.selectRecommendedLocalSpeechModel()
-                  }
-                  .controlSize(.small)
-                  .disabled(model.settings.isLoading)
-                  .accessibilityIdentifier(
-                    "settings.local-speech.use-hardware-recommendation"
-                  )
-                }
-                Text(
-                  L10n.settingsText(
-                    .settingsStreamingPreviewModelDetail,
-                    language: model.settings.language
-                  )
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("settings.local-speech.streaming-preview-model")
-              }
-            }
-          }
+          speechModelPoolSettings(
+            for: .speechToText,
+            selection: Binding(
+              get: { model.selectedTrustedLocalSpeechModelIdentifier },
+              set: { _ = model.setPreferredLocalSpeechModel($0) }
+            )
+          )
 
           if model.voice.localSpeechPreparationState == .preparing {
             let preparationStage = LocalSpeechPreparationPresentation.stage(
@@ -199,7 +124,7 @@ extension SettingsView {
               }
 
               if let preparedModel = model.voice.localSpeechPreparedModelIdentifier {
-                Text(preparedModel)
+                Text(model.localSpeechModelDisplayName(preparedModel))
                   .font(.caption.monospaced())
                   .foregroundStyle(.secondary)
               }
@@ -317,31 +242,24 @@ extension SettingsView {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  var availableLocalSpeechEngines: [LocalSpeechEngine] {
-    LocalSpeechEngine.allCases.filter { engine in
-      model.trustedLocalSpeechModels.contains(where: { $0.engine == engine })
-    }
-  }
-
-  var selectedLocalSpeechEngine: LocalSpeechEngine? {
-    model.trustedLocalSpeechModels.first(where: {
-      $0.id == model.selectedTrustedLocalSpeechModelIdentifier
-    })?.engine ?? availableLocalSpeechEngines.first
-  }
-
-  var modelsForSelectedLocalSpeechEngine: [LocalSpeechModelDescriptor] {
-    guard let selectedLocalSpeechEngine else { return [] }
-    return model.trustedLocalSpeechModels.filter {
-      $0.engine == selectedLocalSpeechEngine
-    }
-  }
-
   @ViewBuilder
-  func speechModelPoolSettings(for capability: SpeechModelCapability) -> some View {
-    if !model.speechModelResourceCatalog.isEmpty {
+  func speechModelPoolSettings(for capability: SpeechModelCapability, selection: Binding<String>) -> some View {
+    let models = model.speechModelResourceCatalog.filter { $0.capability == capability }
+    if !models.isEmpty {
+      Picker(L10n.surface(.currentSpeechModel, language: model.settings.language), selection: selection) {
+        ForEach(models) { descriptor in
+          Text(speechModelName(descriptor))
+            .tag(descriptor.id)
+            .disabled(!model.settings.enabledSpeechModelIDs.contains(descriptor.id))
+        }
+      }
+      .disabled(model.settings.isLoading || !model.settings.canMutateScalarSettings(in: .speechRoute))
+      .accessibilityIdentifier(capability == .speechToText ? "settings.local-speech.model" : "settings.tts.model")
+
       VStack(alignment: .leading, spacing: RillSpacing.dense) {
-        Text(L10n.settingsText(.settingsModelPoolTitle, language: model.settings.language))
-          .font(.caption.weight(.semibold))
+        Text(L10n.settingsText(.settingsSpeechModelEnablementDetail, language: model.settings.language))
+          .font(.caption)
+          .foregroundStyle(.secondary)
 
         if model.voice.speechModelPoolDegradedByMemoryPressure {
           Label(
@@ -353,7 +271,7 @@ extension SettingsView {
           .accessibilityIdentifier("settings.speech-model-pool.degraded")
         }
 
-        ForEach(model.speechModelResourceCatalog.filter { $0.capability == capability }) { descriptor in
+        ForEach(models) { descriptor in
           VStack(alignment: .leading, spacing: 5) {
             Toggle(
               isOn: Binding(
@@ -361,13 +279,22 @@ extension SettingsView {
                 set: { model.setSpeechModelEnabled(descriptor.id, enabled: $0) }
               )
             ) {
-              Text(speechModelDisplayName(descriptor))
+              let size = Int64(clamping: descriptor.downloadByteCount).formatted(.byteCount(style: .file).locale(model.settings.language.formattingLocale))
+              Text("\(speechModelName(descriptor)) · \(size)")
             }
             .disabled(model.settings.isLoading)
 
             DisclosureGroup(L10n.surface(.modelDetailsAndResidency, language: model.settings.language)) {
               LabeledContent(L10n.surface(.modelId, language: model.settings.language)) {
                 Text(descriptor.id).textSelection(.enabled)
+              }
+              if let speechModel = model.trustedLocalSpeechModels.first(where: { $0.id == descriptor.id }) {
+                Text(model.settings.language == .english ? speechModel.englishDetail : speechModel.simplifiedChineseDetail)
+                  .foregroundStyle(.secondary)
+                  .accessibilityIdentifier("settings.local-speech.trusted-model-detail")
+                Text(model.localSpeechModelHardwareDescription(speechModel))
+                  .foregroundStyle(.secondary)
+                  .accessibilityIdentifier("settings.local-speech.trusted-model-hardware")
               }
               Toggle(
                 L10n.settingsText(.settingsKeepResident, language: model.settings.language),
@@ -426,20 +353,12 @@ extension SettingsView {
     }
   }
 
-  func speechModelDisplayName(
-    _ descriptor: SpeechModelResourceDescriptor
-  ) -> String {
-    let capability =
-      descriptor.capability == .speechToText
-      ? L10n.settingsText(.settingsSpeechModelCapabilitySTT, language: model.settings.language)
-      : L10n.settingsText(.settingsSpeechModelCapabilityTTS, language: model.settings.language)
-    let size = Int64(clamping: descriptor.downloadByteCount).formatted(.byteCount(style: .file).locale(model.settings.language.formattingLocale))
-    let name =
-      model.trustedLocalSpeechModels.first { $0.id == descriptor.id }
-      .map { model.localSpeechModelDisplayName($0.id) }
-      ?? model.ttsModelOptions.first { $0.id == descriptor.id }?.precision
-      ?? descriptor.id
-    return "\(capability) · \(name) · \(size)"
+  private func speechModelName(_ descriptor: SpeechModelResourceDescriptor) -> String {
+    switch descriptor.capability {
+    case .speechToText:
+      model.localSpeechModelDisplayName(descriptor.id)
+    case .textToSpeech:
+      model.ttsModelOptions.first { $0.id == descriptor.id }?.displayName ?? descriptor.id
+    }
   }
-
 }
