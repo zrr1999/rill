@@ -289,14 +289,13 @@ struct HotwordSelectionTests {
 
   @Test(arguments: [false, true])
   func deadlineDoesNotRetryOrAcceptLateResults(expiresBeforeRequest: Bool) async throws {
-    let clock = HotwordDeadlineClock()
     let timeout: Duration = expiresBeforeRequest ? .zero : .seconds(2)
-    let fixture = HotwordFixture(timeout: timeout, deadlineClock: clock)
+    let fixture = HotwordFixture(timeout: timeout)
     let preparation = try #require(try fixture.select().preparation)
     preparation.recordingStarted()
     if !expiresBeforeRequest {
       await fixture.provider.waitForRequest()
-      clock.advance(by: timeout)
+      fixture.deadlineClock.advance(by: timeout)
     }
     await preparation.wait()
     #expect(fixture.events.withLock { $0.last?.metadata["hotwordRankingOutcome"] } == "timeout")
@@ -389,6 +388,7 @@ private final class HotwordFixture {
   let credentials = DecisionModelSettingsSource()
   let privacy = PrivacyPolicySettingsSource(initialSettings: .init(cloudConfirmationRequired: true))
   let clock = OSAllocatedUnfairLock(initialState: 0.0)
+  let deadlineClock = HotwordDeadlineClock()
   let events = OSAllocatedUnfairLock(initialState: [DiagnosticEvent]())
   let focus: HotwordFocus
   let context: ContextSnapshot
@@ -398,7 +398,7 @@ private final class HotwordFixture {
   let selection: HotwordSelection
   let options = SpeechRecognitionRequestOptions(modelID: "model-a", language: "Chinese")
 
-  init(withCleanup: Bool = false, timeout: Duration = .seconds(2), deadlineClock: any Clock<Duration> = ContinuousClock()) {
+  init(withCleanup: Bool = false, timeout: Duration = .seconds(2)) {
     context = hotwordContext()
     focus = HotwordFocus(context.focus)
     collections = [
@@ -449,19 +449,32 @@ private final class HotwordFixture {
 }
 
 private struct HotwordDeadlineClock: Clock {
-  private let instant = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
-  private let expiry = AsyncStream<Void>.makeStream()
-  var now: ContinuousClock.Instant { instant.withLock { $0 } }
+  private struct State {
+    var instant = ContinuousClock.now
+    var waiters: [UUID: AsyncStream<Instant>.Continuation] = [:]
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+  var now: ContinuousClock.Instant { state.withLock { $0.instant } }
   let minimumResolution: Duration = .nanoseconds(1)
 
   func sleep(until deadline: Instant, tolerance _: Duration?) async throws {
-    if now < deadline { for await _ in expiry.stream {} }
+    // Cancelling a completed request's timer must not terminate the next request's stream.
+    let id = UUID()
+    let (ticks, waiter) = AsyncStream<Instant>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    state.withLock { $0.waiters[id] = waiter }
+    defer { state.withLock { $0.waiters[id] = nil } }
+    if now < deadline {
+      for await tick in ticks where tick >= deadline { break }
+    }
     try Task.checkCancellation()
   }
 
   func advance(by duration: Duration) {
-    instant.withLock { $0 = $0.advanced(by: duration) }
-    expiry.continuation.finish()
+    state.withLock { state in
+      state.instant = state.instant.advanced(by: duration)
+      for waiter in state.waiters.values { waiter.yield(state.instant) }
+    }
   }
 }
 
