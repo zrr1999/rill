@@ -118,7 +118,7 @@ struct CleanupProtectionProviderTests {
         transcript: transcript, imageSummary: .init(terms: ["requestId"], observations: []),
         authorization: .init(providerFingerprint: ContextProviderIdentity.fingerprint(settings)))
     }
-    for (original, changed) in [("500", "5000"), ("/v1", "/v1/"), ("requestID", "requestId")] {
+    for (original, changed) in [("500", "5000"), ("预算", "另加 $100，预算"), ("/v1", "/v1/"), ("requestID", "requestId")] {
       let output = transcript.replacingOccurrences(of: original, with: changed)
       let client = CleanupProtectionClient(output: output)
       let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in settings }, clientFactory: { client })

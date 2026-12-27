@@ -17,6 +17,33 @@ struct CleanupContentGuardTests {
     }
   }
 
+  @Test(arguments: [false, true])
+  func amountsAreQuantitiesEvenWhenTheyLookLikeIdentifiers(longForm: Bool) {
+    for amount in ["$1", "$500", "$1,200.50", "−$30", "€42", "￥12", "¥800", "US$500", "HK$200", "USD500"] {
+      let quote = "报价 " + amount
+      #expect(!CleanupContentGuard.accepts(transcript: "报价待定", proposed: quote, longForm: longForm))
+      #expect(!CleanupContentGuard.accepts(transcript: quote, proposed: "报价待定", longForm: longForm))
+    }
+    #expect(CleanupContentGuard.accepts(transcript: "报价 $500", proposed: "报价 $ 500。", longForm: longForm))
+    #expect(!CleanupContentGuard.accepts(transcript: "报价 $500", proposed: "报价 $501。", longForm: longForm))
+    for (before, after) in [("US$500", "HK$500"), ("USD 500", "EUR 500"), ("500 USD", "500 CNY"), ("500 港元", "500 美元")] {
+      #expect(!CleanupContentGuard.accepts(transcript: before, proposed: after, longForm: longForm))
+    }
+    #expect(!CleanupContentGuard.accepts(transcript: "保留 `$0`", proposed: "保留 `$1`", longForm: longForm))
+  }
+
+  @Test(arguments: [false, true])
+  func degreeModifiersDoNotTurnIntoTimes(longForm: Bool) {
+    for (text, edit) in [("今天晚一点到", "今天晚些到。"), ("再说一点这个问题", "再说说这个问题。"), ("声音小一点", "声音小些。"), ("做得好一点", "做得更好。")] {
+      #expect(CleanupContentGuard.accepts(transcript: text, proposed: edit, longForm: longForm))
+    }
+    for time in ["一点", "下午一点", "昨晚一点", "最晚一点", "明早一点", "一点钟", "再说一点钟", "最晚一点整", "一点半", "一点十五分", "一点五秒"] {
+      let changed = time.replacingOccurrences(of: "一", with: "两")
+      #expect(!CleanupContentGuard.accepts(transcript: time, proposed: changed, longForm: longForm))
+      #expect(!CleanupContentGuard.accepts(transcript: time, proposed: "", longForm: longForm))
+    }
+  }
+
   @Test func longFormRejectsChangedLiterals() {
     let source = "先不要发布。预算500元，调用getUser，参考 https://example.org/a"
     for (literal, change) in [("500", "5000"), ("getUser", "getUsers"), ("/a", "/b")] {

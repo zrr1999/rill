@@ -31,14 +31,15 @@ enum CleanupContentGuard {
       urls = links.map { (text as NSString).substring(with: $0.range) }
       let quoted = quotedCode.matches(in: text, range: range)
       let identifierText = masking(text, ranges: (links + quoted).map(\.range))
-      let numericRanges = numericMatches(in: identifierText, range: range).map(\.range)
+      var amounts = numericMatches(in: identifierText, range: range)[...]
       let identifiers = codeIdentifiers.matches(in: identifierText, range: range).filter { match in
-        // A quantity unit such as MiB can have the same spelling as a code identifier.
-        let value = (text as NSString).substring(with: match.range)
-        return !asciiUnits.contains(value)
-          || !numericRanges.contains {
-            NSIntersectionRange($0, match.range) == match.range
-          }
+        // A price like $500 and a unit like MiB in 2 MiB also look like identifiers.
+        // Keep the entire quantity together so additions and currency changes are checked.
+        while let first = amounts.first, NSMaxRange(first.range) <= match.range.location {
+          amounts.removeFirst()
+        }
+        guard let amount = amounts.first else { return true }
+        return NSIntersectionRange(amount.range, match.range) != match.range
       }
       let codeRanges = (quoted + identifiers).map(\.range).sorted { $0.location < $1.location }
       code = codeRanges.map { (text as NSString).substring(with: $0) }
@@ -101,6 +102,14 @@ enum CleanupContentGuard {
       let hasCue =
         ordinalOrWeekdayCue.firstMatch(in: context, range: contextRange) != nil
         || ((rightIsBoundary || isMultiPlaceNumber) && quantityCue.firstMatch(in: context, range: contextRange) != nil)
+      // A degree modifier (晚一点到) need not be retained as a clock time (昨晚一点).
+      if value == "一", suffix == "点", prefix.isEmpty, !hasCue,
+        degreeCue.firstMatch(in: context, range: contextRange) != nil,
+        !text[swiftRange.upperBound...].hasPrefix("点钟"),
+        !text[swiftRange.upperBound...].hasPrefix("点整")
+      {
+        return false
+      }
       // An indefinite article in a transition (还有一个问题, 关于这一块)
       // need not survive an edit. Keep explicit quantities, money and measures.
       if longForm, value == "一", prefix.isEmpty, !hasCue,
@@ -149,12 +158,13 @@ enum CleanupContentGuard {
       )(?![A-Za-z0-9_$])
       """#,
     options: .allowCommentsAndWhitespace)
+  private static let currencyNames = "人民币|美元|欧元|英镑|日元|港元|港币"
+  private static let currencyCodes = "CNY|RMB|USD|EUR|GBP|JPY|HKD"
   private static let asciiUnitPattern = "ns|µs|μs|ms|kg|km|cm|mm|KiB|MiB|GiB|MB|GB|KB|Hz|s|g|m|L"
-  private static let asciiUnits = Set(asciiUnitPattern.components(separatedBy: "|"))
   private static let numbers = try! NSRegularExpression(
     pattern: #"""
       (?:<=|>=|[<>=≤≥≈~～])? [+\-−±]? \s*
-      (?:(?:人民币|美元|欧元|英镑|日元|[$€£¥￥])\s*)?
+      (?:(?:\#(currencyNames)|\#(currencyCodes)|(?:[A-Z]{1,2})?\$|[€£¥￥])\s*)?
       (?:正负|[+\-−±负正])? \s*
       (?:
         [0-9０-９]+(?:,[0-9０-９]{3})*(?:[.．][0-9０-９]+)*(?:[eE][+\-]?[0-9]+)?[十百千万亿]?
@@ -165,12 +175,14 @@ enum CleanupContentGuard {
       )
       (?:
         [A-Za-zµμ]+
-        | \s+(?:\#(asciiUnitPattern))(?![A-Za-z_])
-        | \s*(?:[%％‰℃]|°[CF]|人民币|美元|欧元|英镑|日元|万元|亿元|元|毫秒|分钟|小时|秒|分|点|个月|月|年|日|天|公里|厘米|毫米|米|千克|公斤|克|毫升|升|个|次|人|件|号|楼|层|章|节|页|倍|折|位|名|岁|周|封|句|张|份|台|辆|条|本|只|套|支|块|款|项|组|包|杯|瓶|度|成)
+        | \s+(?:\#(asciiUnitPattern)|\#(currencyCodes))(?![A-Za-z_])
+        | \s*(?:[%％‰℃]|°[CF]|\#(currencyNames)|万元|亿元|元|毫秒|分钟|小时|秒|分|点|个月|月|年|日|天|公里|厘米|毫米|米|千克|公斤|克|毫升|升|个|次|人|件|号|楼|层|章|节|页|倍|折|位|名|岁|周|封|句|张|份|台|辆|条|本|只|套|支|块|款|项|组|包|杯|瓶|度|成)
       )?
       """#,
     options: .allowCommentsAndWhitespace)
   private static let quantityCue = try! NSRegularExpression(pattern: #"(?:预算|金额|数量|总计|单价|价格|延迟|耗时|时长|等待|等|共|约|第|数值|选)(?:为|是|约)?\s*$"#)
+  private static let degreeCue = try! NSRegularExpression(
+    pattern: #"(?:[好快慢多少大小轻重高低长短远近]|(?<![今昨明前后当那每最])[早晚]|再说|补充|清楚|简单)\s*$"#)
   private static let durationCue = try! NSRegularExpression(pattern: #"(?:耗时|时长|等待|等)(?:为|是|约)?\s*$"#)
   private static let ordinalOrWeekdayCue = try! NSRegularExpression(pattern: #"(?:第|周|星期|礼拜)\s*$"#)
   private static let multiDigitChinese = try! NSRegularExpression(
