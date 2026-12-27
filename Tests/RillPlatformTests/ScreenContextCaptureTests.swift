@@ -25,7 +25,7 @@ struct ScreenContextCaptureTests {
     let capture = ScreenContextCapture()
     let ownPID = ProcessInfo.processInfo.processIdentifier
     let inputs: [(pid_t?, String, Bool)] = [
-      (nil, "editor", false), (ownPID, "editor", false), (42, "editor", true), (42, "vault", false),
+      (nil, "editor", false), (ownPID, "editor", false), (42, "editor", true), (42, "vault", false), (pid_t.max, "editor", false),
     ]
     for (pid, bundle, secure) in inputs {
       let focus = FocusSnapshot(
@@ -36,6 +36,25 @@ struct ScreenContextCaptureTests {
         Issue.record("An ineligible focus must not produce an image")
       } catch ContextCorrectionError.invalidReference {}
     }
+  }
+
+  @Test func focusLookupRejectsAnElementFromAnotherProcess() throws {
+    let pid = getpid()
+    let foreign = AXUIElementCreateApplication(pid_t.max)
+    let local = try #require(FocusTracker.focusedInput(for: pid) { $0 })
+    #expect(CFEqual(local.app, local.element))
+    #expect(FocusTracker.focusedInput(for: pid) { _ in foreign } == nil)
+  }
+
+  @Test func cancelDuringFocusLookupDiscardsTheElement() async {
+    let task = Task {
+      let input = FocusTracker.focusedInput(for: getpid()) { app in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return app
+      }
+      return input == nil
+    }
+    #expect(await task.value)
   }
 
   @Test @MainActor func referenceFitsTheJPEGSizeLimitWithoutUpscalingOrCapturingAudio() throws {

@@ -18,12 +18,12 @@ public final class ScreenContextCapture: ScreenContextCapturing {
     try Task.checkCancellation()
     let capture = DisplayCapture(excludingApplications)
     guard !focus.secureInput, let pid = focus.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier,
-      focus.bundleIdentifier.map(capture.isSensitive) != true,
-      DisplayCapture.isAvailable, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+      focus.bundleIdentifier.map(capture.isSensitive) != true
     else { throw ContextCorrectionError.invalidReference }
     do {
       let image = try await capture.image(
         displayID: {
+          guard DisplayCapture.isAvailable, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
           let displayID = await Self.inputDisplay(processIdentifier: pid)
           guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
           return displayID
@@ -45,18 +45,11 @@ public final class ScreenContextCapture: ScreenContextCapturing {
   }
 
   @concurrent nonisolated static func inputDisplay(processIdentifier: Int32) async -> CGDirectDisplayID? {
-    let application = AXUIElementCreateApplication(processIdentifier)
-    AXUIElementSetMessagingTimeout(application, 0.04)
-    var focused: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-      let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
-    else { return nil }
-    let element = unsafeDowncast(focused, to: AXUIElement.self)
-    AXUIElementSetMessagingTimeout(element, 0.04)
+    guard let (_, element) = FocusTracker.focusedInput(for: processIdentifier) else { return nil }
     var position: CFTypeRef?
     var size: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
-      AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
+      !Task.isCancelled, AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
       let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
     else { return nil }
     var point = CGPoint.zero
