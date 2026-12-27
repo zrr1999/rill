@@ -152,19 +152,8 @@ public enum SpeechSynthesisModelInventory {
 
   public static let receiptFileName = ".rill-mlx-audio-swift-tts-model.json"
 
-  public static func defaultModelRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let support =
-      fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Application Support",
-        isDirectory: true
-      )
-    return support.appendingPathComponent(
-      "Rill/Models/mlx-audio-swift",
-      isDirectory: true
-    )
+  public static func defaultModelRootURL(fileManager: FileManager = .default) -> URL {
+    LocalSpeechModelCatalog.defaultModelRootURL(fileManager: fileManager)
   }
 
   public static func publicationURL(

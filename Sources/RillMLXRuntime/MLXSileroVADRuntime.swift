@@ -197,7 +197,7 @@ struct MLXSileroVADModelStore: Sendable {
     let files: [FileDescriptor]
   }
 
-  private static let repository = "mlx-community/silero-vad-v6"
+  private static let repository = MLXSileroVADConstants.modelID
   private static let revision = "2ebf4a5e10726a2e78ddd4d70eedfb6f1c33eb06"
   private static let receiptFileName = ".rill-silero-vad-model.json"
   private static let files = [
@@ -217,8 +217,8 @@ struct MLXSileroVADModelStore: Sendable {
   let hubCacheRootURL: URL
 
   init(
-    modelRootURL: URL = Self.defaultModelRootURL(),
-    hubCacheRootURL: URL = Self.defaultHubCacheRootURL()
+    modelRootURL: URL = LocalSpeechModelCatalog.defaultModelRootURL(),
+    hubCacheRootURL: URL = ModelFiles.defaultHubCacheRootURL()
   ) {
     self.modelRootURL = modelRootURL
     self.hubCacheRootURL = hubCacheRootURL
@@ -230,55 +230,17 @@ struct MLXSileroVADModelStore: Sendable {
       Self.repository.replacingOccurrences(of: "/", with: "_"),
       isDirectory: true
     )
-    if !FileManager.default.fileExists(atPath: publicationParent.path) {
-      guard downloadIfNeeded else {
-        throw MLXAudioSwiftRuntimeError.modelUnavailable(Self.repository)
-      }
+    return try await ModelFiles.resolve(
+      publication, modelID: Self.repository, downloadIfNeeded: downloadIfNeeded, reuse: Self.validate
+    ) { staging in
+      try ModelFiles.preparePrivateDirectory(modelRootURL)
+      try await ModelFiles.downloadSpeechModel(
+        modelID: Self.repository, repository: Self.repository, revision: Self.revision,
+        files: Self.files.map(\.path), to: staging, cache: hubCacheRootURL, concurrency: 2)
+      try JSONEncoder().encode(Self.expectedReceipt).write(
+        to: staging.appendingPathComponent(Self.receiptFileName), options: .atomic)
+      guard try Self.validate(staging) else { throw MLXAudioSwiftRuntimeError.invalidModelStore }
     }
-    try ModelFiles.preparePrivateDirectory(publicationParent)
-    let lease = try ModelDownloadLease(directory: publicationParent, identity: Self.repository)
-    defer { withExtendedLifetime(lease) {} }
-    if try Self.validate(publication) {
-      return publication
-    }
-    guard downloadIfNeeded else {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(Self.repository)
-    }
-
-    try ModelFiles.preparePrivateDirectory(modelRootURL)
-    try ModelFiles.preparePrivateDirectory(publicationParent)
-    try ModelFiles.preparePrivateDirectory(hubCacheRootURL)
-    let staging = publicationParent.appendingPathComponent(
-      ".silero-vad-v6.\(UUID().uuidString.lowercased()).partial",
-      isDirectory: true
-    )
-    try FileManager.default.createDirectory(
-      at: staging,
-      withIntermediateDirectories: false,
-      attributes: [.posixPermissions: NSNumber(value: 0o700)]
-    )
-    defer { try? FileManager.default.removeItem(at: staging) }
-
-    do {
-      try await ModelFiles.download(
-        repository: Self.repository, revision: Self.revision,
-        files: Self.files.map(\.path), to: staging, cache: hubCacheRootURL,
-        concurrency: 2)
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(Self.repository)
-    }
-    try JSONEncoder().encode(Self.expectedReceipt).write(
-      to: staging.appendingPathComponent(Self.receiptFileName),
-      options: .atomic
-    )
-    guard try Self.validate(staging) else {
-      throw MLXAudioSwiftRuntimeError.invalidModelStore
-    }
-
-    try ModelFiles.publish(staging, at: publication)
-    return publication
   }
 
   private static var expectedReceipt: Receipt {
@@ -322,32 +284,5 @@ struct MLXSileroVADModelStore: Sendable {
       else { return false }
     }
     return true
-  }
-
-  private static func defaultModelRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let root =
-      fileManager.urls(
-        for: .applicationSupportDirectory,
-        in: .userDomainMask
-      ).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Application Support",
-        isDirectory: true
-      )
-    return root.appendingPathComponent("Rill/Models/mlx-audio-swift", isDirectory: true)
-  }
-
-  private static func defaultHubCacheRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let root =
-      fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Caches",
-        isDirectory: true
-      )
-    return root.appendingPathComponent("Rill/huggingface/hub", isDirectory: true)
   }
 }

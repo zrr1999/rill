@@ -17,8 +17,8 @@ struct MLXAudioSwiftModelStore: Sendable {
   let hubCacheRootURL: URL
 
   init(
-    modelRootURL: URL = Self.defaultModelRootURL(),
-    hubCacheRootURL: URL = Self.defaultHubCacheRootURL()
+    modelRootURL: URL = LocalSpeechModelCatalog.defaultModelRootURL(),
+    hubCacheRootURL: URL = ModelFiles.defaultHubCacheRootURL()
   ) {
     self.modelRootURL = modelRootURL
     self.hubCacheRootURL = hubCacheRootURL
@@ -38,100 +38,25 @@ struct MLXAudioSwiftModelStore: Sendable {
       descriptor.repository.replacingOccurrences(of: "/", with: "_"),
       isDirectory: true
     )
-    if !FileManager.default.fileExists(atPath: publicationParentURL.path) {
-      guard downloadIfNeeded else {
-        throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
+    return try await ModelFiles.resolve(
+      publicationURL, modelID: descriptor.id.rawValue, downloadIfNeeded: downloadIfNeeded,
+      legacyStagingExtensions: ["partial", "replaced"]
+    ) { existing in
+      guard ModelFiles.isRegularDirectory(existing) else { return false }
+      try Self.removeGeneratedFiles(at: existing)
+      return try Self.validatePublishedModel(at: existing, descriptor: descriptor)
+        || Self.repairReceiptForAuthenticatedFiles(at: existing, descriptor: descriptor)
+    } prepare: { staging in
+      try ModelFiles.preparePrivateDirectory(modelRootURL)
+      try await ModelFiles.downloadSpeechModel(
+        modelID: descriptor.id.rawValue, repository: descriptor.repository, revision: descriptor.revision,
+        files: descriptor.files.map(\.path), to: staging, cache: hubCacheRootURL,
+        estimatedBytes: descriptor.approximateDownloadByteCount, progress: progress)
+      try Self.receiptData(for: descriptor).write(
+        to: staging.appendingPathComponent(Self.receiptFileName), options: .atomic)
+      guard try Self.validatePublishedModel(at: staging, descriptor: descriptor) else {
+        throw MLXAudioSwiftRuntimeError.invalidModelStore
       }
-    }
-    try ModelFiles.preparePrivateDirectory(publicationParentURL)
-    let lease = try ModelDownloadLease(
-      directory: publicationParentURL, identity: descriptor.id.rawValue)
-    defer { withExtendedLifetime(lease) {} }
-    if FileManager.default.fileExists(atPath: publicationParentURL.path) {
-      try ModelFiles.preparePrivateDirectory(publicationParentURL)
-      try Self.removeAbandonedEntries(
-        in: publicationParentURL,
-        for: descriptor.id
-      )
-    }
-    if ModelFiles.isRegularDirectory(publicationURL) {
-      try Self.removeGeneratedFiles(at: publicationURL)
-      if try Self.validatePublishedModel(at: publicationURL, descriptor: descriptor) {
-        return publicationURL
-      }
-      if try Self.repairReceiptForAuthenticatedFiles(
-        at: publicationURL,
-        descriptor: descriptor
-      ) {
-        return publicationURL
-      }
-    }
-    guard downloadIfNeeded else {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
-    }
-
-    try ModelFiles.preparePrivateDirectory(modelRootURL)
-    try ModelFiles.preparePrivateDirectory(publicationParentURL)
-    try ModelFiles.preparePrivateDirectory(hubCacheRootURL)
-    let stagingURL = publicationParentURL.appendingPathComponent(
-      ".\(descriptor.id.rawValue).\(UUID().uuidString.lowercased()).partial",
-      isDirectory: true
-    )
-    try FileManager.default.createDirectory(
-      at: stagingURL,
-      withIntermediateDirectories: false,
-      attributes: [.posixPermissions: NSNumber(value: 0o700)]
-    )
-    defer { try? FileManager.default.removeItem(at: stagingURL) }
-
-    progress(
-      .init(
-        phase: .downloading, completedUnitCount: 0,
-        totalUnitCount: Int64(descriptor.approximateDownloadByteCount)))
-    do {
-      try await ModelFiles.download(
-        repository: descriptor.repository, revision: descriptor.revision,
-        files: descriptor.files.map(\.path), to: stagingURL, cache: hubCacheRootURL,
-        progress: progress)
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
-    }
-
-    try Self.receiptData(for: descriptor).write(
-      to: stagingURL.appendingPathComponent(Self.receiptFileName),
-      options: .atomic
-    )
-    guard try Self.validatePublishedModel(at: stagingURL, descriptor: descriptor) else {
-      throw MLXAudioSwiftRuntimeError.invalidModelStore
-    }
-
-    try ModelFiles.publish(stagingURL, at: publicationURL)
-    return publicationURL
-  }
-
-  static func removeAbandonedEntries(
-    in publicationParentURL: URL,
-    for modelID: MLXAudioModelID
-  ) throws {
-    let prefixes = [
-      ".\(modelID.rawValue)."
-    ]
-    let suffixes = [".partial", ".replaced"]
-    let entries = try FileManager.default.contentsOfDirectory(
-      at: publicationParentURL,
-      includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-      options: []
-    )
-    for entry in entries {
-      let name = entry.lastPathComponent
-      guard prefixes.contains(where: name.hasPrefix),
-        suffixes.contains(where: name.hasSuffix)
-      else {
-        continue
-      }
-      try FileManager.default.removeItem(at: entry)
     }
   }
 
@@ -293,37 +218,5 @@ struct MLXAudioSwiftModelStore: Sendable {
       && receiptValues.isSymbolicLink != true
       && (receiptValues.fileSize ?? 0) > 0
       && (receiptValues.fileSize ?? 0) <= 32 * 1_024
-  }
-
-  private static func defaultModelRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let applicationSupport =
-      fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Application Support",
-        isDirectory: true
-      )
-    return
-      applicationSupport
-      .appendingPathComponent("Rill", isDirectory: true)
-      .appendingPathComponent("Models", isDirectory: true)
-      .appendingPathComponent("mlx-audio-swift", isDirectory: true)
-  }
-
-  private static func defaultHubCacheRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let caches =
-      fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Caches",
-        isDirectory: true
-      )
-    return
-      caches
-      .appendingPathComponent("Rill", isDirectory: true)
-      .appendingPathComponent("huggingface", isDirectory: true)
-      .appendingPathComponent("hub", isDirectory: true)
   }
 }

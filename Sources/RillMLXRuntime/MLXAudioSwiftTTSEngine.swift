@@ -181,7 +181,7 @@ struct MLXAudioSwiftTTSModelStore: Sendable {
 
   init(
     modelRootURL: URL = SpeechSynthesisModelInventory.defaultModelRootURL(),
-    hubCacheRootURL: URL = Self.defaultHubCacheRootURL()
+    hubCacheRootURL: URL = ModelFiles.defaultHubCacheRootURL()
   ) {
     self.modelRootURL = modelRootURL
     self.hubCacheRootURL = hubCacheRootURL
@@ -201,118 +201,22 @@ struct MLXAudioSwiftTTSModelStore: Sendable {
     downloadIfNeeded: Bool,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void
   ) async throws -> URL {
-    let parent = modelRootURL.appendingPathComponent("tts", isDirectory: true)
-    let publicationURL = SpeechSynthesisModelInventory.publicationURL(
-      for: descriptor,
-      modelRootURL: modelRootURL
-    )
-    if !FileManager.default.fileExists(atPath: parent.path) {
-      guard downloadIfNeeded else {
-        throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
+    let publication = SpeechSynthesisModelInventory.publicationURL(for: descriptor, modelRootURL: modelRootURL)
+    return try await ModelFiles.resolve(
+      publication, modelID: descriptor.id.rawValue, downloadIfNeeded: downloadIfNeeded,
+      legacyStagingExtensions: ["partial"]
+    ) { existing in
+      try SpeechSynthesisModelInventory.validatePublication(existing, descriptor: descriptor, verifyDigests: false)
+    } prepare: { staging in
+      try await ModelFiles.downloadSpeechModel(
+        modelID: descriptor.id.rawValue, repository: descriptor.repository, revision: descriptor.revision,
+        files: descriptor.files.map(\.path), to: staging, cache: hubCacheRootURL, attempts: 3,
+        estimatedBytes: descriptor.approximateDownloadByteCount, progress: progress)
+      try SpeechSynthesisModelInventory.receiptData(for: descriptor).write(
+        to: staging.appendingPathComponent(SpeechSynthesisModelInventory.receiptFileName), options: .atomic)
+      guard try SpeechSynthesisModelInventory.validatePublication(staging, descriptor: descriptor, verifyDigests: true) else {
+        throw MLXAudioSwiftRuntimeError.invalidModelStore
       }
     }
-    try ModelFiles.preparePrivateDirectory(parent)
-    let lease = try ModelDownloadLease(directory: parent, identity: descriptor.id.rawValue)
-    defer { withExtendedLifetime(lease) {} }
-    if FileManager.default.fileExists(atPath: parent.path) {
-      try ModelFiles.preparePrivateDirectory(parent)
-      try Self.removeAbandonedEntries(
-        in: parent,
-        for: descriptor.id
-      )
-    }
-    if try SpeechSynthesisModelInventory.validatePublication(
-      publicationURL,
-      descriptor: descriptor,
-      verifyDigests: false
-    ) {
-      return publicationURL
-    }
-    guard downloadIfNeeded else {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
-    }
-
-    try ModelFiles.preparePrivateDirectory(parent)
-    try ModelFiles.preparePrivateDirectory(hubCacheRootURL)
-    let stagingURL = parent.appendingPathComponent(
-      ".\(descriptor.id.rawValue).\(UUID().uuidString.lowercased()).partial",
-      isDirectory: true
-    )
-    try FileManager.default.createDirectory(
-      at: stagingURL,
-      withIntermediateDirectories: false,
-      attributes: [.posixPermissions: NSNumber(value: 0o700)]
-    )
-    defer { try? FileManager.default.removeItem(at: stagingURL) }
-
-    progress(
-      .init(
-        phase: .downloading, completedUnitCount: 0,
-        totalUnitCount: Int64(descriptor.approximateDownloadByteCount)))
-    do {
-      try await ModelFiles.download(
-        repository: descriptor.repository, revision: descriptor.revision,
-        files: descriptor.files.map(\.path), to: stagingURL, cache: hubCacheRootURL,
-        attempts: 3, progress: progress)
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch {
-      throw MLXAudioSwiftRuntimeError.modelUnavailable(descriptor.id.rawValue)
-    }
-
-    let receiptData = try SpeechSynthesisModelInventory.receiptData(
-      for: descriptor
-    )
-    try receiptData.write(
-      to: stagingURL.appendingPathComponent(
-        SpeechSynthesisModelInventory.receiptFileName
-      ),
-      options: .atomic
-    )
-    guard
-      try SpeechSynthesisModelInventory.validatePublication(
-        stagingURL,
-        descriptor: descriptor,
-        verifyDigests: true
-      )
-    else {
-      throw MLXAudioSwiftRuntimeError.invalidModelStore
-    }
-    try ModelFiles.publish(stagingURL, at: publicationURL)
-    return publicationURL
-  }
-
-  static func removeAbandonedEntries(
-    in parent: URL,
-    for modelID: SpeechSynthesisModelID
-  ) throws {
-    let prefix = ".\(modelID.rawValue)."
-    let entries = try FileManager.default.contentsOfDirectory(
-      at: parent,
-      includingPropertiesForKeys: nil,
-      options: []
-    )
-    for entry in entries {
-      let name = entry.lastPathComponent
-      guard name.hasPrefix(prefix), name.hasSuffix(".partial") else {
-        continue
-      }
-      try FileManager.default.removeItem(at: entry)
-    }
-  }
-
-  private static func defaultHubCacheRootURL(
-    fileManager: FileManager = .default
-  ) -> URL {
-    let caches =
-      fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
-        "Library/Caches",
-        isDirectory: true
-      )
-    return caches.appendingPathComponent(
-      "Rill/huggingface/hub",
-      isDirectory: true
-    )
   }
 }

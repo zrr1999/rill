@@ -227,6 +227,21 @@ public enum MLXAudioModelCatalog {
 }
 
 public enum LocalSpeechModelCatalog {
+  package static func defaultModelRootURL(
+    fileManager: FileManager = .default
+  ) -> URL {
+    let support =
+      fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+        "Library/Application Support",
+        isDirectory: true
+      )
+    return support.appendingPathComponent(
+      "Rill/Models/mlx-audio-swift",
+      isDirectory: true
+    )
+  }
+
   public static func recognitionOptions(
     settings: LocalSpeechSettings, workflow: WorkflowDefinition
   ) -> SpeechRecognitionRequestOptions {
