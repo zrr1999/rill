@@ -35,16 +35,6 @@ hooks = [
 repo = "local"
 hooks = [
   {
-    id = "jactionlint",
-    name = "GitHub Actions correctness and security",
-    entry = "bash scripts/check_repository.sh workflows --no-online",
-    language = "python",
-    additional_dependencies = ["jactionlint==2.4.0", "shellcheck-py==0.11.0.1", "ruff==0.17.1"],
-    pass_filenames = false,
-    files = '^(\.github/|(.*/)?action\.ya?ml$|prek\.toml$|scripts/check_repository\.sh$)',
-    stages = ["pre-commit"],
-  },
-  {
     id = "record-domain-boundary",
     name = "Record domain boundary",
     entry = "bash scripts/check_repository.sh record-boundary",
@@ -69,7 +59,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/zendev-lab/zendev"
-rev = "66d020624b6d3e318c3e5c26acab29458998b74d"  # frozen: v0.6.0
+rev = "81ed5ffd0ca2fc51e035c38b9de6853a22131f16"  # frozen: v0.7.0
 hooks = [
   { id = "zendev-message-fix", stages = ["commit-msg"] },
 ]

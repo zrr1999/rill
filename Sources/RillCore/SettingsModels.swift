@@ -236,7 +236,7 @@ public struct LocalSpeechSettings: Codable, Sendable, Equatable {
     downloadIfNeeded: Bool = true,
     prewarm: Bool = false,
     enabledModelIDs: Set<String> = ["qwen3-asr-0.6b-mlx-8bit"],
-    residentModelIDs: Set<String> = ["qwen3-asr-0.6b-mlx-8bit"],
+    residentModelIDs: Set<String> = [],
     residentBudgetConfirmation: String? = nil
   ) {
     self.model = model

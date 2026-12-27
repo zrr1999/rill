@@ -45,6 +45,7 @@ public struct MLXAudioSwiftWorkerRecognizer: LocalSpeechBackendRecognizer {
   public func prepareModel(
     modelIdentifier: String,
     downloadIfNeeded: Bool,
+    releaseWhenIdle: Bool = false,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> String {
     guard let modelID = MLXAudioModelID(rawValue: modelIdentifier),
@@ -63,6 +64,9 @@ public struct MLXAudioSwiftWorkerRecognizer: LocalSpeechBackendRecognizer {
     )
     guard prepared == modelID.rawValue else {
       throw SpeechWorkerClientError.protocolViolation
+    }
+    if releaseWhenIdle {
+      await scheduleIdleRelease(modelID: modelIdentifier, resident: false)
     }
     return prepared
   }
@@ -124,14 +128,7 @@ public struct MLXAudioSwiftWorkerRecognizer: LocalSpeechBackendRecognizer {
     await idleReleaseCoordinator.markActive(modelID: modelIdentifier)
     defer {
       let resident = settings.residentModelIDs.contains(modelIdentifier)
-      Task {
-        await idleReleaseCoordinator.scheduleRelease(
-          modelID: modelIdentifier,
-          resident: resident
-        ) { [supervisor] in
-          try? await supervisor.releaseModel(modelID: modelIdentifier)
-        }
-      }
+      Task { await scheduleIdleRelease(modelID: modelIdentifier, resident: resident) }
     }
     let result = try await recognizeWithOneWorkerRecovery(
       payload,
@@ -147,6 +144,16 @@ public struct MLXAudioSwiftWorkerRecognizer: LocalSpeechBackendRecognizer {
       metadata: metadata,
       processingDurationMillis: result.processingDurationMillis
     )
+  }
+
+  private func scheduleIdleRelease(modelID: String, resident: Bool) async {
+    await idleReleaseCoordinator.scheduleRelease(modelID: modelID, resident: resident) { [supervisor, settingsProvider] in
+      // Setup can opt into residency while the idle timer is running.
+      guard let current = try? await settingsProvider(), !current.residentModelIDs.contains(modelID),
+        !Task.isCancelled
+      else { return }
+      try? await supervisor.releaseModel(modelID: modelID)
+    }
   }
 
   public func releaseLoadedModel() async throws {
