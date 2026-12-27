@@ -632,7 +632,7 @@ extract_app_intents_metadata() (
     --output "$APP_BUNDLE/Contents/Resources" \
     --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
     --module-name RillApp \
-    --sdk-root "$(xcrun --show-sdk-path)" \
+    --sdk-root "$(xcrun --sdk "${SDKROOT:-macosx}" --show-sdk-path)" \
     --xcode-version "$xcode_version" \
     --platform-family macOS \
     --deployment-target "$MIN_MACOS" \

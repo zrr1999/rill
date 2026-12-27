@@ -14,8 +14,9 @@ final class CandidateResolverTests: XCTestCase {
       let barrier = UUID()
       await eventBus.publishBarrier(barrier)
 
-      let task = Task { await resolver.resolve(caseData) }
-      await waitUntilPending(resolver)
+      let task = await startResolution(caseData, resolver: resolver, eventBus: eventBus)
+      let waiting = await eventBus.pendingLifecycleEventCount
+      XCTAssertEqual(waiting, 1)
       let accepted = await resolver.accept(
         caseID: caseData.id, selections: [candidateSet.id: candidateSet.candidates[selected].id])
       XCTAssertTrue(accepted)
@@ -32,7 +33,8 @@ final class CandidateResolverTests: XCTestCase {
   }
 
   func testUnknownAndCompletedCasesCannotCreateBufferedDecisions() async {
-    let resolver = CandidateResolver(eventBus: EventBus())
+    let eventBus = EventBus()
+    let resolver = CandidateResolver(eventBus: eventBus)
     let unknownID = UUID()
 
     let acceptedUnknown = await resolver.accept(caseID: unknownID, selections: [:])
@@ -43,8 +45,7 @@ final class CandidateResolverTests: XCTestCase {
     XCTAssertEqual(unknownPendingCount, 0)
 
     let caseData = makeCase(timeoutSeconds: 5)
-    let task = Task { await resolver.resolve(caseData) }
-    await waitUntilPending(resolver)
+    let task = await startResolution(caseData, resolver: resolver, eventBus: eventBus)
     let dismissedPending = await resolver.dismiss(caseID: caseData.id)
     XCTAssertTrue(dismissedPending)
     _ = await task.value
@@ -70,11 +71,11 @@ final class CandidateResolverTests: XCTestCase {
   }
 
   func testParentCancellationFinishesWithoutWaitingForConfiguredTimeout() async {
-    let resolver = CandidateResolver(eventBus: EventBus())
+    let eventBus = EventBus()
+    let resolver = CandidateResolver(eventBus: eventBus)
     let caseData = makeCase(timeoutSeconds: 300)
     let clock = ContinuousClock()
-    let task = Task { await resolver.resolve(caseData) }
-    await waitUntilPending(resolver)
+    let task = await startResolution(caseData, resolver: resolver, eventBus: eventBus)
 
     let startedAt = clock.now
     task.cancel()
@@ -87,15 +88,24 @@ final class CandidateResolverTests: XCTestCase {
     XCTAssertEqual(pendingCount, 0)
   }
 
-  private func waitUntilPending(
-    _ resolver: CandidateResolver,
-    attempts: Int = 1_000
-  ) async {
-    for _ in 0..<attempts {
-      if await resolver.pendingCountForTesting > 0 { return }
-      await Task.yield()
+  // The ordinary stream sees the request without draining the lifecycle barrier.
+  private func startResolution(
+    _ caseData: CandidateResolutionCase,
+    resolver: CandidateResolver,
+    eventBus: EventBus
+  ) async -> Task<CandidateResolver.ResolutionOutcome, Never> {
+    let events = await eventBus.stream()
+    let requested = expectation(description: "Candidate resolution requested")
+    let observer = Task {
+      var iterator = events.makeAsyncIterator()
+      let event = await iterator.next()
+      XCTAssertEqual(event, .candidateResolutionRequested(caseData))
+      requested.fulfill()
     }
-    XCTFail("Candidate resolution did not become pending.")
+    let task = Task { await resolver.resolve(caseData) }
+    await fulfillment(of: [requested], timeout: 2)
+    observer.cancel()
+    return task
   }
 
   private func makeCase(timeoutSeconds: Double) -> CandidateResolutionCase {
