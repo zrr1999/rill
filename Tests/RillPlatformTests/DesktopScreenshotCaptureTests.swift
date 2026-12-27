@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import RillPlatform
 
@@ -22,8 +24,43 @@ final class DesktopScreenshotCaptureTests: XCTestCase {
 
   func testExclusionsNormalizeBothRuleAndRuntimeIdentifiers() {
     let exclusions = ScreenCaptureExclusions([" example.Vault "])
-    XCTAssertTrue(exclusions.isSensitive("Example.VAULT"))
-    XCTAssertFalse(exclusions.isSensitive("example.vault-copy"))
+    let ownPID = ProcessInfo.processInfo.processIdentifier
+    XCTAssertTrue(exclusions.excludes(pid: ownPID, bundle: "example.rill"))
+    XCTAssertTrue(exclusions.excludes(pid: ownPID + 1, bundle: "Example.VAULT"))
+    XCTAssertFalse(exclusions.excludes(pid: ownPID + 1, bundle: "example.vault-copy"))
+  }
+
+  func testOnlyIdentifiedNonSensitiveForegroundCanUseTheDiscoveredProcesses() {
+    let exclusions = ScreenCaptureExclusions([" example.Vault "])
+    let running: [ScreenCaptureExclusions.Application] = [
+      (21, "example.editor"), (41, "Example.VAULT"), (42, "example.vault"), (51, nil), (61, "example.vault-copy"),
+    ]
+    XCTAssertEqual(exclusions.sensitivePIDs(foreground: (21, "example.editor"), running: running), [41, 42])
+    for bundle in [nil, "  ", "EXAMPLE.VAULT"] {
+      XCTAssertNil(exclusions.sensitivePIDs(foreground: (21, bundle), running: running))
+    }
+    XCTAssertNil(exclusions.sensitivePIDs(foreground: (41, "example.editor"), running: running))
+    // ScreenCaptureKit can report a different identifier for a process already protected by Workspace.
+    XCTAssertTrue(exclusions.excludes(pid: 41, bundle: "", protecting: [41, 42]))
+    XCTAssertTrue(exclusions.excludes(pid: 42, bundle: "example.helper", protecting: [41, 42]))
+    XCTAssertFalse(exclusions.excludes(pid: 51, bundle: "example.helper", protecting: [41, 42]))
+  }
+
+  func testMissingDisplayAndCancellationRejectTheRequestBeforeDiscovery() async throws {
+    let capture = DesktopScreenshotCapture()
+    do {
+      _ = try await capture.capture(displayID: kCGNullDirectDisplay, excludingApplications: [])
+      XCTFail("A disconnected display must not fall back to the main screen")
+    } catch DesktopScreenshotCapture.Failure.unavailable {}
+
+    let cancelled = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await capture.capture(displayID: kCGNullDirectDisplay, excludingApplications: [])
+    }
+    do {
+      _ = try await cancelled.value
+      XCTFail("A cancelled request must not capture")
+    } catch is CancellationError {}
   }
 
   func testRevocationOrSourceChangeDuringDiscoveryPreventsCapture() async throws {
@@ -34,7 +71,8 @@ final class DesktopScreenshotCaptureTests: XCTestCase {
       do {
         _ = try await DesktopScreenshotCapture.capture(
           source: { current },
-          prepare: {
+          prepare: { protectedPIDs in
+            XCTAssertEqual(protectedPIDs, self.source.sensitivePIDs)
             current = replacement
             return {
               XCTFail("The old display filter must not run")
@@ -54,12 +92,29 @@ final class DesktopScreenshotCaptureTests: XCTestCase {
     return try XCTUnwrap(context.makeImage())
   }
 
+  func testExportMatchesTheSavePanelTypeAndHonorsCancellation() async throws {
+    let frame = try sampleFrame()
+    let png = try await DesktopScreenshotCapture.png(frame)
+    let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+    XCTAssertEqual(DesktopScreenshotCapture.fileType, .png)
+    XCTAssertEqual(CGImageSourceGetType(source) as String?, DesktopScreenshotCapture.fileType.identifier)
+
+    let cancelled = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await DesktopScreenshotCapture.png(frame)
+    }
+    do {
+      _ = try await cancelled.value
+      XCTFail("A cancelled export must not return PNG data")
+    } catch is CancellationError {}
+  }
+
   func testCancellingDuringRenderingDiscardsTheCompletedFrame() async throws {
     let image = try sampleFrame()
     let task = Task { @MainActor [source] in
       try await DesktopScreenshotCapture.capture(
         source: { source },
-        prepare: {
+        prepare: { _ in
           {
             withUnsafeCurrentTask { $0?.cancel() }
             return image
@@ -81,7 +136,7 @@ final class DesktopScreenshotCaptureTests: XCTestCase {
       do {
         let frame = try await DesktopScreenshotCapture.capture(
           source: { current },
-          prepare: {
+          prepare: { _ in
             {
               current = replacement
               return image

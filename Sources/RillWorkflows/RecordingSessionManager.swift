@@ -632,6 +632,33 @@ public actor RecordingSessionManager {
     livePushToTalkStartTasks[taskID] = startTask
   }
 
+  private func recordingPrivacyContext(
+    runID: UUID, expectedFocus: FocusPrivacyIdentitySample
+  ) async -> ContextSnapshot? {
+    if state == .preparing(runID) {
+      let current = await focusIdentitySampleProvider()
+      guard current.hasSamePrivacyIdentity(as: expectedFocus) else { return nil }
+    }
+    let context = await privacyContextProvider()
+    let captured = FocusPrivacyIdentitySample(
+      focus: context.focus,
+      applicationActivationRevision: expectedFocus.applicationActivationRevision
+    )
+    if state == .recording(runID) || state == .transcribing(runID) {
+      // The lease owns the original selection and output target. Through sealing,
+      // only the foreground privacy metadata is needed to check for revocation.
+      guard captured.hasVerifiablePrivacyIdentity, !context.focus.secureInput else { return nil }
+      return context
+    }
+
+    let confirmed = await focusIdentitySampleProvider()
+    guard activeRunID == runID,
+      captured.hasSamePrivacyIdentity(as: expectedFocus),
+      confirmed.hasSamePrivacyIdentity(as: expectedFocus)
+    else { return nil }
+    return context
+  }
+
   private func preparePushToTalkStart(
     triggeredBy gesture: PushToTalkGesture,
     controlMode: RecordingControlMode,
@@ -735,7 +762,6 @@ public actor RecordingSessionManager {
     }
 
     let focusIdentitySampleProvider = self.focusIdentitySampleProvider
-    let privacyContextProvider = self.privacyContextProvider
     let targetBoundAuthorizedContextProvider = self.targetBoundAuthorizedContextProvider
     var rejectedPrivacyFocus = expectedFocus.focus
     rejectedPrivacyFocus.applicationName = nil
@@ -750,29 +776,10 @@ public actor RecordingSessionManager {
     let rejectedPrivacyContext = ContextSnapshot(
       // A non-throwing PrivacyRunGate provider needs a content-free value
       // that cannot compare as the authorized source. Removing the prior
-      // application identity and marking Secure Input keeps live cloud
-      // authorization fail-closed after target drift.
+      // application identity and marking Secure Input rejects an unverifiable source.
       focus: rejectedPrivacyFocus,
       clipboard: ContextSnapshot.empty.clipboard
     )
-    let boundPrivacyContextProvider: @Sendable () async -> ContextSnapshot = {
-      let currentFocus = await focusIdentitySampleProvider()
-      guard currentFocus.hasSamePrivacyIdentity(as: expectedFocus) else {
-        return rejectedPrivacyContext
-      }
-      let context = await privacyContextProvider()
-      let capturedFocus = FocusPrivacyIdentitySample(
-        focus: context.focus,
-        applicationActivationRevision: expectedFocus.applicationActivationRevision
-      )
-      let confirmedFocus = await focusIdentitySampleProvider()
-      guard capturedFocus.hasSamePrivacyIdentity(as: expectedFocus),
-        confirmedFocus.hasSamePrivacyIdentity(as: expectedFocus)
-      else {
-        return rejectedPrivacyContext
-      }
-      return context
-    }
     let boundAuthorizedContextProvider:
       @Sendable (
         PrivacyPolicyDecision
@@ -807,7 +814,9 @@ public actor RecordingSessionManager {
       do {
         let issuedSession = try await privacyRunGate.issueLiveAudioSession(
           runID: runID,
-          privacyContextProvider: boundPrivacyContextProvider,
+          privacyContextProvider: { [weak self] in
+            await self?.recordingPrivacyContext(runID: runID, expectedFocus: expectedFocus) ?? rejectedPrivacyContext
+          },
           contextProvider: boundAuthorizedContextProvider,
           recognitionOptionsProvider: recognitionOptionsProvider,
           workflow: workflow,

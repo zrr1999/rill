@@ -3,6 +3,7 @@ import ImageIO
 import XCTest
 
 @testable import RillApp
+import RillPlatform
 @testable import RillUI
 
 @MainActor
@@ -32,7 +33,7 @@ final class ScreenshotSessionTests: XCTestCase {
     XCTAssertFalse(session.select(nil))
     let selection = try XCTUnwrap(session.beginExport())
     XCTAssertNil(session.beginExport())
-    let data = try await ScreenshotSession.png(selection)
+    let data = try await DesktopScreenshotCapture.png(selection)
     let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
     let result = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
     XCTAssertEqual(result.width, 13)

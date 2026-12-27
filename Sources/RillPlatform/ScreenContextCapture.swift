@@ -7,19 +7,38 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 struct ScreenCaptureExclusions {
+  typealias Application = (pid: pid_t, bundle: String?)
   private let identifiers: Set<String>
 
   init(_ applications: Set<String>) {
-    identifiers = Set(applications.map { SensitiveAppRule(bundleIdentifier: $0).normalizedBundleIdentifier })
+    identifiers = Set(applications.map(\.normalizedPrivacyIdentifier))
   }
 
   func isSensitive(_ bundleIdentifier: String) -> Bool {
-    identifiers.contains(SensitiveAppRule(bundleIdentifier: bundleIdentifier).normalizedBundleIdentifier)
+    identifiers.contains(bundleIdentifier.normalizedPrivacyIdentifier)
   }
 
-  func applications(in content: SCShareableContent) -> [SCRunningApplication] {
-    let ownPID = ProcessInfo.processInfo.processIdentifier
-    return content.applications.filter { $0.processID == ownPID || isSensitive($0.bundleIdentifier) }
+  func excludes(pid: pid_t, bundle: String, protecting pids: Set<pid_t> = []) -> Bool {
+    pid == ProcessInfo.processInfo.processIdentifier || pids.contains(pid) || isSensitive(bundle)
+  }
+
+  func applications(in content: SCShareableContent, protecting pids: Set<pid_t> = []) -> [SCRunningApplication] {
+    content.applications.filter { excludes(pid: $0.processID, bundle: $0.bundleIdentifier, protecting: pids) }
+  }
+
+  // Workspace may update its foreground and running lists at different times.
+  // Refuse a frame if either identifies the foreground process as sensitive.
+  func sensitivePIDs(foreground: Application, running: some Sequence<Application>) -> Set<pid_t>? {
+    guard let bundle = foreground.bundle?.normalizedPrivacyIdentifier, !bundle.isEmpty,
+      !identifiers.contains(bundle)
+    else { return nil }
+    var sensitive: Set<pid_t> = []
+    for app in running {
+      guard let id = app.bundle, isSensitive(id) else { continue }
+      guard app.pid != foreground.pid else { return nil }
+      sensitive.insert(app.pid)
+    }
+    return sensitive
   }
 }
 

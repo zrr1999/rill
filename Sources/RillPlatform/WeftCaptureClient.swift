@@ -16,7 +16,13 @@ package final class WeftCaptureClient {
   }
 
   /// A hint only. A live connection must pass the identity checks below.
-  package static var isAvailable: Bool { isSocket(socketURL) }
+  package static var isAvailable: Bool {
+    isAvailable(bundleID: Bundle.main.bundleIdentifier, socketURL: socketURL)
+  }
+
+  static func isAvailable(bundleID: String?, socketURL: URL) -> Bool {
+    bundleID == "dev.zrr.Rill" && isSocket(socketURL)
+  }
 
   private static func isSocket(_ url: URL) -> Bool {
     var info = stat()

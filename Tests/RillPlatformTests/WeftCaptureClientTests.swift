@@ -12,6 +12,16 @@ struct WeftCaptureClientTests {
     case image, wrongProcess, unsigned, staleReady, staleResult, cancel, stop, stalled, hugeHeader, hugeBody, truncated, invalidImage
   }
 
+  @Test func onlyDailyRillOffersThePickerForAPrivateSocket() throws {
+    let server = try CaptureTestListener()
+    for bundleID in [nil, "dev.zrr.Rill.Dev", "dev.zrr.Rill.Tests"] {
+      #expect(!WeftCaptureClient.isAvailable(bundleID: bundleID, socketURL: server.url))
+    }
+    #expect(WeftCaptureClient.isAvailable(bundleID: "dev.zrr.Rill", socketURL: server.url))
+    try #require(chmod(server.url.path, 0o660) == 0)
+    #expect(!WeftCaptureClient.isAvailable(bundleID: "dev.zrr.Rill", socketURL: server.url))
+  }
+
   @Test(arguments: Scenario.allCases)
   func oneShotHandoff(_ scenario: Scenario) async throws {
     let server = try CaptureTestListener()
@@ -110,22 +120,22 @@ private final class CaptureTestListener: Sendable {
       if scenario == .hugeHeader {
         try write(Data([0, 0, 4, 1]), fd)
       } else {
-        try send(WeftCaptureHeader(.ready, id: scenario == .staleReady ? UUID() : first.id), fd)
+        try send("ready", to: fd, id: scenario == .staleReady ? UUID() : first.id)
         if scenario != .staleReady {
           let second = try readHeader(fd)
           try #require(second == WeftCaptureHeader(.begin, id: first.id))
           switch scenario {
           case .stalled: break
           case .stop: stop()
-          case .cancel: try send(WeftCaptureHeader(.cancel, id: first.id), fd)
-          case .hugeBody: try send(WeftCaptureHeader(.result, id: first.id, byteCount: 32 * 1024 * 1024 + 1), fd)
-          case .staleResult: try send(WeftCaptureHeader(.result, id: UUID(), byteCount: png.count), fd)
+          case .cancel: try send("cancel", to: fd, id: first.id)
+          case .hugeBody: try send("result", to: fd, id: first.id, byteCount: 32 * 1024 * 1024 + 1)
+          case .staleResult: try send("result", to: fd, id: UUID(), byteCount: png.count)
           case .truncated:
-            try send(WeftCaptureHeader(.result, id: first.id, byteCount: png.count), fd)
+            try send("result", to: fd, id: first.id, byteCount: png.count)
             return
           default:
             let image = scenario == .invalidImage ? Data([0, 1, 2]) : png
-            try send(WeftCaptureHeader(.result, id: first.id, byteCount: image.count), fd)
+            try send("result", to: fd, id: first.id, byteCount: image.count)
             try write(image, fd)
           }
         }
@@ -142,8 +152,11 @@ private final class CaptureTestListener: Sendable {
     try #require(n == data.count)
   }
 
-  private func send(_ header: WeftCaptureHeader, _ fd: Int32) throws {
-    let bytes = try JSONEncoder().encode(header)
+  // Send weft v1 replies independently of Rill's encoder.
+  private func send(_ kind: String, to fd: Int32, id: UUID, byteCount: Int? = nil) throws {
+    var fields: [String: Any] = ["version": 1, "capability": "pickVisible", "id": id.uuidString, "kind": kind]
+    if let byteCount { fields["byteCount"] = byteCount }
+    let bytes = try JSONSerialization.data(withJSONObject: fields)
     var count = UInt32(bytes.count).bigEndian
     try write(withUnsafeBytes(of: &count) { Data($0) }, fd)
     try write(bytes, fd)

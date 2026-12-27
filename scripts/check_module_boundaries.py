@@ -57,7 +57,7 @@ SYSTEM_IMPORTS = {
     "RillProviders": FOUNDATION_IMPORTS | {"OSLog"},
     "RillPlatform": FOUNDATION_IMPORTS | {"AVFoundation", "AudioToolbox", "OSLog", "AppKit", "ApplicationServices",
         "Carbon", "CloudKit", "CoreGraphics", "ImageIO", "LocalAuthentication", "Observation", "ScreenCaptureKit", "Security",
-        "UniformTypeIdentifiers"},
+        "Synchronization", "UniformTypeIdentifiers"},
     "RillUI": FOUNDATION_IMPORTS | {"AppKit", "Carbon", "ImageIO", "Observation", "Quartz",
         "QuartzCore", "QuickLookThumbnailing", "SwiftUI", "UniformTypeIdentifiers"},
     "RillApp": FOUNDATION_IMPORTS | {"AppIntents", "AppKit", "ApplicationServices", "Combine", "Observation", "QuartzCore", "SwiftUI"},
