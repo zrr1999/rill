@@ -12,6 +12,8 @@ import RillSpeech
 import RillUI
 import RillWorkflows
 
+private let profile = RillProfile.current
+
 @MainActor
 struct AppContainer {
   let model: AppModel
@@ -439,9 +441,6 @@ private enum AppContainerFactory {
       ContextSnapshot
     ) async throws -> SpeechRecognitionRequestOptions
 
-  private static let keychainServiceIdentifier = "dev.zrr.Rill.credentials"
-  private static let localDataKeychainServiceIdentifier = "dev.zrr.Rill.local-data-protection"
-
   static func makeContainer(launchSmoke: PersistenceBackends?) -> AppContainer {
     let workflowSelectionBridge = WorkflowSelectionBridge()
     let speechPlaybackPresentationBridge = SpeechPlaybackPresentationBridge()
@@ -449,9 +448,7 @@ private enum AppContainerFactory {
     let cloudProcessingAuthorizationBridge = CloudProcessingAuthorizationBridge()
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
-      persistence: launchSmoke
-        ?? AppPersistence.makeBackends(
-          localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier),
+      persistence: launchSmoke ?? AppPersistence.makeBackends(),
       workflowSelectionBridge: workflowSelectionBridge
     )
     let platform = makePlatformServices(core: core)
@@ -517,27 +514,30 @@ private enum AppContainerFactory {
       return true
     }
     contextMemoryController?.attach(model)
-    if let settings = core.persistence.settingsStore {
-      let sync = ICloudSyncModel(
-        settings: settings, transport: CloudKitSyncTransport.available(),
-        replicas: [
-          .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
-          .vocabulary: model.vocabulary,
-          .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
-        ])
-      model.iCloudSync = sync
-      sync.start()
+    // The installed input method and CloudKit replicas belong to the daily app.
+    if profile == .daily {
+      if let settings = core.persistence.settingsStore {
+        let sync = ICloudSyncModel(
+          settings: settings, transport: CloudKitSyncTransport.available(),
+          replicas: [
+            .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
+            .vocabulary: model.vocabulary,
+            .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
+          ])
+        model.iCloudSync = sync
+        sync.start()
+      }
+      let inputMethodInstaller = RimeProfileInstaller(
+        helperBundle: Bundle.main.bundleURL.appendingPathComponent(
+          "Contents/Helpers/RillInputMethod.app"))
+      model.installInputMethodFeature(
+        privacy: { try core.privacySettingsSource.currentSettings() },
+        install: { source in
+          try await inputMethodInstaller.install(from: source)
+        },
+        update: { try await inputMethodInstaller.update($0) },
+        inspectInstallation: { inputMethodInstaller.installationState() })
     }
-    let inputMethodInstaller = RimeProfileInstaller(
-      helperBundle: Bundle.main.bundleURL.appendingPathComponent(
-        "Contents/Helpers/RillInputMethod.app"))
-    model.installInputMethodFeature(
-      privacy: { try core.privacySettingsSource.currentSettings() },
-      install: { source in
-        try await inputMethodInstaller.install(from: source)
-      },
-      update: { try await inputMethodInstaller.update($0) },
-      inspectInstallation: { inputMethodInstaller.installationState() })
     runtime.workflowSelectionBridge.model = model
     runtime.systemClipboardCaptureControlBridge.model = model
     runtime.globalInputCapabilityBridge.attach(model)
@@ -664,7 +664,7 @@ private enum AppContainerFactory {
         )
       }
     )
-    let keychainStore = KeychainCredentialStore(service: keychainServiceIdentifier)
+    let keychainStore = KeychainCredentialStore(service: profile.credentialService)
     let credentialStore = MigratingSecureCredentialStore(
       secureStore: keychainStore,
       legacySettingsStore: core.persistence.settingsStore,
@@ -1455,7 +1455,7 @@ private enum AppContainerFactory {
               do {
                 let directoryURL =
                   try EncryptedFailedAudioRecoveryStore
-                  .defaultDirectoryURL()
+                  .defaultDirectoryURL(profile: profile)
                 try EncryptedFailedAudioRecoveryStore
                   .deleteOwnedArtifactsWithoutOpening(directoryURL: directoryURL)
               } catch {
@@ -1824,7 +1824,7 @@ private enum AppModelFactory {
       localHistoryMaintenance: core.localHistoryMaintenance,
       diagnosticRepository: core.persistence.diagnosticRepository,
       settingsStore: core.persistence.settingsStore,
-      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(),
+      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(profile: profile),
       credentialStore: isolated ? nil : platform.credentialStore,
       localPersistenceStatus: core.persistence.localPersistenceStatus,
       vocabularyRuleSource: core.vocabularyRuleSource,
@@ -2156,19 +2156,17 @@ private enum AppModelFactory {
 }
 
 private enum AppPersistence {
-  static func makeBackends(
-    localDataKeychainServiceIdentifier: String
-  ) -> PersistenceBackends {
-    let temporaryFileCleanupService = RillTemporaryFileCleanupService()
+  static func makeBackends() -> PersistenceBackends {
+    let temporaryFileCleanupService = RillTemporaryFileCleanupService(janitor: .init(profile: profile))
     do {
-      let databaseURL = try SQLitePersistenceStore.defaultDatabaseURL()
+      let databaseURL = try SQLitePersistenceStore.defaultDatabaseURL(profile: profile)
       try SQLitePersistenceStore.preparePrivateStorage(at: databaseURL)
       let recoveryDirectoryURL =
         try EncryptedFailedAudioRecoveryStore
-        .defaultDirectoryURL()
+        .defaultDirectoryURL(profile: profile)
       let corpusArchiveDirectoryURL =
         try EncryptedCorpusRecordingArchiveStore
-        .defaultDirectoryURL()
+        .defaultDirectoryURL(profile: profile)
       let databaseRequiresExistingKey =
         try SQLitePersistenceStore
         .requiresExistingDataProtectionKey(databaseURL: databaseURL)
@@ -2178,9 +2176,7 @@ private enum AppPersistence {
       let archiveRequiresExistingKey =
         EncryptedCorpusRecordingArchiveStore
         .requiresExistingDataProtectionKey(directoryURL: corpusArchiveDirectoryURL)
-      let keyStore = KeychainLocalDataKeyStore(
-        service: localDataKeychainServiceIdentifier
-      )
+      let keyStore = KeychainLocalDataKeyStore(service: profile.dataKeyService)
       let keyDecision = try LocalDataKeyResolver.resolve(
         candidates: keyStore.loadCandidates(),
         databaseRequiresExistingKey: databaseRequiresExistingKey,

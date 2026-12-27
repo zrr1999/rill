@@ -53,6 +53,8 @@ Third-party services and user-created automations apply their own retention, acc
 
 ## Local storage and retention
 
+The optional Rill Dev app uses separate macOS permissions, Keychain services, workflow files and local storage under `~/Library/Application Support/Rill Dev`. Clearing history in one app leaves the other profile intact. Both apps use the same model downloads. Rill Dev does not sync with iCloud or manage the installed input method.
+
 The clipboard vault retains the most recent 50 matching texts, source app names and timestamps separately from regular history, search, workflows and iCloud. It uses Rill’s local encryption key. Unavailable vault storage causes a skipped save. Opening it requires macOS authentication. The vault locks on close, app switch or after one minute. You can delete individual entries or copy the full text to the local clipboard, where other apps can read it. Changing modes or clearing regular history leaves vault entries intact.
 
 Editable pending drafts store their initial text, available raw recognition text, current edits and unapplied speech suggestions in the existing encrypted Record catalog. Closing the panel retains drafts; removing a pending item deletes its draft, while immutable Records and workflow history follow their own deletion and retention rules. Drafts do not expire automatically. Difference comparison runs locally, adds no cloud request and does not automatically learn vocabulary. Dictation uses the enabled voice workflow and its existing cloud authorization; the editor does not add the surrounding draft text to those requests.
@@ -157,6 +159,8 @@ Rill 在用户发起语音采集时处理麦克风音频。唤醒词监听默认
 数据到达第三方服务或用户自动化后，适用其自身的留存、账户与隐私条款。Rill 的本地历史控制无法删除这些目的地持有的数据。
 
 ## 本地存储与留存
+
+可选的开发版 Rill Dev 使用独立的 macOS 授权、钥匙串服务、工作流文件和本地目录 `~/Library/Application Support/Rill Dev`。清除一方的历史记录不会影响另一方。两个版本共用已下载的模型。开发版不参与 iCloud 同步，也不管理已安装的输入法。
 
 剪贴板保险柜沿用 Rill 的本地加密密钥，单独保留最近 50 条命中的文本、来源应用名和时间，不进入普通历史、搜索、工作流或 iCloud。保险柜不可用时跳过保存。打开保险柜需通过 macOS 身份验证，关闭、切换应用或满 1 分钟后自动锁定。可以逐条删除，也可以将全文复制到本机剪贴板，其他应用可读取复制出的内容。更改处理方式或清理普通历史不会移除保险柜条目。
 

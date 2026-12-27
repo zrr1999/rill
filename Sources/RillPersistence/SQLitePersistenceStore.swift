@@ -56,8 +56,8 @@ public actor SQLitePersistenceStore: DiagnosticRepository, DiagnosticHistoryMain
     }
   }
 
-  public static func defaultDatabaseURL(fileManager: FileManager = .default) throws -> URL {
-    try SQLitePersistenceSession.defaultDatabaseURL(fileManager: fileManager)
+  public static func defaultDatabaseURL(profile: RillProfile = .daily, fileManager: FileManager = .default) throws -> URL {
+    try SQLitePersistenceSession.defaultDatabaseURL(profile: profile, fileManager: fileManager)
   }
 
   public static func requiresExistingDataProtectionKey(

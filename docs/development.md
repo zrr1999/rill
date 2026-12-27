@@ -59,6 +59,21 @@ mise run wt:gc -- --idle-days 7
 
 同一 PR stack 传入相同 `--stack` 时，优先留在当前栈占用的干净槽位或复用最近承载过该栈的空闲槽位。`wt:release` 校验工作区干净、无活跃构建锁且无未推送提交（可用 `--allow-unpushed` 覆盖）后才切回 detached 默认分支，清除 `.artifacts/` 下除 `build/` 外的单次验证产物，不删除本地分支，并只读提示可回收的非池工作树构建缓存。`wt:prune` 与 `wt:gc` 默认预演，显式传 `--apply` 才删除闲置的可重建构建目录，不删除源码、未提交改动、非构建证据或托管工作树目录本身。
 
+## 本地安装与调试
+
+`mise exec -- bash scripts/release.sh --install` 使用 Developer ID Application 签名，验证完成后退出当前 Rill，替换并启动 `/Applications/Rill.app`。它沿用发布版的 `dev.zrr.Rill`、数据和钥匙串服务。找不到签名身份或选错证书类型时，脚本在构建前退出。替换已有 Developer ID 签名的 Rill 前，脚本还会用旧版签名要求验证新包。验证失败时保留正在运行的版本。若有多个匹配项，用 `SIGN_IDENTITY` 指定完整证书名称或 SHA-1 指纹。本地安装不请求公证，也不启用自动更新。
+
+用以下命令调试独立的 App：
+
+```bash
+mise exec -- bash scripts/release.sh --dev
+open ".artifacts/release/Rill Dev.app"
+```
+
+`--dev` 将 Release 产物装配成 Apple Development 签名的 `dev.zrr.Rill.Dev`，只生成 App，不安装、不打包 DMG。需要断点调试时使用 `mise run build` 的 Debug 可执行文件。两者使用独立的数据目录 `~/Library/Application Support/Rill Dev`、钥匙串服务及 XDG 配置和状态目录下的 `rill-dev/workflows`，不接入日常版的 iCloud 同步和输入法安装。模型下载缓存仍共用。测试全局快捷键前先退出另一个实例，避免两个 App 同时响应。
+
+从旧开发签名切换到发布签名后，macOS 可能要求重新授权。若“输入监控”或“辅助功能”开关已经打开而 Fn 仍不可用，退出 Rill，在“系统设置 → 隐私与安全”中移除对应的旧条目，重新添加 `/Applications/Rill.app` 并授权，再打开 Rill。无需清除语音模型或本地记录。
+
 ## 测试
 
 `mise run test` 是日常入口。需要单独排查某一组时，从仓库根目录运行：

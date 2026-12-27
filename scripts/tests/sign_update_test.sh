@@ -19,8 +19,16 @@ write_info() {
 sign_image() {
   SPARKLE_PRIVATE_KEY="$1" xcrun swift -swift-version 6 scripts/sign_update.swift "$image" "$info" >"$work/appcast.xml"
 }
-write_info preflight 1.2.3
-if plutil -extract SUFeedURL raw -o - "$info" >/dev/null 2>&1; then exit 1; fi
+for kind in preflight local development; do
+  write_info "$kind" 1.2.3
+  if plutil -extract SUFeedURL raw -o - "$info" >/dev/null 2>&1; then exit 1; fi
+  if [[ "$kind" == development ]]; then
+    [[ "$(plutil -extract CFBundleIdentifier raw -o - "$info")" == dev.zrr.Rill.Dev ]]
+    [[ "$(plutil -extract CFBundleDisplayName raw -o - "$info")" == "Rill Dev" ]]
+  else
+    [[ "$(plutil -extract CFBundleIdentifier raw -o - "$info")" == dev.zrr.Rill ]]
+  fi
+done
 if SPARKLE_PUBLIC_KEY='' write_info notarized 1.2.3 2>/dev/null; then exit 1; fi
 write_info notarized 1.2.3
 [[ "$(plutil -extract SUFeedURL raw -o - "$info")" == https://raw.githubusercontent.com/zrr1999/rill/updates/appcast.xml ]]

@@ -105,20 +105,23 @@ public struct RillTemporaryFileJanitor: Sendable {
     }
   }
 
+  private let profile: RillProfile
   private let temporaryDirectory: URL
   private let fileSystem: any RillTemporaryFileJanitorFileSystem
 
-  public init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+  public init(profile: RillProfile = .daily, temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
     self.init(
+      profile: profile,
       temporaryDirectory: temporaryDirectory,
       fileSystem: FoundationTemporaryFileJanitorFileSystem()
     )
   }
 
   init(
-    temporaryDirectory: URL,
+    profile: RillProfile = .daily, temporaryDirectory: URL,
     fileSystem: any RillTemporaryFileJanitorFileSystem
   ) {
+    self.profile = profile
     self.temporaryDirectory = temporaryDirectory.standardizedFileURL
     self.fileSystem = fileSystem
   }
@@ -190,7 +193,7 @@ public struct RillTemporaryFileJanitor: Sendable {
     }
 
     for entry in entries {
-      guard let artifactKind = Self.artifactKind(for: entry.lastPathComponent) else {
+      guard let artifactKind = Self.artifactKind(for: entry.lastPathComponent, profile: profile) else {
         continue
       }
       if artifactKind == .recognitionWork,
@@ -241,7 +244,7 @@ public struct RillTemporaryFileJanitor: Sendable {
     return accumulator.report
   }
 
-  private static func artifactKind(for filename: String) -> ArtifactKind? {
+  private static func artifactKind(for filename: String, profile: RillProfile) -> ArtifactKind? {
     if hasPayload(filename, prefix: "rill-shortcut-", suffix: ".txt") {
       return .shortcutText
     }
@@ -250,14 +253,14 @@ public struct RillTemporaryFileJanitor: Sendable {
     if hasPayload(filename, prefix: "rill-deepgram-live-", suffix: ".wav") {
       return .retiredCloudCapture
     }
-    if hasPayload(filename, prefix: "rill-recovery-", suffix: ".wav") {
-      return .recoveryAudio
-    }
-    if hasPrefixedPayload(
-      filename,
-      prefix: RecognitionTemporaryAudioNamespace.filenamePrefix
-    ) {
-      return .recognitionWork
+    // Match both owners before the generic rill-*.wav fallback.
+    for owner in [RillProfile.daily, .development] {
+      if hasPayload(filename, prefix: owner.recoveryPrefix, suffix: ".wav") {
+        return owner == profile ? .recoveryAudio : nil
+      }
+      if hasPrefixedPayload(filename, prefix: owner.recognitionPrefix) {
+        return owner == profile ? .recognitionWork : nil
+      }
     }
     if hasPayload(filename, prefix: "rill-live-", suffix: ".wav") {
       return .liveCapture
