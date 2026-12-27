@@ -17,6 +17,33 @@ struct CleanupContentGuardTests {
     }
   }
 
+  @Test(arguments: [false, true])
+  func amountsAreQuantitiesEvenWhenTheyLookLikeIdentifiers(longForm: Bool) {
+    for amount in ["$1", "$500", "$1,200.50", "−$30", "€42", "￥12", "¥800", "US$500", "HK$200", "USD500"] {
+      let quote = "报价 " + amount
+      #expect(!CleanupContentGuard.accepts(transcript: "报价待定", proposed: quote, longForm: longForm))
+      #expect(!CleanupContentGuard.accepts(transcript: quote, proposed: "报价待定", longForm: longForm))
+    }
+    #expect(CleanupContentGuard.accepts(transcript: "报价 $500", proposed: "报价 $ 500。", longForm: longForm))
+    #expect(!CleanupContentGuard.accepts(transcript: "报价 $500", proposed: "报价 $501。", longForm: longForm))
+    for (before, after) in [("US$500", "HK$500"), ("USD 500", "EUR 500"), ("500 USD", "500 CNY"), ("500 港元", "500 美元")] {
+      #expect(!CleanupContentGuard.accepts(transcript: before, proposed: after, longForm: longForm))
+    }
+    #expect(!CleanupContentGuard.accepts(transcript: "保留 `$0`", proposed: "保留 `$1`", longForm: longForm))
+  }
+
+  @Test(arguments: [false, true])
+  func degreeModifiersDoNotTurnIntoTimes(longForm: Bool) {
+    for (text, edit) in [("今天晚一点到", "今天晚些到。"), ("再说一点这个问题", "再说说这个问题。"), ("声音小一点", "声音小些。"), ("做得好一点", "做得更好。")] {
+      #expect(CleanupContentGuard.accepts(transcript: text, proposed: edit, longForm: longForm))
+    }
+    for time in ["一点", "下午一点", "昨晚一点", "最晚一点", "明早一点", "一点钟", "再说一点钟", "最晚一点整", "一点半", "一点十五分", "一点五秒"] {
+      let changed = time.replacingOccurrences(of: "一", with: "两")
+      #expect(!CleanupContentGuard.accepts(transcript: time, proposed: changed, longForm: longForm))
+      #expect(!CleanupContentGuard.accepts(transcript: time, proposed: "", longForm: longForm))
+    }
+  }
+
   @Test func longFormRejectsChangedLiterals() {
     let source = "先不要发布。预算500元，调用getUser，参考 https://example.org/a"
     for (literal, change) in [("500", "5000"), ("getUser", "getUsers"), ("/a", "/b")] {
@@ -84,6 +111,25 @@ struct CleanupContentGuardTests {
     ("运行--dry-run", "运行--force。"),
     ("运行--dry-run", "运行--dry-run-now。"),
     ("访问 https://example.com/v1", "访问 https://example.com/v1/"),
+    ("访问 https://example.com/v1/；继续", "访问 https://example.com/v1；继续"),
+    ("请求 /v1", "请求 /v1/"),
+    ("请求 /v1/users", "请求 /v1/admins"),
+    ("运行 ./client", "运行 ./server"),
+    ("运行 ~/client", "运行 /client"),
+    ("打开 ../README", "打开 ../LICENSE"),
+    ("打开 /3/files", "打开 /3/archive"),
+    ("读取 $HOME", "读取 $USER"),
+    ("读取 ${HOME}", "读取 ${USER}"),
+    ("运行 --mode=debug，请确认", "运行 --mode=release，确认。"),
+    ("占三分之二", "占三分之一。"),
+    ("占三分之二", "占四分之二。"),
+    ("用 1/2 升", "用 1、2 升"),
+    ("用 ½ 升", "用 ⅓ 升"),
+    ("时间 15:30", "时间 15，30"),
+    ("尺寸 4×6", "尺寸 4÷6"),
+    ("差额 >= -$5", "差额 >= $5"),
+    ("预算 5 万元", "预算 5 亿元。"),
+    ("位置 50°N", "位置 50°S"),
     ("检查 requestID", "检查 requestId"),
     ("检查 requestID", "检查 requestID.value"),
     ("调用 fooBar 后调用 fooBar", "调用 fooBar"),
@@ -116,6 +162,18 @@ struct CleanupContentGuardTests {
     ("`user_id`", "1. `user_id`"),
     ("打开 https://example.org/not-ready 接借口", "打开 https://example.org/not-ready 接接口。"),
     ("运行--no-cache 接借口", "运行--no-cache 接接口。"),
+    ("运行 --mode=debug，请确认", "运行 --mode=debug，确认。"),
+    ("run --mode=debug", "Run --mode=debug."),
+    ("调用 /v1/users，先别删", "调用 /v1/users，暂时保留。"),
+    ("运行 ./client，那个先别改", "运行 ./client，暂时保留。"),
+    ("用 1/2 升", "用 1 / 2 升。"),
+    ("比例 4:3", "比例 4 : 3。"),
+    ("差额>=-$5", "差额 >= - $ 5。"),
+    ("预算5万元", "预算 5 万元。"),
+    ("数量5万", "数量 5 万。"),
+    ("核对 https://example.com/v1/！请确认", "核对 https://example.com/v1/，请确认。"),
+    ("有一点问题", "有些问题。"),
+    ("有一点点难", "有点难。"),
     ("调用getUser", "调用 getUser。"),
     ("调用getUser(id:)", "调用 getUser(id:)。"),
     ("保留`user_id`", "保留`user_id`。"),
