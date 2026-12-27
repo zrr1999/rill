@@ -135,22 +135,7 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     priority: SpeechWorkerTaskPriority = .foregroundFinal
   ) async throws -> SpeechWorkerRecognitionResult {
-    let response = try await exchange(
-      .recognizeOffline(payload),
-      timeout: timeout,
-      priority: priority
-    )
-    guard let result = response.result,
-      response.synthesisResult == nil,
-      response.preparedModelID == nil,
-      response.releasedModelID == nil
-    else {
-      if let session {
-        try await invalidate(session)
-      }
-      throw SpeechWorkerClientError.protocolViolation
-    }
-    return result
+    try await exchange(.recognizeOffline(payload), timeout: timeout, priority: priority) { $0.result }
   }
 
   public func prepareModel(
@@ -158,23 +143,9 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> String {
-    let response = try await exchange(
-      .prepareModel(payload),
-      timeout: timeout,
-      priority: .background,
-      progress: progress
-    )
-    guard response.result == nil,
-      response.synthesisResult == nil,
-      response.preparedModelID == payload.modelID,
-      response.releasedModelID == nil
-    else {
-      if let session {
-        try await invalidate(session)
-      }
-      throw SpeechWorkerClientError.protocolViolation
+    try await exchange(.prepareModel(payload), timeout: timeout, priority: .background, progress: progress) {
+      $0.preparedModelID == payload.modelID ? payload.modelID : nil
     }
-    return payload.modelID
   }
 
   public func prepareTTSModel(
@@ -182,45 +153,16 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration,
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws -> String {
-    let response = try await exchange(
-      .prepareTTSModel(payload),
-      timeout: timeout,
-      priority: .background,
-      progress: progress
-    )
-    guard response.result == nil,
-      response.synthesisResult == nil,
-      response.preparedModelID == payload.modelID,
-      response.releasedModelID == nil
-    else {
-      if let session {
-        try await invalidate(session)
-      }
-      throw SpeechWorkerClientError.protocolViolation
+    try await exchange(.prepareTTSModel(payload), timeout: timeout, priority: .background, progress: progress) {
+      $0.preparedModelID == payload.modelID ? payload.modelID : nil
     }
-    return payload.modelID
   }
 
   public func synthesize(
     _ payload: SpeechWorkerSynthesisPayload,
     timeout: Duration
   ) async throws -> SpeechWorkerSynthesisResult {
-    let response = try await exchange(
-      .synthesizeSpeech(payload),
-      timeout: timeout,
-      priority: .interactive
-    )
-    guard let result = response.synthesisResult,
-      response.result == nil,
-      response.preparedModelID == nil,
-      response.releasedModelID == nil
-    else {
-      if let session {
-        try await invalidate(session)
-      }
-      throw SpeechWorkerClientError.protocolViolation
-    }
-    return result
+    try await exchange(.synthesizeSpeech(payload), timeout: timeout, priority: .interactive) { $0.synthesisResult }
   }
 
   public func releaseTTSModel(
@@ -228,20 +170,9 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration = .seconds(10)
   ) async throws {
     guard session != nil else { return }
-    let response = try await exchange(
-      .releaseTTSModel(.init(modelID: modelID, downloadIfNeeded: false)),
-      timeout: timeout,
-      priority: .background
-    )
-    guard response.result == nil,
-      response.synthesisResult == nil,
-      response.preparedModelID == nil,
-      response.releasedModelID == modelID
-    else {
-      if let session {
-        try await invalidate(session)
-      }
-      throw SpeechWorkerClientError.protocolViolation
+    let payload = SpeechWorkerModelPreparationPayload(modelID: modelID, downloadIfNeeded: false)
+    _ = try await exchange(.releaseTTSModel(payload), timeout: timeout, priority: .background) {
+      $0.releasedModelID == modelID ? modelID : nil
     }
   }
 
@@ -250,18 +181,9 @@ public actor SpeechWorkerSupervisor {
     timeout: Duration = .seconds(10)
   ) async throws {
     guard session != nil else { return }
-    let response = try await exchange(
-      .releaseModel(.init(modelID: modelID, downloadIfNeeded: false)),
-      timeout: timeout,
-      priority: .background
-    )
-    guard response.result == nil,
-      response.synthesisResult == nil,
-      response.preparedModelID == nil,
-      response.releasedModelID == modelID
-    else {
-      if let session { try await invalidate(session) }
-      throw SpeechWorkerClientError.protocolViolation
+    let payload = SpeechWorkerModelPreparationPayload(modelID: modelID, downloadIfNeeded: false)
+    _ = try await exchange(.releaseModel(payload), timeout: timeout, priority: .background) {
+      $0.releasedModelID == modelID ? modelID : nil
     }
   }
 
@@ -270,24 +192,19 @@ public actor SpeechWorkerSupervisor {
     progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
   ) async throws {
     let modelID = RecordEmbeddingModelCatalog.modelID
-    let response = try await exchange(
+    _ = try await exchange(
       .prepareEmbeddingModel(.init(modelID: modelID, downloadIfNeeded: downloadIfNeeded)),
-      timeout: .seconds(downloadIfNeeded ? 1_800 : 60), priority: .interactive, progress: progress)
-    guard response.preparedModelID == modelID else {
-      if let session { try await invalidate(session) }
-      throw SpeechWorkerClientError.protocolViolation
+      timeout: .seconds(downloadIfNeeded ? 1_800 : 60), priority: .interactive, progress: progress
+    ) {
+      $0.preparedModelID == modelID ? modelID : nil
     }
   }
 
   public func embedRecordText(_ text: String, purpose: RecordEmbeddingPurpose) async throws -> RecordTextEmbedding {
-    let response = try await exchange(
+    try await exchange(
       .embedText(.init(modelID: RecordEmbeddingModelCatalog.modelID, text: text, purpose: purpose)),
-      timeout: .seconds(30), priority: .interactive)
-    guard let result = response.embeddingResult else {
-      if let session { try await invalidate(session) }
-      throw SpeechWorkerClientError.protocolViolation
-    }
-    return result
+      timeout: .seconds(30), priority: .interactive
+    ) { $0.embeddingResult }
   }
 
   public func startStreaming(
@@ -337,12 +254,13 @@ public actor SpeechWorkerSupervisor {
     }
   }
 
-  private func exchange(
+  private func exchange<Value: Sendable>(
     _ payload: SpeechWorkerRequestPayload,
     timeout: Duration,
     priority: SpeechWorkerTaskPriority,
-    progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
-  ) async throws -> SpeechWorkerResponse {
+    progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in },
+    result: @Sendable (SpeechWorkerResponse) -> Value?
+  ) async throws -> Value {
     inFlightExchanges += 1
     defer {
       inFlightExchanges -= 1
@@ -352,40 +270,30 @@ public actor SpeechWorkerSupervisor {
     }
     try await waitForReplacement()
     try Task.checkCancellation()
-    _ = try ensureSession()
-    var currentRequest = SpeechWorkerRequest(
-      requestID: requestIDGenerator(), generation: generation, payload: payload)
     while true {
       do {
-        return try await exchangeOnce(
-          currentRequest,
-          timeout: timeout,
-          priority: priority,
-          progress: progress
-        )
+        return try await exchangeOnce(payload, timeout: timeout, priority: priority, progress: progress, result: result)
       } catch SpeechWorkerClientError.remoteFailure(.requestPreempted) {
         try Task.checkCancellation()
-        currentRequest.requestID = requestIDGenerator()
-        currentRequest.generation = generation
       }
     }
   }
 
-  private func exchangeOnce(
-    _ request: SpeechWorkerRequest,
+  private func exchangeOnce<Value: Sendable>(
+    _ payload: SpeechWorkerRequestPayload,
     timeout: Duration,
     priority: SpeechWorkerTaskPriority,
-    progress: @escaping @Sendable (SpeechWorkerProgress) -> Void
-  ) async throws -> SpeechWorkerResponse {
+    progress: @escaping @Sendable (SpeechWorkerProgress) -> Void,
+    result: @Sendable (SpeechWorkerResponse) -> Value?
+  ) async throws -> Value {
     precondition(timeout > .zero)
-    let laneID = UUID()
-    try await acquireRequestLane(id: laneID, priority: priority)
-    defer { releaseRequestLane(id: laneID) }
+    try await acquireRequestLane(priority: priority)
+    defer { releaseRequestLane() }
     try Task.checkCancellation()
 
+    // The previous request may have retired its worker while this one was waiting.
     let session = try ensureSession()
-    let requestID = request.requestID
-    let requestGeneration = request.generation
+    let request = SpeechWorkerRequest(requestID: requestIDGenerator(), generation: generation, payload: payload)
     activeRequestID = request.requestID
     activeRequestPriority = priority
     do {
@@ -398,41 +306,34 @@ public actor SpeechWorkerSupervisor {
         try await invalidate(session)
         throw CancellationError()
       }
-      guard self.session === session, generation == requestGeneration else {
+      guard self.session === session, generation == request.generation else {
         throw SpeechWorkerClientError.staleResponse
       }
-      guard response.requestID == requestID,
-        response.generation == requestGeneration,
+      guard response.requestID == request.requestID,
+        response.generation == request.generation,
         response.protocolVersion == SpeechWorkerProtocol.version
       else {
         try await invalidate(session)
         throw SpeechWorkerClientError.staleResponse
       }
-      switch response.status {
-      case .progress:
-        try await invalidate(session)
-        throw SpeechWorkerClientError.protocolViolation
-      case .success:
-        return response
-      case .failure:
-        guard let failure = response.failure else {
-          try await invalidate(session)
-          throw SpeechWorkerClientError.protocolViolation
-        }
+      if let failure = response.failure {
         throw SpeechWorkerClientError.remoteFailure(failure)
       }
+      // Validate the typed reply before another request can use this process.
+      guard let value = result(response) else {
+        try await invalidate(session)
+        throw SpeechWorkerClientError.protocolViolation
+      }
+      return value
     } catch {
-      if !session.isRunning {
+      if self.session === session, !session.isRunning {
         self.session = nil
       }
       throw error
     }
   }
 
-  private func acquireRequestLane(
-    id: UUID,
-    priority: SpeechWorkerTaskPriority
-  ) async throws {
+  private func acquireRequestLane(priority: SpeechWorkerTaskPriority) async throws {
     if !requestLaneIsHeld, requestLaneWaiters.isEmpty {
       requestLaneIsHeld = true
       return
@@ -440,6 +341,7 @@ public actor SpeechWorkerSupervisor {
 
     try requestActiveRequestPreemptionIfNeeded(incomingPriority: priority)
 
+    let id = UUID()
     let acquired = await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         guard !Task.isCancelled else {
@@ -477,7 +379,7 @@ public actor SpeechWorkerSupervisor {
     waiter.continuation.resume(returning: false)
   }
 
-  private func releaseRequestLane(id _: UUID) {
+  private func releaseRequestLane() {
     activeRequestID = nil
     activeRequestPriority = nil
     preemptionRequestedForRequestID = nil
