@@ -92,8 +92,10 @@ the target app.
 
 Dictation start, submit, and focused insertion also append a content-free line to
 `~/Library/Application Support/LocalTimeline/events.jsonl`.
-AppBootstrap injects one [timeline writer](../Sources/RillCore/LocalTimeline.swift)
-into capture and focused insertion. Both use the [dictation rule](../Sources/RillCore/DictationTimeline.swift)
+Only the daily app (`dev.zrr.Rill`) shares this file. AppBootstrap leaves the
+writer unset for launch smoke tests, development builds, and unbundled runs.
+It injects one [timeline writer](../Sources/RillCore/LocalTimeline.swift)
+into capture and focused insertion for the daily app. Both use the [dictation rule](../Sources/RillCore/DictationTimeline.swift)
 on the workflow frozen for the run. Tests and other callers that supply no
 writer leave the shared file untouched. The writer queues each append after
 capture has started, after the stop task is scheduled, and after insertion has

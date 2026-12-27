@@ -117,6 +117,15 @@ enum AppBootstrap {
     AppContainerFactory.makeContainer(launchSmoke: launchSmoke)
   }
 
+  nonisolated static func makeLocalTimeline(
+    bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+    isolated: Bool,
+    home: URL = FileManager.default.homeDirectoryForCurrentUser
+  ) -> LocalTimeline? {
+    guard !isolated, bundleIdentifier == "dev.zrr.Rill" else { return nil }
+    return LocalTimeline(home: home)
+  }
+
   nonisolated static let speechWorkerExecutableName = "RillSpeechWorker"
 
   /// Resolves only the reviewed nested helper for an app bundle. SwiftPM
@@ -453,7 +462,8 @@ private enum AppContainerFactory {
       persistence: launchSmoke
         ?? AppPersistence.makeBackends(
           localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier),
-      workflowSelectionBridge: workflowSelectionBridge
+      workflowSelectionBridge: workflowSelectionBridge,
+      timeline: AppBootstrap.makeLocalTimeline(isolated: launchSmoke != nil)
     )
     let platform = makePlatformServices(core: core)
     let providers = makeProviderServices(
@@ -566,7 +576,9 @@ private enum AppContainerFactory {
   }
 
   private static func makeCoreServices(
-    persistence: PersistenceBackends, workflowSelectionBridge: WorkflowSelectionBridge
+    persistence: PersistenceBackends,
+    workflowSelectionBridge: WorkflowSelectionBridge,
+    timeline: LocalTimeline?
   ) -> CoreServices {
     let eventBus = EventBus()
     let diagnostics = DiagnosticsRecorder(
@@ -611,7 +623,7 @@ private enum AppContainerFactory {
     }
     return CoreServices(
       eventBus: eventBus,
-      timeline: LocalTimeline(home: FileManager.default.homeDirectoryForCurrentUser),
+      timeline: timeline,
       persistence: persistence,
       diagnostics: diagnostics,
       runReceiptRecorder: runReceiptRecorder,
