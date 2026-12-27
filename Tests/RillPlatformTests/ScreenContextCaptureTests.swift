@@ -7,6 +7,52 @@ import Testing
 @testable import RillPlatform
 
 struct ScreenContextCaptureTests {
+  @Test @MainActor func cancelledPreparationDoesNotBecomeAnUnavailableReference() async throws {
+    let task = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      let focus = FocusSnapshot(
+        applicationName: nil, bundleIdentifier: nil, processIdentifier: nil,
+        focusedRole: nil, selectedText: "", secureInput: true)
+      return try await ScreenContextCapture().capture(focus: focus, excludingApplications: [])
+    }
+    do {
+      _ = try await task.value
+      Issue.record("A cancelled recording must not return a reference")
+    } catch is CancellationError {}
+  }
+
+  @Test @MainActor func rejectsPrivateOrMissingInputBeforeDisplayLookup() async throws {
+    let capture = ScreenContextCapture()
+    let ownPID = ProcessInfo.processInfo.processIdentifier
+    let inputs: [(pid_t?, String, Bool)] = [
+      (nil, "editor", false), (ownPID, "editor", false), (42, "editor", true), (42, "vault", false),
+    ]
+    for (pid, bundle, secure) in inputs {
+      let focus = FocusSnapshot(
+        applicationName: nil, bundleIdentifier: bundle, processIdentifier: pid,
+        focusedRole: nil, selectedText: "", secureInput: secure)
+      do {
+        _ = try await capture.capture(focus: focus, excludingApplications: [" VAULT "])
+        Issue.record("An ineligible focus must not produce an image")
+      } catch ContextCorrectionError.invalidReference {}
+    }
+  }
+
+  @Test @MainActor func referenceFitsTheJPEGSizeLimitWithoutUpscalingOrCapturingAudio() throws {
+    for (width, height, expectedWidth, expectedHeight) in [
+      (5_120, 2_880, 2_560, 1_440), (2_880, 5_120, 1_440, 2_560), (1_280, 720, 1_280, 720), (4_096, 1, 2_560, 1),
+    ] {
+      let configuration = try ScreenContextCapture.referenceConfiguration(width: width, height: height)
+      #expect(configuration.width == expectedWidth)
+      #expect(configuration.height == expectedHeight)
+      #expect(!configuration.showsCursor)
+      #expect(!configuration.capturesAudio)
+    }
+    #expect(throws: ContextCorrectionError.self) {
+      try ScreenContextCapture.referenceConfiguration(width: 0, height: 1_080)
+    }
+  }
+
   @Test func jpegEncodingRespectsByteAndDimensionLimits() async throws {
     let context = try #require(
       CGContext(

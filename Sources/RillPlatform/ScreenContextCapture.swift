@@ -15,11 +15,11 @@ public final class ScreenContextCapture: ScreenContextCapturing {
   public static func requestPermission() -> Bool { CGRequestScreenCaptureAccess() }
 
   public func capture(focus: FocusSnapshot, excludingApplications: Set<String>) async throws -> CorrectionReferenceImage {
+    try Task.checkCancellation()
     let capture = DisplayCapture(excludingApplications)
-    guard DisplayCapture.isAvailable, !focus.secureInput,
-      let pid = focus.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier,
-      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-      focus.bundleIdentifier.map(capture.isSensitive) != true
+    guard !focus.secureInput, let pid = focus.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier,
+      focus.bundleIdentifier.map(capture.isSensitive) != true,
+      DisplayCapture.isAvailable, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     else { throw ContextCorrectionError.invalidReference }
     do {
       let image = try await capture.image(
@@ -29,14 +29,19 @@ public final class ScreenContextCapture: ScreenContextCapturing {
           return displayID
         },
         configuration: { display, _ in
-          let scale = min(1, 2_560 / Double(max(display.width, display.height)))
-          return DisplayCapture.configuration(
-            width: max(1, Int(Double(display.width) * scale)), height: max(1, Int(Double(display.height) * scale)))
+          try Self.referenceConfiguration(width: display.width, height: display.height)
         })
       return try await Self.encode(image)
     } catch DisplayCapture.Failure.unavailable {
       throw ContextCorrectionError.invalidReference
     }
+  }
+
+  static func referenceConfiguration(width: Int, height: Int) throws -> SCStreamConfiguration {
+    guard width > 0, height > 0 else { throw ContextCorrectionError.invalidReference }
+    let scale = min(1, 2_560 / Double(max(width, height)))
+    return DisplayCapture.configuration(
+      width: max(1, Int(Double(width) * scale)), height: max(1, Int(Double(height) * scale)))
   }
 
   @concurrent nonisolated static func inputDisplay(processIdentifier: Int32) async -> CGDirectDisplayID? {
