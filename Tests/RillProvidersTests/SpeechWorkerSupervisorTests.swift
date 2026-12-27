@@ -232,6 +232,39 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     try await supervisor.shutdown()
   }
 
+  func testOnDemandPreparationReleasesModelWithoutARecognitionRequest() async throws {
+    let released = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: released) }
+    let modelID = MLXAudioModelID.qwen3ASR17BInt8.rawValue
+    let request = SpeechWorkerRequest(
+      requestID: speechWorkerTestRequestID, generation: 1,
+      modelPreparationPayload: .init(modelID: modelID, downloadIfNeeded: false))
+    let response = try SpeechWorkerProtocolCodec.encodeResponseLine(.released(request: request, modelID: modelID))
+    let script = """
+      while IFS= read -r frame; do
+        case "$frame" in
+          *releaseModel*) printf '%s' "$2"; touch "$3" ;;
+          *) printf '%s' "$1" ;;
+        esac
+      done
+      """
+    let supervisor = SpeechWorkerSupervisor(
+      configuration: .init(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: [
+          "-c", script, "rill-fake", makePreparationResponse(requestID: speechWorkerTestRequestID, generation: 1),
+          String(decoding: response, as: UTF8.self), released.path,
+        ]),
+      requestIDGenerator: { speechWorkerTestRequestID }
+    )
+    let recognizer = MLXAudioSwiftWorkerRecognizer(
+      supervisor: supervisor, settingsProvider: { .init(enabledModelIDs: [modelID]) }, idleReleaseDelay: .milliseconds(10))
+    _ = try await recognizer.prepareModel(modelIdentifier: modelID, downloadIfNeeded: true, releaseWhenIdle: true)
+    await waitUntil { FileManager.default.fileExists(atPath: released.path) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: released.path))
+    try await recognizer.stopRuntime()
+  }
+
   func testModelPreparationForwardsProgressFramesBeforeFinalResponse() async throws {
     let progressResponse = makePreparationProgressResponse(
       requestID: speechWorkerTestRequestID,

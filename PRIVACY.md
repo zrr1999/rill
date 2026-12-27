@@ -1,6 +1,6 @@
 # Rill Technical Privacy and Data Flow Notice
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 This notice describes the data behavior of the current Rill build. It is a technical product disclosure, not a substitute for any formal legal privacy policy that may be required for a future distribution channel.
 
@@ -8,7 +8,9 @@ This notice describes the data behavior of the current Rill build. It is a techn
 
 Rill processes microphone audio during explicit voice capture. Wake-word listening is off by default; enabling it keeps a local microphone/VAD/ASR path active until listening is stopped. Model preloading alone does not acquire the microphone. Depending on the workflow and privacy settings, it may also process selected text, stored clipboard items, scoped vocabulary terms, workflow configuration, delivery results, and content-free diagnostic or run-receipt metadata.
 
-Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The launcher keeps up to 32 successfully opened application URLs in memory until quit. The optional Command-Space shortcut is off by default.
+Opening the launcher reads application names, bundle identifiers, locations and running status from macOS. Queries stay local and are cleared on dismissal. The optional Command-Space shortcut is off by default.
+
+Project sources are off by default and enabled separately. For Cursor and VS Code, the launcher reads local recent history, including folder and workspace locations and remote identifiers. Individual file entries are discarded. For Codex, it reads only saved project roots in the local project list, not threads or prompts. Opening in Codex sends the selected local folder path to the desktop app to start a new thread. The list is released when the launcher closes. Disabling an editor clears choices that depend on it as their only source or chosen editor. Up to 32 successful application or project choices, including target locations and the selected editor, are kept in memory until quit. Rill does not write them to its database, sync them, or send them to a model. Searching does not connect to remote hosts. Opening a project passes its location to the selected editor, which may connect to the remote environment.
 
 Clipboard monitoring can capture allowed text, images, and copied-file references. Rill skips capture when Secure Input, an unknown focus boundary, a configured sensitive application, a protected pasteboard type, or an explicit capture-exclusion tag requires it to fail closed.
 
@@ -91,6 +93,8 @@ The history preview setting changes what text is exposed to the visual and acces
 Rill does not yet provide a single "erase everything" command. Use the available history, failed-audio, credential, and clipboard controls for those data categories. Rill does not currently reveal or delete trusted model files in the App. Removing the App alone may not remove Keychain items or downloaded models.
 
 ## Product boundaries
+
+Once Fn dictation starts, switching to another allowed app keeps the recording active. Rill checks the foreground app's identity and Secure Input state without reading a new selection or redirecting the result. Cloud workflows stop if the foreground identity cannot be verified, Secure Input is active or the app's rules forbid capture or cloud processing.
 
 Privacy checks are designed to fail closed when settings, focus identity, exact clipboard-item identity, or a processing destination cannot be verified. A preview or explanation is never an execution authorization; the runtime rechecks applicable policy before side effects.
 
@@ -189,6 +193,8 @@ Rill 输入法运行在独立进程中。随包的默认方案不依赖 Squirrel
 Rill 目前没有单一的“清除全部数据”命令。历史、失败录音、凭据和剪贴板数据可使用当前提供的分类控制；Rill 当前不会在 App 内显示或删除可信模型文件。仅移除 App 不一定会删除 Keychain 条目或已下载模型。
 
 ## 产品边界
+
+Fn 听写开始后，切换到其他允许的应用可以继续录音。Rill 会检查前台应用身份和安全输入状态，不读取新应用的选区，也不更改输出目标。前台应用身份无法确认、启用安全输入或应用规则禁止捕获或云端处理时，使用云端的工作流会中止录音。
 
 当设置、焦点身份、精确剪贴板条目身份或处理目的地无法验证时，隐私检查会采用 fail-closed 策略。预览或解释不是执行授权；运行时会在副作用发生前重新检查适用策略。
 

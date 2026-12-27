@@ -220,7 +220,7 @@ public func makeAppModelForTesting(
     retryGlobalInputAction: retryGlobalInputAction,
     workflowLibraryChangedAction: workflowLibraryChangedAction,
     voiceResourceServices: voiceResourceServices,
-    launcher: launcher ?? LauncherModel(applications: { [] }, perform: { _ in }, setShortcut: { _ in true }),
+    launcher: launcher ?? LauncherModel(applications: { [] }, recentProjects: { _ in [] }, perform: { _ in }, setShortcut: { _ in true }),
     recordInteractionServices: recordInteractionServices
   )
 }

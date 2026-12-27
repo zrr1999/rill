@@ -95,7 +95,7 @@ public enum ScalarSettingsDomain: String, CaseIterable, Identifiable, Sendable, 
     case .input:
       [.longRecordingModeEnabled, .recordingDurationLimit]
     case .launcher:
-      [.launcherShortcutEnabled]
+      Set(AppSettingsCodec.launcherSettingKeys)
     }
   }
 
@@ -327,7 +327,9 @@ extension AppModel {
     applyStoredInterfaceSettings(settings)
     let available = settings.values.filter { shouldApplyStoredSetting($0.key) }
     applyScalarSettings(available, in: .input)
-    applyScalarSettings(available, in: .launcher)
+    if !self.settings.hasUnavailableScalarSettings(in: .launcher) {
+      applyScalarSettings(available, in: .launcher)
+    }
     applyStoredSpeechSettings(settings)
     let trustedLocalSpeechModelMigration = applyStoredLocalSpeechSettings(settings)
     applyStoredOpenAISettings(settings)
@@ -920,6 +922,11 @@ extension AppModel {
         applyLanguageModelIdentifier(model)
       }
     case .launcher:
+      for editor in ProjectEditor.allCases {
+        if let enabled = values[editor.provider.settingKey].flatMap(AppSettingsCodec.storedBooleanIfValid) {
+          launcher.configureProjects(editor, enabled: enabled)
+        }
+      }
       if let rawValue = values[.launcherShortcutEnabled], let enabled = AppSettingsCodec.storedBooleanIfValid(rawValue) {
         launcher.configureShortcut(enabled: enabled)
       }

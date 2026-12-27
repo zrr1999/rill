@@ -42,10 +42,10 @@ class BuildDriverTests(unittest.TestCase):
         lock = json.loads((build.PROJECT / "Package.resolved").read_text())
         pins = {pin["identity"]: pin["state"] for pin in lock["pins"]}
         native = {"mlx-audio-swift", "swift-huggingface", "mlx-swift", "mlx-swift-lm"}
-        for profile in ("full", "domain-tests"):
+        for profile in ("full", "no-mlx", "domain-tests"):
             with self.subTest(profile=profile):
                 command = ["swift", "package", "--package-path", str(build.PROJECT),
-                           "--scratch-path", str(self.root / "manifest"), "dump-package"]
+                           "--scratch-path", str(self.root / f"manifest-{profile}"), "dump-package"]
                 graph = json.loads(subprocess.check_output(
                     command, env={**os.environ, "RILL_BUILD_PROFILE": profile},
                 ))
@@ -58,11 +58,21 @@ class BuildDriverTests(unittest.TestCase):
                     for dep in target["dependencies"] if "product" in dep
                 }
                 self.assertEqual(set(packages), products)
+                target_names = {target["name"] for target in graph["targets"]}
+                product_names = {product["name"] for product in graph["products"]}
                 if profile == "full":
                     self.assertLessEqual(native, set(packages))
                     self.assertEqual(packages["mlx-swift-lm"]["traits"], [])
+                    self.assertIn("RillSpeechWorker", product_names)
+                elif profile == "no-mlx":
+                    self.assertTrue(native.isdisjoint(packages))
+                    self.assertIn("sparkle", packages)
+                    self.assertEqual(product_names, {"RillApp", "RillInputMethod"})
+                    self.assertTrue({"RillApp", "RillUI", "RillInputMethod", "RillAppTests", "RillUITests", "RillInputMethodTests"} <= target_names)
+                    self.assertTrue({"RillMLXRuntime", "RillSpeechWorker", "RillMLXRuntimeTests"}.isdisjoint(target_names))
                 else:
                     self.assertTrue(native.isdisjoint(packages))
+                    self.assertEqual(product_names, set())
                 for identity, package in packages.items():
                     pin = pins[identity]
                     expected = (
@@ -99,6 +109,8 @@ class BuildDriverTests(unittest.TestCase):
             ("build", ["--build-system", "native"], ["--build-system", "native"]),
             ("test", ["--arch", "arm64"], ["--arch", "arm64"]),
             ("build", ["--triple=arm64-apple-macosx27.0"], ["--triple=arm64-apple-macosx27.0"]),
+            ("build-no-mlx", [], build.APP_TARGET),
+            ("test-no-mlx", [], build.APP_TARGET),
             ("test-domain", [], []),
         ):
             with (
@@ -112,6 +124,49 @@ class BuildDriverTests(unittest.TestCase):
                 if settings[:2] == ["--build-system", "swiftbuild"]:
                     settings = settings[2:]
                 self.assertEqual(settings, expected)
+
+    def test_no_mlx_commands_own_isolated_arena_profile_and_preserve_lockfile(self):
+        for command in ("build-no-mlx", "test-no-mlx", "clean-no-mlx"):
+            with (
+                self.subTest(command=command),
+                patch.dict(os.environ),
+                patch.object(build, "PROJECT", self.root),
+            ):
+                with self.assertRaisesRegex(build.BuildError, "isolated build directory"):
+                    build.main([command, "--scratch-path", ".build"])
+
+        for command, expected_subcommand in (("build-no-mlx", "build"), ("test-no-mlx", "test")):
+            recorded: dict[str, object] = {}
+
+            def fake_swift(ctx, subcommand, arguments, *, quiet=False):
+                recorded["scratch"] = ctx.scratch
+                recorded["subcommand"] = subcommand
+                recorded["profile"] = os.environ.get("RILL_BUILD_PROFILE")
+                return ""
+
+            with (
+                self.subTest(command=command),
+                patch.dict(os.environ),
+                patch.object(build, "PROJECT", self.root),
+                patch.object(build.BuildContext, "swift", autospec=True, side_effect=fake_swift),
+            ):
+                build.main([command, "--show-bin-path"])
+                self.assertEqual(recorded["scratch"], self.root / ".artifacts/build/no-mlx/debug")
+                self.assertEqual(recorded["subcommand"], expected_subcommand)
+                self.assertEqual(recorded["profile"], "no-mlx")
+
+        lock = self.root / "Package.resolved"
+        original = b'{"pins":["full","mlx"]}\n'
+        lock.write_bytes(original)
+        ctx = build.BuildContext(self.root, "debug", [], scratch_path=".artifacts/build/no-mlx/debug")
+
+        def prune_lock(subcommand, arguments):
+            lock.write_bytes(b'{"pins":["pruned"]}\n')
+            return ""
+
+        with patch.object(ctx, "prepare"), patch.object(ctx, "swift", side_effect=prune_lock):
+            ctx.build("build", [], {"profile": "no-mlx"})
+        self.assertEqual(lock.read_bytes(), original)
 
     def test_only_older_swiftbuild_tests_need_an_explicit_sparkle_runpath(self):
         for xcode, needs_path in (

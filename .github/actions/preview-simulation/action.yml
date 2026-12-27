@@ -1,0 +1,17 @@
+name: Record preview CPU simulation
+description: Build and validate Record preview workloads and measure them with CodSpeed.
+runs:
+  using: composite
+  steps:
+    - uses: SwiftyLab/setup-swift@d60245579ea3836a3f2fa65ebbe1e8891d577c76 # v1.14.2
+      with:
+        swift-version: "6.2.1"
+    - name: Build and validate preview workloads
+      shell: bash
+      run: bash scripts/build_benchmarks.sh --codspeed --preview-only
+    - name: Measure CPU simulation with CodSpeed
+      uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+      with:
+        mode: simulation
+        runner-version: "5.6.0"
+        run: .artifacts/benchmarks/record-text

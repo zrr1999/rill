@@ -13,10 +13,16 @@ import xml.etree.ElementTree as ET
 
 
 REPO = "zrr1999/rill"
+OWNER, NAME = REPO.split("/", 1)
 DMG = "Rill.dmg"
 SUM = "Rill.dmg.sha256"
 FEED = "appcast.xml"
 NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+RELEASE_BY_TAG_QUERY = (
+    "query($owner: String!, $name: String!, $tag: String!) {"
+    " repository(owner: $owner, name: $name) { release(tagName: $tag) { databaseId } }"
+    "}"
+)
 
 
 def gh(*args: str) -> str:
@@ -57,14 +63,21 @@ def verify_tag(tag: str, expected: str) -> None:
 
 
 def current_release(tag: str) -> dict | None:
-    # The tag endpoint can omit drafts. Listing releases also distinguishes a missing tag from an API failure.
-    rows = gh("api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq",
-              f".[] | select(.tag_name == {json.dumps(tag)}) | .id")
-    if not rows:
+    # The REST tag endpoint omits drafts, and the REST list endpoint lags behind newly created drafts.
+    # GraphQL matches `gh release view` for draft lookups while distinguishing missing tags from API errors.
+    release_id = gh(
+        "api", "graphql",
+        "-f", f"query={RELEASE_BY_TAG_QUERY}",
+        "-f", f"owner={OWNER}",
+        "-f", f"name={NAME}",
+        "-f", f"tag={tag}",
+        "--jq", ".data.repository.release.databaseId // empty",
+    )
+    if not release_id:
         return None
-    if not rows.isdecimal():
-        raise ValueError(f"Multiple releases claim {tag}")
-    return json.loads(gh("api", f"repos/{REPO}/releases/{rows}"))
+    if not release_id.isdecimal():
+        raise ValueError(f"Unexpected release identifier for {tag}")
+    return json.loads(gh("api", f"repos/{REPO}/releases/{release_id}"))
 
 
 def missing_assets(release: dict, expected: dict[str, str]) -> list[str]:

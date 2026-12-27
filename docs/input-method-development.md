@@ -10,6 +10,8 @@ The installed input method has its own integer `CFBundleVersion`. When a compone
 
 Run `mise run package:smoke` to validate the complete package, or use the local assembly commands in [CONTRIBUTING.md](../CONTRIBUTING.md). The assembled Rill app contains `Contents/Helpers/RillInputMethod.app`; signing covers nested libraries and helpers before the outer app. Ad-hoc builds cannot validate an authorized learning connection.
 
+Downloaded Rime runtimes and default dictionary assets are cached outside individual worktrees in `~/Library/Caches/Rill/InputMethodAssets` (override with `RILL_INPUT_METHOD_CACHE_DIR`; CI isolates them under `.artifacts/input-method-cache`) and verified against pinned SHA-256 digests on every assembly.
+
 The bundle identifier is `dev.zrr.inputmethod.Rill`; the literal `.inputmethod.` segment is required for macOS discovery. The selectable mode is the same identifier with `.Hans` appended. Keep the packaged plist, IMK server and IPC signature identity aligned through `InputMethodPaths`. The old `dev.zrr.Rill.InputMethod` identifier is only used to detect a running legacy component before repair.
 
 Registration must verify that TIS enumerates the selectable mode even when `TISRegisterInputSource` returns `noErr`. Repair atomically replaces the component. On first launch with a different librime version, the helper holds the profile lock while Rime recompiles the existing schemas and dictionaries. It records the new version after deployment succeeds so the next launch can retry a failed build. A complete component whose sources are not yet enumerated is pending system registration, not a broken installation. Adding and selecting the source happens in System Settings. On the tested macOS 27 session, `TISEnableInputSource` returned `noErr` without enabling the parent or adding Rill to System Settings; do not offer a programmatic activation button. A mode's default-enabled flag alone does not mean its parent is enabled. Settings project the current filesystem/TIS state and explain the logout/login step when a newly installed source is absent from System Settings.
@@ -19,6 +21,10 @@ Registration must verify that TIS enumerates the selectable mode even when `TISR
 A confirmed update runs in the main window and opens input settings only if intervention is needed. Finish composing and switch sources before continuing. Builds before 6 require a manual quit once. The host resumes automatically once the component has exited. Build 6 and later accept a short-lived request over the authenticated local connection, even with learning disabled. Only the installed instance receives it. The input method rechecks the source and refuses to quit with any active session. The host waits up to five seconds for a requested exit and never forces it.
 
 The host pauses new dictionary refreshes while updating. It verifies the replacement, takes the installation, startup and engine locks, then checks for a new writer before exchanging the bundles. It does not import or replace the profile. A failed registration attempts to restore the previous bundle under the same locks. If another instance appeared, retain the backup instead of swapping underneath it. Pending enumeration leaves the new component in place.
+
+## Dictionary sync
+
+The host still polls iCloud when the local dictionary is idle. After a successful refresh, it remembers the installation and file metadata for the user databases and this Mac’s exports in memory. It skips the next local export only if that state is unchanged and no refresh is pending. An edit after the helper removes the request belongs to the next refresh. A peer snapshot still requests a merge when the input method is idle.
 
 ## Wanxiang spelling
 

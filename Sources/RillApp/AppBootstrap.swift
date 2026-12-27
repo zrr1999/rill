@@ -1845,6 +1845,7 @@ private enum AppModelFactory {
               let preparedModel = try await providers.mlxAudioSwiftRecognizer.prepareModel(
                 modelIdentifier: modelIdentifier,
                 downloadIfNeeded: settings.downloadIfNeeded,
+                releaseWhenIdle: !settings.residentModelIDs.contains(modelIdentifier),
                 progress: { update in
                   progressCallback(AppBootstrap.localSpeechPreparationProgress(update))
                 }
@@ -2104,6 +2105,10 @@ private enum AppModelFactory {
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
       launcher: LauncherModel(
         applications: { isolated ? [] : try await ApplicationLauncher.applications() },
+        recentProjects: { editor in
+          guard !isolated, await ApplicationLauncher.editorURL(editor) != nil else { throw CocoaError(.fileNoSuchFile) }
+          return try await EditorProjectHistory.read(editor)
+        },
         perform: { command in
           guard !isolated else { throw CancellationError() }
           try await ApplicationLauncher.perform(command)
