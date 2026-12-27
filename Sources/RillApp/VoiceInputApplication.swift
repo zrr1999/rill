@@ -132,11 +132,12 @@ struct RillApplication: App {
     .defaultSize(width: 960, height: 720)
     .commands {
       RillGlobalSearchCommands(language: container.model.settings.language)
-      RillSettingsCommands(model: container.model, language: container.model.settings.language)
+      RillSettingsCommands(model: container.model, updates: updater?.settings)
     }
 
     MenuBarExtra {
       MenuBarContent(model: container.model)
+        .environment(updater?.settings)
         .environment(\.locale, container.model.settings.language.formattingLocale)
     } label: {
       Label {
@@ -184,15 +185,18 @@ private struct MenuBarContent: View {
 private struct RillSettingsCommands: Commands {
   @Environment(\.openWindow) private var openWindow
   let model: AppModel
-  let language: AppLanguage
+  let updates: UpdateSettings?
 
   var body: some Commands {
     CommandGroup(replacing: .appSettings) {
-      Button(L10n.text(.settingsMenuCommand, language: language)) {
+      Button(L10n.text(.settingsMenuCommand, language: model.settings.language)) {
         model.presentSettings()
         RillApplication.openMainWindow(openWindow)
       }
       .keyboardShortcut(",", modifiers: .command)
+
+      CheckForUpdatesButton(updates: updates, language: model.settings.language)
+        .disabled(model.isApplicationShuttingDown)
     }
   }
 }

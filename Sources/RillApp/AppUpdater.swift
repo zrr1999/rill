@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import RillUI
 import Sparkle
@@ -6,6 +7,7 @@ import Sparkle
 final class AppUpdater: NSObject, SPUUpdaterDelegate {
   private static let channelKey = "updateChannel"
   private let host: Bundle
+  private var availability: AnyCancellable?
   private lazy var updater = SPUUpdater(
     hostBundle: host, applicationBundle: host,
     userDriver: SPUStandardUserDriver(hostBundle: host, delegate: nil), delegate: self)
@@ -28,6 +30,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     super.init()
     do {
       try updater.start()
+      availability = updater.publisher(for: \.canCheckForUpdates)
+        .assign(to: \.canCheckForUpdates, on: settings)
     } catch {
       NSLog("Rill updater could not start: %@", error.localizedDescription)
       return nil

@@ -1,11 +1,8 @@
 import AppKit
-import Carbon
-import ImageIO
 import RillCore
 import RillPlatform
 import RillUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 @MainActor
 final class ScreenshotController: NSObject, NSWindowDelegate {
@@ -46,7 +43,7 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
     }
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
       let displayID = (screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber)?.uint32Value,
-      let policy = try? privacy.currentSnapshot(), !IsSecureEventInputEnabled()
+      let policy = try? privacy.currentSnapshot(), DesktopScreenshotCapture.isAvailable
     else { return failure() }
 
     self.screen = screen
@@ -75,7 +72,7 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
 
   private func isCurrent(_ candidate: ScreenshotSession) -> Bool {
     guard session === candidate else { return false }
-    guard !stopped, !IsSecureEventInputEnabled(), ScreenContextCapture.hasPermission,
+    guard !stopped, DesktopScreenshotCapture.isAvailable,
       (try? privacy.currentSnapshot().revision) == candidate.revision
     else {
       cancel()
@@ -121,7 +118,7 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
     case .save:
       guard session.canExport, let panel, savePanel == nil else { return }
       let save = NSSavePanel()
-      save.allowedContentTypes = [.png]
+      save.allowedContentTypes = [DesktopScreenshotCapture.fileType]
       save.nameFieldStringValue = "Rill-\(Int(Date.now.timeIntervalSince1970)).png"
       savePanel = save
       save.beginSheetModal(for: panel) { [weak self, weak save] response in
@@ -139,7 +136,7 @@ final class ScreenshotController: NSObject, NSWindowDelegate {
     present(session)
     operation = Task {
       do {
-        let png = try await ScreenshotSession.png(image)
+        let png = try await DesktopScreenshotCapture.png(image)
         guard isCurrent(session) else { return }
         if let url {
           try await Self.write(png, to: url)
@@ -256,18 +253,6 @@ final class ScreenshotSession {
   func close() {
     closed = true
     image = nil
-  }
-
-  @concurrent static func png(_ image: CGImage) async throws -> Data {
-    try Task.checkCancellation()
-    let bytes = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else {
-      throw CocoaError(.fileWriteUnknown)
-    }
-    CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-    try Task.checkCancellation()
-    return bytes as Data
   }
 }
 

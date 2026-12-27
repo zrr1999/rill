@@ -179,6 +179,10 @@ Run each case with the Simplified Chinese and US input sources and with at least
 - [ ] During the tail, Esc, input/authorization loss and App shutdown stop capture
       immediately without a stop cue or delayed output. A stale release timer must
       not stop a subsequent recording.
+- [ ] Start Smart Cleanup in a test editor. Once recording starts, bring a
+      second allowed app forward and release Fn there. Check that the full
+      phrase is saved and the second app receives no text. Repeat with a
+      blocked app or Secure Input and verify cancellation before processing.
 - [ ] With Toggle Recording on, Fn release does not stop; the second press stops
       exactly once. Local Qwen still stops automatically at 20 seconds; other
       recognizers retain their provider limits. Restore Toggle Recording off before
