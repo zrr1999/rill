@@ -76,6 +76,10 @@ final class ScreenshotRenderTests: XCTestCase {
       let crop = ScreenshotView.pixels(CGRect(x: 150, y: 120, width: 660, height: 320), within: size, image: image)
       let preview = try XCTUnwrap(image.cropping(to: crop))
       try await render("select", ScreenshotView(image: image, phase: .selecting, language: language) { _ in }, size: size)
+      try await render(
+        "weft", ScreenshotView(image: image, phase: .selecting, language: language, webSelection: .offered) { _ in }, size: size)
+      try await render(
+        "weft-retry", ScreenshotView(image: image, phase: .selecting, language: language, webSelection: .unavailable) { _ in }, size: size)
       try await render("preview", ScreenshotView(image: preview, phase: .preview, language: language) { _ in }, size: size)
     }
     await model.recordWorkspace.shutdown()

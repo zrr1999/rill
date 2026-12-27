@@ -12800,6 +12800,23 @@
         }
       }
     },
+    "interface.screenshotConnecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to Weft…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接 Weft…"
+          }
+        }
+      }
+    },
     "interface.screenshotFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -13000,6 +13017,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "未设置快捷键"
+          }
+        }
+      }
+    },
+    "interface.screenshotWeb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab  Select Web Element"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab  选网页元素"
+          }
+        }
+      }
+    },
+    "interface.screenshotWebRetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move over the webpage and press Tab to retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到网页上按 Tab 重试"
           }
         }
       }

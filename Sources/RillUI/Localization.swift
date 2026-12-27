@@ -233,6 +233,9 @@ extension L10n {
     case screenshotOpen
     case screenshotOutputFailed
     case screenshotWorking
+    case screenshotWeb
+    case screenshotConnecting
+    case screenshotWebRetry
     case screenshotClear
     case recordPanelHotkeyRecord
     case recordPanelHotkeyRecording
