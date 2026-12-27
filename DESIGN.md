@@ -169,7 +169,7 @@ Settings has six sidebar pages: General, Input, Model services, Vocabulary & Mem
 
 Main-window navigation keeps All Records, Activity, and Workflows in one top group, Collections below, and a glass Settings button in the bottom safe-area bar. `ToolbarSpacer` separates global search from the contextual toolbar actions. A single toolbar search opens grouped results. The Records compact Back path preserves selection; exact record navigation opens detail again even for the same selected record.
 
-The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, and Open Drafts. Status and recovery items follow these destinations so changing status never moves the first command.
+The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, Open Drafts, and Take Screenshot. Status and recovery items follow these destinations so changing status never moves the first command.
 
 ## Elevation & Depth
 
@@ -224,7 +224,7 @@ In Collections, a single click selects immediately and a double-click pastes. Th
 
 Drafts retains a native checkbox for clipboard collection. Voice collection belongs to the active workflow's output choices, shared by its detail, Fn settings and native menu. Automatic outputs appear on and disabled; optional outputs can all be off. Each choice is stored in the workflow's adjacent state file and reports conflicts without discarding external edits. Explicit new-item and draft dictation use dedicated workflow declarations with a single Record destination.
 
-The single Model services sidebar page groups four service modules. Model identifiers, resources and residency stay inside their owning module. Workflows show their tasks and reasoning levels without connection or credential controls. The item list uses `.listStyle(.inset)` with native selection colors. See [RecordBufferDraftView](Sources/RillUI/RecordBufferDraftView.swift).
+The single Model services sidebar page groups four service modules. Speech recognition and synthesis share a native picker layout. Each shows its own model name and parameter count. Model identifiers, resources and residency stay inside their owning module. Workflows show their tasks and reasoning levels without connection or credential controls. The item list uses `.listStyle(.inset)` with native selection colors. See [RecordBufferDraftView](Sources/RillUI/RecordBufferDraftView.swift).
 
 The default Cmd+Cmd shortcut opens the panel and restores the last mode, initially Collections. The shortcut, Escape, or close button dismisses it; composition and attached confirmation sheets take precedence. Switching to another window also dismisses the panel. Closing leaves no persistent strip and preserves collected content and drafts. Enabling a collection source or receiving new content does not open the panel. Mode changes do not send content.
 

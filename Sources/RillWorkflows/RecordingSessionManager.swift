@@ -389,7 +389,7 @@ public actor RecordingSessionManager {
       await handleGlobalInputUnavailable(
         waitsForCancellationCompletion: waitsForFinishingCompletion
       )
-    case .recordPanelRequested, .recordBufferOutputRequested,
+    case .screenshotRequested, .recordPanelRequested, .recordBufferOutputRequested,
       .liveAudioCancellationRequested, .customHotkey(_):
       break
     }
@@ -479,7 +479,7 @@ public actor RecordingSessionManager {
     case .globalInputUnavailable:
       await handleGlobalInputUnavailable(waitsForCancellationCompletion: false)
 
-    case .recordPanelRequested, .recordBufferOutputRequested,
+    case .screenshotRequested, .recordPanelRequested, .recordBufferOutputRequested,
       .liveAudioCancellationRequested, .customHotkey:
       break
     }

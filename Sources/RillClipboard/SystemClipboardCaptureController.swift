@@ -1131,7 +1131,7 @@ extension SystemClipboardCaptureController {
     case .recordPanelRequested:
       guard !stopped else { return }
       await eventBus.publish(.recordPanelRequested)
-    case .globalInputUnavailable, .pushToTalkPressed, .pushToTalkReleased,
+    case .screenshotRequested, .globalInputUnavailable, .pushToTalkPressed, .pushToTalkReleased,
       .liveAudioCancellationRequested, .customHotkey:
       break
     }

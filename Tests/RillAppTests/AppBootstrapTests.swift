@@ -485,6 +485,11 @@ final class AppBootstrapTests: XCTestCase {
   }
 
   func testPublicDistributionExposesOnlyApprovedPinnedModels() async throws {
+    let tts = AppBootstrap.ttsModelOptions
+    XCTAssertEqual(tts.map(\.id), ["qwen3-tts-0.6b-customvoice-mlx-8bit", "qwen3-tts-1.7b-customvoice-mlx-8bit"])
+    XCTAssertEqual(tts.map(\.displayName), ["Qwen3-TTS 0.6B", "Qwen3-TTS 1.7B"])
+    XCTAssertEqual(tts.filter(\.isDefault).map(\.id), [SpeechSynthesisModelID.qwen3TTS06BCustomVoiceInt8.rawValue])
+    XCTAssertEqual(tts.map(\.approximateDownloadByteCount), SpeechSynthesisModelCatalog.supportedModels.map(\.approximateDownloadByteCount))
     var expectedModelIdentifiers: [String] = []
     #if arch(arm64)
       expectedModelIdentifiers.append(MLXAudioModelID.qwen3ASR06BInt8.rawValue)
@@ -513,11 +518,8 @@ final class AppBootstrapTests: XCTestCase {
         $0.isMultiple(of: 10)
       }
     )
-    XCTAssertFalse(
-      AppBootstrap.distributableLocalSpeechModels.contains {
-        $0.quantization == .fp16
-      }
-    )
+    XCTAssertTrue(AppBootstrap.distributableLocalSpeechModels.allSatisfy { $0.quantization == .int8 })
+    XCTAssertEqual(LocalSpeechModelCatalog.defaultModelIdentifier, MLXAudioModelID.qwen3ASR06BInt8.rawValue)
     XCTAssertTrue(
       AppBootstrap.distributableLocalSpeechModels.allSatisfy {
         $0.parameterCountMillions > 0
@@ -528,8 +530,8 @@ final class AppBootstrapTests: XCTestCase {
       XCTAssertEqual(
         AppBootstrap.distributableLocalSpeechModels.map(\.englishName),
         [
-          "Qwen3-ASR · 0.6B · INT8",
-          "Qwen3-ASR · 1.7B · INT8",
+          "Qwen3-ASR 0.6B",
+          "Qwen3-ASR 1.7B",
         ]
       )
       XCTAssertEqual(
@@ -746,14 +748,15 @@ final class AppBootstrapTests: XCTestCase {
     let home = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: home) }
     for bundle in [nil, "dev.zrr.Rill.Dev", "dev.zrr.Rill.Tests"] {
-      XCTAssertNil(AppBootstrap.makeLocalTimeline(bundleIdentifier: bundle, isolated: false, home: home))
+      let profile = RillProfile(bundleIdentifier: bundle)
+      XCTAssertNil(AppBootstrap.makeLocalTimeline(profile: profile, isolated: false, home: home))
     }
-    let daily = "dev.zrr.Rill"
-    XCTAssertNil(AppBootstrap.makeLocalTimeline(bundleIdentifier: daily, isolated: true, home: home))
+    let daily = RillProfile(bundleIdentifier: "dev.zrr.Rill")
+    XCTAssertNil(AppBootstrap.makeLocalTimeline(profile: daily, isolated: true, home: home))
     XCTAssertFalse(FileManager.default.fileExists(atPath: LocalTimeline.fileURL(home: home).path))
 
     let timeline = try XCTUnwrap(
-      AppBootstrap.makeLocalTimeline(bundleIdentifier: daily, isolated: false, home: home)
+      AppBootstrap.makeLocalTimeline(profile: daily, isolated: false, home: home)
     )
     timeline.note(kind: LocalTimeline.dictationStarted)
     XCTAssertEqual(try timeline.read().map(\.kind), [LocalTimeline.dictationStarted])

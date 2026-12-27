@@ -7,6 +7,26 @@ import XCTest
 @testable import RillProviders
 
 final class MLXAudioSwiftBackendTests: XCTestCase {
+  func testSpeechCatalogsKeepTheExistingModelDirectory() throws {
+    final class MissingApplicationSupport: FileManager {
+      override func urls(for directory: SearchPathDirectory, in domainMask: SearchPathDomainMask) -> [URL] {
+        []
+      }
+
+      override var homeDirectoryForCurrentUser: URL {
+        URL(fileURLWithPath: "/model-test", isDirectory: true)
+      }
+    }
+
+    let support = try XCTUnwrap(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+    let installed = support.appendingPathComponent("Rill/Models/mlx-audio-swift", isDirectory: true)
+    XCTAssertEqual(LocalSpeechModelCatalog.defaultModelRootURL(), installed)
+    XCTAssertEqual(SpeechSynthesisModelInventory.defaultModelRootURL(), installed)
+
+    let fallback = URL(fileURLWithPath: "/model-test/Library/Application Support/Rill/Models/mlx-audio-swift", isDirectory: true)
+    XCTAssertEqual(SpeechSynthesisModelInventory.defaultModelRootURL(fileManager: MissingApplicationSupport()), fallback)
+  }
+
   func testCatalogRoutesOnlyExactPinnedMLXModelIdentity() throws {
     let modelID = MLXAudioModelID.qwen3ASR06BInt8.rawValue
 

@@ -12,7 +12,7 @@ extension LocalTimeline {
     note(kind: kind, id: runID.uuidString, ok: ok)
   }
 
-  /// Speech workflows that put text on the timeline. Voice assistant and command mode stay off it.
+  /// Only dictation lifecycle markers are recorded. Voice assistant and command runs stay private.
   static func recordsDictation(titleKey: WorkflowTitleKey?, recognizesSpeech: Bool) -> Bool {
     guard recognizesSpeech else { return false }
     switch titleKey {

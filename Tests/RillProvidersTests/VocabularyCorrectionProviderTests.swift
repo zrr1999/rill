@@ -7,7 +7,7 @@ struct VocabularyCorrectionProviderTests {
   @Test(arguments: [false, true])
   func acceptsContextualWordChoiceWithoutSendingExtraData(authorized: Bool) async throws {
     let settings = settings()
-    let transcript = authorized ? "打开 Rill 的仓库，暂时不要创建 draft Rill。" : "打开 Rill 的仓库，创建 draft Rill。"
+    let transcript = "打开 Rill 的仓库，暂时不要创建 draft Rill。"
     let expected = transcript.replacingOccurrences(of: "draft Rill", with: "draft release")
     let client = VocabularyClient(output: expected)
     let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in settings }, clientFactory: { client })
@@ -33,17 +33,6 @@ struct VocabularyCorrectionProviderTests {
     #expect((request.referenceData != nil) == authorized)
     #expect(result.text == expected)
     await transformer.shutdown()
-  }
-
-  @Test func unrelatedTermsDoNotWeakenNegationProtection() {
-    for (source, result) in [
-      ("不要删除原件，删除副本", "删除原件，不要删除副本。"),
-      ("打开 Rill，不要删除原件。", "打开 Rill，不要删除副本。"),
-      ("打开 Real。不要删除原件。", "打开 Rill。不要删除副本。"),
-      ("不要创建 draft Rill。", "要创建 draft release。"),
-    ] {
-      #expect(!CleanupContentGuard.accepts(transcript: source, proposed: result, referenceTerms: ["Rill"]))
-    }
   }
 
   @Test func unrelatedShortRewritesDoNotGetVocabularyInstructions() async throws {

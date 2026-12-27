@@ -2,7 +2,7 @@
 
 ## 工具链与依赖
 
-使用 Xcode 提供的工具链，并确认 `xcrun metal -v` 可用。需要选择并存 Xcode 时，通过 `DEVELOPER_DIR` 指定当前命令的工具链；测试和打包报告会记录实际工具链和系统信息。
+使用 Xcode 提供的工具链，并确认 `xcrun metal -v` 可用。需要选择并存 Xcode 时，通过 `DEVELOPER_DIR` 指定当前命令的工具链。测试报告、构建缓存和 App Intents 装配默认查询该工具链的 macOS SDK。显式指定 `SDKROOT` 时，三者都沿用该选择。
 
 Swift 依赖由 `Package.swift` 和 `Package.resolved` 共同声明，构建包装脚本使用锁定解析结果。升级依赖时同时检查安全结果与第三方许可证据。
 
@@ -34,6 +34,8 @@ mise exec -- uv run --no-build --script scripts/build_driver.py test-domain --fi
 
 SwiftBuild 单独构建输入法或语音 worker 时，会清理主应用依赖的 `Sparkle.framework`。命中 worker 缓存时，构建驱动先构建输入法，最后构建 `RillApp`。如果随后无法确认依赖与锁文件一致，驱动会在同一次构建中编译全部产品，确保产物快照包含 Sparkle。
 
+增量 Release 构建时，LLVM 缓存中的调试对象可能已经失效。即使编译成功，`dsymutil` 也可能留下不完整的 dSYM。构建驱动识别到缺失对象的警告后，会清理当前 Release 构建目录，按原顺序重建这批产品一次。重建后仍缺失对象时，构建失败，不生成产物回执。
+
 ```bash
 mise exec -- uv run --no-build --script scripts/build_driver.py cache status
 mise exec -- uv run --no-build --script scripts/build_driver.py cache clean
@@ -57,6 +59,21 @@ mise run wt:gc -- --idle-days 7
 
 同一 PR stack 传入相同 `--stack` 时，优先留在当前栈占用的干净槽位或复用最近承载过该栈的空闲槽位。`wt:release` 校验工作区干净、无活跃构建锁且无未推送提交（可用 `--allow-unpushed` 覆盖）后才切回 detached 默认分支，清除 `.artifacts/` 下除 `build/` 外的单次验证产物，不删除本地分支，并只读提示可回收的非池工作树构建缓存。`wt:prune` 与 `wt:gc` 默认预演，显式传 `--apply` 才删除闲置的可重建构建目录，不删除源码、未提交改动、非构建证据或托管工作树目录本身。
 
+## 本地安装与调试
+
+`mise exec -- bash scripts/release.sh --install` 使用 Developer ID Application 签名，验证完成后退出当前 Rill，替换并启动 `/Applications/Rill.app`。它沿用发布版的 `dev.zrr.Rill`、数据和钥匙串服务。找不到签名身份或选错证书类型时，脚本在构建前退出。替换已有 Developer ID 签名的 Rill 前，脚本还会用旧版签名要求验证新包。验证失败时保留正在运行的版本。若有多个匹配项，用 `SIGN_IDENTITY` 指定完整证书名称或 SHA-1 指纹。本地安装不请求公证，也不启用自动更新。
+
+用以下命令调试独立的 App：
+
+```bash
+mise exec -- bash scripts/release.sh --dev
+open ".artifacts/release/Rill Dev.app"
+```
+
+`--dev` 将 Release 产物装配成 Apple Development 签名的 `dev.zrr.Rill.Dev`，只生成 App，不安装、不打包 DMG。需要断点调试时使用 `mise run build` 的 Debug 可执行文件。两者使用独立的数据目录 `~/Library/Application Support/Rill Dev`、钥匙串服务及 XDG 配置和状态目录下的 `rill-dev/workflows`，不接入日常版的 iCloud 同步和输入法安装。模型下载缓存仍共用。测试全局快捷键前先退出另一个实例，避免两个 App 同时响应。
+
+从旧开发签名切换到发布签名后，macOS 可能要求重新授权。若“输入监控”或“辅助功能”开关已经打开而 Fn 仍不可用，退出 Rill，在“系统设置 → 隐私与安全”中移除对应的旧条目，重新添加 `/Applications/Rill.app` 并授权，再打开 Rill。无需清除语音模型或本地记录。
+
 ## 测试
 
 `mise run test` 是日常入口。需要单独排查某一组时，从仓库根目录运行：
@@ -72,11 +89,14 @@ mise exec -- uv run --no-build --locked --project tools pytest tools/tests
 RILL_RECORD_STRESS=1 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter RecordCatalogStressTests
 # 原生 UI 渲染证据
 RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build --script scripts/build_driver.py test --filter 'Render|UIRenderEvidence'
+# 取消、重入、乱序、半写入共用一个固定种子。默认 1024 次，随领域测试进入 CI。
+# 同一条序列加长到整晚时只加大次数，不换种子。每个回合含一次提交前取消的 SQLite 事务。
+RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script scripts/build_driver.py test --filter LifecycleFaultPropertyTests
 ```
 
 `--scripts` 按 Git 索引列出 `scripts/tests/` 下的 `*_test.py` 和 `*_test.sh`，逐个运行，遇到失败立即退出。新增测试用 `git add` 纳入索引后即可运行。
 
-领域 XCTest 并行运行，原生和桌面 XCTest 串行运行；Swift Testing 保留框架默认并发。桌面测试复用 Debug 构建。压力用例独立执行，分组见 [测试脚本](../scripts/test.sh)。本地运行 `mise run test --desktop --evidence` 与 macOS tests job 一样启用桌面测试、一万条记录压力测试和原生 UI 渲染证据；渲染输出写入 `.artifacts/ui-renders/`。
+领域测试并行运行。原生测试显式使用 `--no-parallel`，避免不同 Swift Testing 套件争用主线程，耗尽录音等操作的时间预算。桌面 XCTest 串行运行。桌面测试复用 Debug 构建。压力用例独立执行，分组见 [测试脚本](../scripts/test.sh)。本地运行 `mise run test --desktop --evidence` 与 macOS tests job 一样启用桌面测试、一万条记录压力测试和原生 UI 渲染证据；渲染输出写入 `.artifacts/ui-renders/`。
 
 依赖真实键盘焦点或外部辅助功能窗口树的 XCTest 使用 `testDesktop…` 前缀，并在操作应用窗口前调用 `requireInteractiveDesktop()`。它用独立 AppKit panel 探测焦点，失败即记录测试失败，不能跳过后当作通过；探测成功后还须验证被测窗口实际取得焦点。
 
@@ -86,7 +106,7 @@ RILL_UI_SNAPSHOT_DIR="$PWD/.artifacts/ui-renders" mise exec -- uv run --no-build
 
 `mise run check` 只读检查源文件；需要修复格式时显式运行 `mise run format`。Python 保留 Ruff 与 ty，deptry 检查运行时依赖，Import Linter 约束构建元数据不能依赖评测策略。ast-grep 约束领域模块的偏好存取边界，Semgrep 检查原始评测文件的权限；两者分别维护违规与合法样例。
 
-`mise run coverage` 在 `.artifacts/quality/` 生成 Python XML 和 Swift LCOV、文本摘要。覆盖率测试明确使用与生产构建一致的 SwiftBuild，避免随 Xcode 默认值改变测试包组织方式，并使用原子计数器避免并发测试丢失覆盖率计数。Swift 报告合并领域测试的所有测试二进制，仅覆盖该入口编译的模块；不代表 App、UI、输入法和语音 worker 已完成覆盖率采集。
+`mise run coverage` 在 `.artifacts/quality/` 生成 Python XML 和 Swift LCOV、文本摘要。覆盖率测试明确使用与生产构建一致的 SwiftBuild，避免随 Xcode 默认值改变测试包组织方式，并使用原子计数器避免并发测试丢失覆盖率计数。Swift 报告合并领域测试和 RillPlatformTests 的测试二进制，排除桌面交互、基准和模型评测，仅覆盖该入口编译的模块；不代表 App、UI、输入法和语音 worker 已完成覆盖率采集。
 
 `Coverage` 作业负责采集覆盖率并上传到 Codecov。SonarQube Cloud 统一使用自动分析，通过 GitHub 集成读取源码并发布独立检查；源码与测试范围由根目录的 `.sonarcloud.properties` 配置。CI 和 CE 不再运行 SonarScanner，也不需要 `SONAR_TOKEN`。自动分析不接收覆盖率报告，覆盖率由 Codecov 和本地报告负责。
 

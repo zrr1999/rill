@@ -15,11 +15,11 @@ final class ModelServiceNavigationTests: NativeAccessibilityTestCase {
     guard try await requireInteractiveDesktop() else { return }
     let fixture = JevPanelFixture()
     let workspace = RecordWorkspaceModel(store: fixture.store, cloudRanking: fixture.service)
-    let model = makeHarness(recordWorkspace: workspace).model
+    let model = makeHarness(ttsModelOptions: testTTSModels, recordWorkspace: workspace).model
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
     let sections: [SettingsSection] = [.speech, .decision, .llm, .tts]
-    let controls = ["settings.decision.model", "settings.models.provider", "settings.tts.model"]
+    let controls = ["settings.local-speech.model", "settings.decision.model", "settings.models.provider", "settings.tts.model"]
     model.selectedSettingsPane = .models
     model.presentSettings()
     let window = NSPanel(

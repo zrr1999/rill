@@ -156,6 +156,8 @@ payload = {
     "RillSourceRevision": source_revision,
     "RillVersionLabel": version_label,
 }
+if build_kind == "development":
+    payload.update(CFBundleIdentifier="dev.zrr.Rill.Dev", CFBundleName="Rill Dev", CFBundleDisplayName="Rill Dev")
 if build_kind == "notarized":
     key = os.environ.get("SPARKLE_PUBLIC_KEY", "")
     if len(base64.b64decode(key, validate=True)) != 32:
@@ -557,6 +559,7 @@ plist_value() {
 [[ "$(plist_value CFBundleExecutable)" == "$APP_NAME" ]] || error "Invalid CFBundleExecutable"
 [[ "$(plist_value CFBundleGetInfoString)" == "$VERSION_LABEL" ]] || error "Invalid display version"
 [[ "$(plist_value CFBundleIconFile)" == "$APP_ICON_NAME" ]] || error "Invalid CFBundleIconFile"
+if [[ "$BUILD_KIND" == development ]]; then BUNDLE_ID="dev.zrr.Rill.Dev"; fi
 [[ "$(plist_value CFBundleIdentifier)" == "$BUNDLE_ID" ]] || error "Invalid CFBundleIdentifier"
 [[ "$(plist_value CFBundlePackageType)" == "APPL" ]] || error "Invalid CFBundlePackageType"
 [[ "$(plist_value CFBundleShortVersionString)" == "$VERSION" ]] || error "Invalid release version"
@@ -610,6 +613,13 @@ for localization in "${INFO_PLIST_LOCALIZATIONS[@]}"; do
     || error "Packaged localized Info.plist strings are invalid: $localization"
   cmp -s "$localized_info_source" "$localized_info_destination" \
     || error "Packaged localized Info.plist strings differ from source: $localization"
+  if [[ "$BUILD_KIND" == development ]]; then
+    # Localized names override Info.plist in Finder and macOS permission prompts.
+    plutil -convert binary1 "$localized_info_destination"
+    for key in CFBundleName CFBundleDisplayName; do
+      plutil -replace "$key" -string "$(plist_value "$key")" "$localized_info_destination"
+    done
+  fi
 done
 
 "$APP_BUNDLE/Contents/MacOS/$APP_NAME" --validate-workflows "$WORKFLOW_DESTINATION"
@@ -632,7 +642,7 @@ extract_app_intents_metadata() (
     --output "$APP_BUNDLE/Contents/Resources" \
     --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
     --module-name RillApp \
-    --sdk-root "$(xcrun --show-sdk-path)" \
+    --sdk-root "$(xcrun --sdk "${SDKROOT:-macosx}" --show-sdk-path)" \
     --xcode-version "$xcode_version" \
     --platform-family macOS \
     --deployment-target "$MIN_MACOS" \

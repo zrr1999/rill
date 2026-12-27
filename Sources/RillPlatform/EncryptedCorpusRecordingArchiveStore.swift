@@ -47,7 +47,7 @@ public actor EncryptedCorpusRecordingArchiveStore: CorpusRecordingArchiveStore, 
   }
 
   public static func defaultDirectoryURL(
-    fileManager: FileManager = .default
+    profile: RillProfile = .daily, fileManager: FileManager = .default
   ) throws -> URL {
     guard
       let appSupportURL = fileManager.urls(
@@ -59,7 +59,7 @@ public actor EncryptedCorpusRecordingArchiveStore: CorpusRecordingArchiveStore, 
     }
     return
       appSupportURL
-      .appendingPathComponent("Rill", isDirectory: true)
+      .appendingPathComponent(profile.supportDirectoryName, isDirectory: true)
       .appendingPathComponent("BenchmarkRecordings", isDirectory: true)
   }
 

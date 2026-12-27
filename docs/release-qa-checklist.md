@@ -212,6 +212,14 @@ Use only consented speech and a provider approved for that material.
       from physical Fn release through save and paste. Record model, hardware,
       workflow, results and any remaining gaps without attaching private audio.
 
+## Manual screenshots
+
+- With clipboard capture disabled, use the menu and a recorded shortcut. Check denied permission, recovery, Secure Input and exclusion of sensitive apps.
+- Drag in both directions and press Space on separate 1× and 2× displays, including a secondary display left of the primary one. Confirm the preview and PNG match, including the top edge.
+- Check Escape, lock, Space switch, retry, cancelled save, repeated shortcut, and shutdown. Check focus and VoiceOver in both languages. Verify a new external copy during export survives and Rill does not recapture its own PNG.
+- With the default Weft profile and a matching signing team for `com.zrr1999.weft` and `dev.zrr.Rill`, verify Tab on a normal HTTPS page. Select a short code block in a comment and drag a region after scrolling. Check for exactly one picker, then one Rill preview, with no Weft menu or automatic output.
+- Reject a mismatched signature, private window and stale document. Test disconnection before and after handoff, focus loss, repeated capture and late replies. Confirm desktop-only behavior with integration disabled.
+
 ## Clipboard capture control
 
 Run this pass with pre-existing Clipboard history so disabling automatic capture cannot be confused with deleting stored content.

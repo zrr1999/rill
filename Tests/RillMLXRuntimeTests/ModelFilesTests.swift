@@ -1,4 +1,6 @@
 import Foundation
+import RillSpeechContracts
+import Synchronization
 import XCTest
 
 @testable import RillMLXRuntime
@@ -56,6 +58,61 @@ final class ModelFilesTests: XCTestCase {
     } catch is CancellationError {}
     XCTAssertEqual(
       try String(contentsOf: old.appendingPathComponent("weights"), encoding: .utf8), "old")
+  }
+
+  func testFailedPreparationKeepsInstalledModelAndReleasesLeaseForRetry() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: root) }
+    let installed = try directory(root, "model", text: "old")
+    let weights = installed.appending(path: "weights")
+    do {
+      _ = try await ModelFiles.resolve(
+        installed, modelID: "model", downloadIfNeeded: true, reuse: { _ in false }
+      ) { staging in
+        let permissions = try FileManager.default.attributesOfItem(atPath: staging.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o700)
+        try Data("incomplete".utf8).write(to: staging.appending(path: "weights"))
+        await Task.yield()
+        XCTAssertThrowsError(try ModelDownloadLease(directory: root, identity: "model"))
+        throw MLXAudioSwiftRuntimeError.invalidModelStore
+      }
+      XCTFail("Failed preparation must not publish an unvalidated candidate")
+    } catch MLXAudioSwiftRuntimeError.invalidModelStore {}
+    XCTAssertEqual(try String(contentsOf: weights, encoding: .utf8), "old")
+    XCTAssertFalse(try files.contentsOfDirectory(atPath: root.path).contains { $0.hasSuffix(".partial") })
+
+    let result = try await ModelFiles.resolve(
+      installed, modelID: "model", downloadIfNeeded: true, reuse: { _ in false }
+    ) { staging in
+      try Data("new".utf8).write(to: staging.appending(path: "weights"))
+    }
+    XCTAssertEqual(result, installed)
+    XCTAssertEqual(try String(contentsOf: weights, encoding: .utf8), "new")
+  }
+
+  func testRejectedSpeechDownloadReportsEstimateAndModelIdentityWithoutNetwork() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: root) }
+    let cache = root.appending(path: "hub")
+    let updates = Mutex<[SpeechWorkerProgress]>([])
+    do {
+      // Zero attempts rejects the request before creating a network client.
+      try await ModelFiles.downloadSpeechModel(
+        modelID: "selected", repository: "model/repository", revision: "pinned",
+        files: ["weights"], to: root.appending(path: "candidate"), cache: cache,
+        attempts: 0, estimatedBytes: 512
+      ) { update in
+        updates.withLock { $0.append(update) }
+      }
+      XCTFail("An invalid request must fail")
+    } catch MLXAudioSwiftRuntimeError.modelUnavailable(let id) {
+      XCTAssertEqual(id, "selected")
+    }
+    XCTAssertEqual(
+      updates.withLock { $0 }, [.init(phase: .downloading, completedUnitCount: 0, totalUnitCount: 512)])
+    XCTAssertEqual(try files.attributesOfItem(atPath: cache.path)[.posixPermissions] as? Int, 0o700)
   }
 
   func testFirstPublicationAndStreamingDigest() throws {

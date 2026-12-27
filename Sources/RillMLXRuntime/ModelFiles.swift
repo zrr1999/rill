@@ -7,6 +7,54 @@ import RillSpeechContracts
 /// File mechanics shared by model adapters. Each adapter still owns its pinned
 /// inventory, receipt format, and verification policy before publication.
 enum ModelFiles {
+  static func defaultHubCacheRootURL() -> URL {
+    let files = FileManager.default
+    let caches =
+      files.urls(for: .cachesDirectory, in: .userDomainMask).first
+      ?? files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches", isDirectory: true)
+    return caches.appendingPathComponent("Rill/huggingface/hub", isDirectory: true)
+  }
+
+  /// Keep the lease from the first cleanup through validation and the final rename.
+  /// A second worker must never mistake a live staging directory for a crashed download.
+  static func resolve(
+    _ publication: URL, modelID: String, downloadIfNeeded: Bool,
+    legacyStagingExtensions: Set<String> = [],
+    reuse: @Sendable (URL) throws -> Bool, prepare: @Sendable (URL) async throws -> Void
+  ) async throws -> URL {
+    let parent = publication.deletingLastPathComponent()
+    let files = FileManager.default
+    guard downloadIfNeeded || files.fileExists(atPath: parent.path) else {
+      throw MLXAudioSwiftRuntimeError.modelUnavailable(modelID)
+    }
+    try preparePrivateDirectory(parent)
+    let lease = try ModelDownloadLease(directory: parent, identity: modelID)
+    defer { withExtendedLifetime(lease) {} }
+
+    // A repository-qualified ID uses its final component in the filename, but the full ID for locking.
+    let prefix = ".\((modelID as NSString).lastPathComponent)."
+    let entries = try files.contentsOfDirectory(
+      at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    for entry in entries {
+      let name = entry.deletingPathExtension().lastPathComponent
+      guard name.hasPrefix(prefix), isRegularDirectory(entry) else { continue }
+      let nonce = String(name.dropFirst(prefix.count))
+      let isStaging = entry.pathExtension == "partial" && UUID(uuidString: nonce) != nil
+      // ASR and TTS also recognize legacy names. VAD has only ever used UUIDs.
+      guard isStaging || legacyStagingExtensions.contains(entry.pathExtension) else { continue }
+      try files.removeItem(at: entry)
+    }
+    if try reuse(publication) { return publication }
+    guard downloadIfNeeded else { throw MLXAudioSwiftRuntimeError.modelUnavailable(modelID) }
+
+    let staging = parent.appendingPathComponent(prefix + UUID().uuidString.lowercased() + ".partial", isDirectory: true)
+    try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? files.removeItem(at: staging) }
+    try await prepare(staging)
+    try publish(staging, at: publication)
+    return publication
+  }
+
   static func preparePrivateDirectory(_ directory: URL) throws {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -52,6 +100,26 @@ enum ModelFiles {
       throw MLXAudioSwiftRuntimeError.invalidModelStore
     }
     if flags == UInt32(RENAME_SWAP) { try? FileManager.default.removeItem(at: candidate) }
+  }
+
+  static func downloadSpeechModel(
+    modelID: String, repository: String, revision: String, files: [String], to destination: URL,
+    cache: URL, attempts: Int = 1, concurrency: Int = 4, estimatedBytes: UInt64? = nil,
+    progress: @escaping @Sendable (SpeechWorkerProgress) -> Void = { _ in }
+  ) async throws {
+    try preparePrivateDirectory(cache)
+    if let estimatedBytes {
+      progress(.init(phase: .downloading, completedUnitCount: 0, totalUnitCount: Int64(estimatedBytes)))
+    }
+    do {
+      try await download(
+        repository: repository, revision: revision, files: files, to: destination,
+        cache: cache, attempts: attempts, concurrency: concurrency, progress: progress)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw MLXAudioSwiftRuntimeError.modelUnavailable(modelID)
+    }
   }
 
   static func download(

@@ -12,6 +12,8 @@ import RillSpeech
 import RillUI
 import RillWorkflows
 
+private let profile = RillProfile.current
+
 @MainActor
 struct AppContainer {
   let model: AppModel
@@ -49,15 +51,14 @@ enum AppBootstrap {
 
   nonisolated static var ttsModelOptions: [TTSModelOption] {
     SpeechSynthesisModelCatalog.supportedModels.map { descriptor in
-      let precision =
+      let displayName =
         switch descriptor.id {
-        case .qwen3TTS06BCustomVoiceInt4: "INT4"
-        case .qwen3TTS06BCustomVoiceInt8: "INT8"
-        case .qwen3TTS06BCustomVoiceBF16: "BF16"
+        case .qwen3TTS06BCustomVoiceInt8: "Qwen3-TTS 0.6B"
+        case .qwen3TTS17BCustomVoiceInt8: "Qwen3-TTS 1.7B"
         }
       return TTSModelOption(
         id: descriptor.id.rawValue,
-        precision: precision,
+        displayName: displayName,
         approximateDownloadByteCount: descriptor.approximateDownloadByteCount,
         isDefault: descriptor.id == SpeechSynthesisModelCatalog.defaultModel.id
       )
@@ -71,8 +72,8 @@ enum AppBootstrap {
         LocalSpeechModelDescriptor(
           id: MLXAudioModelID.qwen3ASR06BInt8.rawValue,
           engine: .mlxAudioSwift,
-          englishName: "Qwen3-ASR · 0.6B · INT8",
-          simplifiedChineseName: "Qwen3-ASR · 0.6B · INT8",
+          englishName: "Qwen3-ASR 0.6B",
+          simplifiedChineseName: "Qwen3-ASR 0.6B",
           englishDetail:
             "Lower-memory Qwen final transcription on Apple Silicon (8 GB minimum, 16 GB recommended) · about 1.01 GB model download · native Swift MLX backend",
           simplifiedChineseDetail:
@@ -92,8 +93,8 @@ enum AppBootstrap {
         LocalSpeechModelDescriptor(
           id: MLXAudioModelID.qwen3ASR17BInt8.rawValue,
           engine: .mlxAudioSwift,
-          englishName: "Qwen3-ASR · 1.7B · INT8",
-          simplifiedChineseName: "Qwen3-ASR · 1.7B · INT8",
+          englishName: "Qwen3-ASR 1.7B",
+          simplifiedChineseName: "Qwen3-ASR 1.7B",
           englishDetail:
             "Higher-capacity Chinese/English final transcription on Apple Silicon (16 GB minimum, 24 GB recommended) · about 2.46 GB model download · native Swift MLX backend",
           simplifiedChineseDetail:
@@ -118,11 +119,11 @@ enum AppBootstrap {
   }
 
   nonisolated static func makeLocalTimeline(
-    bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+    profile: RillProfile = .current,
     isolated: Bool,
     home: URL = FileManager.default.homeDirectoryForCurrentUser
   ) -> LocalTimeline? {
-    guard !isolated, bundleIdentifier == "dev.zrr.Rill" else { return nil }
+    guard !isolated, profile == .daily else { return nil }
     return LocalTimeline(home: home)
   }
 
@@ -449,9 +450,6 @@ private enum AppContainerFactory {
       ContextSnapshot
     ) async throws -> SpeechRecognitionRequestOptions
 
-  private static let keychainServiceIdentifier = "dev.zrr.Rill.credentials"
-  private static let localDataKeychainServiceIdentifier = "dev.zrr.Rill.local-data-protection"
-
   static func makeContainer(launchSmoke: PersistenceBackends?) -> AppContainer {
     let workflowSelectionBridge = WorkflowSelectionBridge()
     let speechPlaybackPresentationBridge = SpeechPlaybackPresentationBridge()
@@ -459,9 +457,7 @@ private enum AppContainerFactory {
     let cloudProcessingAuthorizationBridge = CloudProcessingAuthorizationBridge()
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
-      persistence: launchSmoke
-        ?? AppPersistence.makeBackends(
-          localDataKeychainServiceIdentifier: localDataKeychainServiceIdentifier),
+      persistence: launchSmoke ?? AppPersistence.makeBackends(),
       workflowSelectionBridge: workflowSelectionBridge,
       timeline: AppBootstrap.makeLocalTimeline(isolated: launchSmoke != nil)
     )
@@ -528,27 +524,30 @@ private enum AppContainerFactory {
       return true
     }
     contextMemoryController?.attach(model)
-    if let settings = core.persistence.settingsStore {
-      let sync = ICloudSyncModel(
-        settings: settings, transport: CloudKitSyncTransport.available(),
-        replicas: [
-          .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
-          .vocabulary: model.vocabulary,
-          .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
-        ])
-      model.iCloudSync = sync
-      sync.start()
+    // The installed input method and CloudKit replicas belong to the daily app.
+    if profile == .daily {
+      if let settings = core.persistence.settingsStore {
+        let sync = ICloudSyncModel(
+          settings: settings, transport: CloudKitSyncTransport.available(),
+          replicas: [
+            .clipboard: SystemClipboardSyncReplica(store: core.recordStore, privacy: core.privacySettingsSource),
+            .vocabulary: model.vocabulary,
+            .rime: RimeSyncReplica(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RillInputMethod.app/Contents/MacOS/RillInputMethod")),
+          ])
+        model.iCloudSync = sync
+        sync.start()
+      }
+      let inputMethodInstaller = RimeProfileInstaller(
+        helperBundle: Bundle.main.bundleURL.appendingPathComponent(
+          "Contents/Helpers/RillInputMethod.app"))
+      model.installInputMethodFeature(
+        privacy: { try core.privacySettingsSource.currentSettings() },
+        install: { source in
+          try await inputMethodInstaller.install(from: source)
+        },
+        update: { try await inputMethodInstaller.update($0) },
+        inspectInstallation: { inputMethodInstaller.installationState() })
     }
-    let inputMethodInstaller = RimeProfileInstaller(
-      helperBundle: Bundle.main.bundleURL.appendingPathComponent(
-        "Contents/Helpers/RillInputMethod.app"))
-    model.installInputMethodFeature(
-      privacy: { try core.privacySettingsSource.currentSettings() },
-      install: { source in
-        try await inputMethodInstaller.install(from: source)
-      },
-      update: { try await inputMethodInstaller.update($0) },
-      inspectInstallation: { inputMethodInstaller.installationState() })
     runtime.workflowSelectionBridge.model = model
     runtime.systemClipboardCaptureControlBridge.model = model
     runtime.globalInputCapabilityBridge.attach(model)
@@ -678,7 +677,7 @@ private enum AppContainerFactory {
         )
       }
     )
-    let keychainStore = KeychainCredentialStore(service: keychainServiceIdentifier)
+    let keychainStore = KeychainCredentialStore(service: profile.credentialService)
     let credentialStore = MigratingSecureCredentialStore(
       secureStore: keychainStore,
       legacySettingsStore: core.persistence.settingsStore,
@@ -1198,6 +1197,7 @@ private enum AppContainerFactory {
       capabilityObserver: { capability in
         await globalInputCapabilityBridge.update(capability)
       },
+      screenshotHandler: { globalInputCapabilityBridge.model?.takeScreenshot?() },
       liveAudioCancellationHandler: cancelLiveAudio
     )
     return RuntimeServices(
@@ -1470,7 +1470,7 @@ private enum AppContainerFactory {
               do {
                 let directoryURL =
                   try EncryptedFailedAudioRecoveryStore
-                  .defaultDirectoryURL()
+                  .defaultDirectoryURL(profile: profile)
                 try EncryptedFailedAudioRecoveryStore
                   .deleteOwnedArtifactsWithoutOpening(directoryURL: directoryURL)
               } catch {
@@ -1593,6 +1593,13 @@ private enum AppContainerFactory {
     model.recordWorkspace.buffers.cancelAction = { bufferOutput.cancel() }
     model.recordWorkspace.buffers.shutdownAction = { await bufferOutput.shutdown() }
     model.recordWorkspace.buffers.start()
+    let screenshot = ScreenshotController(privacy: core.privacySettingsSource, pasteboard: platform.pasteboard)
+    model.takeScreenshot = { [weak model] in
+      guard let model, !model.isApplicationShuttingDown else { return }
+      screenshot.toggle(language: model.settings.language)
+    }
+    model.updateScreenshotShortcut = platform.hotkeyTap.setScreenshotShortcut
+    platform.hotkeyTap.setScreenshotShortcut(model.settings.screenshotShortcut)
     return AppContainer(
       model: model,
       bufferOutput: bufferOutput,
@@ -1605,6 +1612,7 @@ private enum AppContainerFactory {
           await providers.markdownFileAppendCoordinator.seal()
         },
         sealRecordMutations: {
+          await screenshot.shutdown()
           await model.sealRecordMutationsForApplicationShutdown()
         },
         stopStartupTasks: {
@@ -1615,8 +1623,10 @@ private enum AppContainerFactory {
         stopSettingsReads: {
           await model.iCloudSync?.stop()
           await model.inputMethod?.shutdown()
-          await runtime.contextMemoryController?.shutdown()
+          // Context restoration can be waiting on the initial settings read. Cancel both before draining.
+          async let contextShutdown = runtime.contextMemoryController?.shutdown()
           await model.stopSettingsReadTasksForApplicationShutdown()
+          _ = await contextShutdown
         },
         drainRecordMutations: {
           await model.drainRecordMutationsForApplicationShutdown()
@@ -1779,8 +1789,7 @@ private enum AppModelFactory {
       selectTTSModel: { modelIdentifier in
         _ = providers.ttsModelSelectionSource.selectModel(modelIdentifier)
       },
-      downloadedTTSModelIdentifiers:
-        SpeechSynthesisModelInventory.installedModelIdentifiers(),
+      downloadedTTSModelIdentifiers: { SpeechSynthesisModelInventory.installedModelIdentifiers() },
       validateWakeWordConfiguration: { configuration in
         guard let source = providers.wakeWordTriggerSource else {
           throw WakeWordTriggerSourceError.modelNotInstalled
@@ -1830,7 +1839,7 @@ private enum AppModelFactory {
       localHistoryMaintenance: core.localHistoryMaintenance,
       diagnosticRepository: core.persistence.diagnosticRepository,
       settingsStore: core.persistence.settingsStore,
-      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(),
+      workflowFileStore: isolated ? nil : XDGWorkflowFileStore(profile: profile),
       credentialStore: isolated ? nil : platform.credentialStore,
       localPersistenceStatus: core.persistence.localPersistenceStatus,
       vocabularyRuleSource: core.vocabularyRuleSource,
@@ -2162,19 +2171,17 @@ private enum AppModelFactory {
 }
 
 private enum AppPersistence {
-  static func makeBackends(
-    localDataKeychainServiceIdentifier: String
-  ) -> PersistenceBackends {
-    let temporaryFileCleanupService = RillTemporaryFileCleanupService()
+  static func makeBackends() -> PersistenceBackends {
+    let temporaryFileCleanupService = RillTemporaryFileCleanupService(janitor: .init(profile: profile))
     do {
-      let databaseURL = try SQLitePersistenceStore.defaultDatabaseURL()
+      let databaseURL = try SQLitePersistenceStore.defaultDatabaseURL(profile: profile)
       try SQLitePersistenceStore.preparePrivateStorage(at: databaseURL)
       let recoveryDirectoryURL =
         try EncryptedFailedAudioRecoveryStore
-        .defaultDirectoryURL()
+        .defaultDirectoryURL(profile: profile)
       let corpusArchiveDirectoryURL =
         try EncryptedCorpusRecordingArchiveStore
-        .defaultDirectoryURL()
+        .defaultDirectoryURL(profile: profile)
       let databaseRequiresExistingKey =
         try SQLitePersistenceStore
         .requiresExistingDataProtectionKey(databaseURL: databaseURL)
@@ -2184,9 +2191,7 @@ private enum AppPersistence {
       let archiveRequiresExistingKey =
         EncryptedCorpusRecordingArchiveStore
         .requiresExistingDataProtectionKey(directoryURL: corpusArchiveDirectoryURL)
-      let keyStore = KeychainLocalDataKeyStore(
-        service: localDataKeychainServiceIdentifier
-      )
+      let keyStore = KeychainLocalDataKeyStore(service: profile.dataKeyService)
       let keyDecision = try LocalDataKeyResolver.resolve(
         candidates: keyStore.loadCandidates(),
         databaseRequiresExistingKey: databaseRequiresExistingKey,

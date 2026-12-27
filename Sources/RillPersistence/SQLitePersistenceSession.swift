@@ -99,7 +99,7 @@ struct SQLitePersistenceSession {
     self.checkCancellation = checkCancellation
   }
 
-  static func defaultDatabaseURL(fileManager: FileManager = .default) throws -> URL {
+  static func defaultDatabaseURL(profile: RillProfile = .daily, fileManager: FileManager = .default) throws -> URL {
     guard
       let appSupportURL = fileManager.urls(
         for: .applicationSupportDirectory,
@@ -111,7 +111,7 @@ struct SQLitePersistenceSession {
 
     return
       appSupportURL
-      .appendingPathComponent("Rill", isDirectory: true)
+      .appendingPathComponent(profile.supportDirectoryName, isDirectory: true)
       .appendingPathComponent("rill.sqlite", isDirectory: false)
   }
 

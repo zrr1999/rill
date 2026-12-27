@@ -394,6 +394,25 @@ public final class SystemClipboardPort: Sendable {
     return true
   }
 
+  /// One item carries the PNG and the ownership marker together. Do not queue
+  /// a screenshot behind a promised read after its session has authorized copy.
+  package func copyScreenshot(_ png: Data, ifChangeCountIs expected: Int) async throws {
+    try Task.checkCancellation()
+    guard Self.reading[name] == nil, !png.isEmpty else { throw ConditionalWriteError.itemsUnavailable }
+    let item = NSPasteboardItem()
+    let metadata = Self.encodedMetadata(for: [], writerInstanceID: writerInstanceID, limits: temporaryPreservationLimits)
+    guard !metadata.isEmpty, item.setData(metadata, forType: Self.metadataType), item.setData(png, forType: .png) else {
+      throw ConditionalWriteError.itemsUnavailable
+    }
+    try Task.checkCancellation()
+    guard pasteboard.changeCount == expected else { throw ConditionalWriteError.changeCountChanged }
+    let generation = pasteboard.clearContents()
+    guard pasteboard.changeCount == generation, pasteboard.writeObjects([item]) else {
+      throw ConditionalWriteError.itemsUnavailable
+    }
+    markOwnedChangeCount(generation)
+  }
+
   @discardableResult
   public func writeSnapshot(
     _ snapshot: SystemClipboardSnapshot,

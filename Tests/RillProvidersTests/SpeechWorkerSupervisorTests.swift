@@ -143,6 +143,41 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     XCTAssertNil(stopped)
   }
 
+  func testSynthesisChecksModelAndAudioRepliesOnTheSameWorker() async throws {
+    let modelID = SpeechSynthesisModelCatalog.defaultModel.id.rawValue
+    let audio = SpeechWorkerSynthesisResult(
+      audioFilePath: "/tmp/rill-speech-protocol.wav", sampleRate: 24_000, channelCount: 1, durationSeconds: 0.5)
+    let replies: [SpeechWorkerResponsePayload] = [.modelPrepared(modelID), .synthesisCompleted(audio), .modelReleased(modelID)]
+    let responses = try replies.map { reply in
+      let frame = SpeechWorkerResponse(requestID: speechWorkerTestRequestID, generation: 1, payload: reply)
+      return String(decoding: try SpeechWorkerProtocolCodec.encodeResponseLine(frame), as: UTF8.self)
+    }
+    let script = """
+      while IFS= read -r request; do
+        case "$request" in
+          *prepareTTSModel*) printf '%s' "$1" ;;
+          *synthesizeSpeech*) printf '%s' "$2" ;;
+          *releaseTTSModel*) printf '%s' "$3" ;;
+          *) exit 1 ;;
+        esac
+      done
+      """
+    let supervisor = SpeechWorkerSupervisor(
+      configuration: .init(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: ["-c", script, "rill-tts-fixture"] + responses), requestIDGenerator: { speechWorkerTestRequestID })
+    let prepared = try await supervisor.prepareTTSModel(.init(modelID: modelID, downloadIfNeeded: false), timeout: .seconds(2))
+    XCTAssertEqual(prepared, modelID)
+    let pid = try await waitForPID(supervisor)
+    let result = try await supervisor.synthesize(
+      .init(runID: UUID(), modelID: modelID, text: "你好", voice: Qwen3TTSVoice.vivian.rawValue, language: "zh-CN"), timeout: .seconds(2))
+    XCTAssertEqual(result, audio)
+    try await supervisor.releaseTTSModel(modelID: modelID, timeout: .seconds(2))
+    let current = await supervisor.activeProcessIdentifier()
+    XCTAssertEqual(current, pid)
+    try await supervisor.shutdown()
+  }
+
   func testInteractiveRecognitionPreemptsAndRequeuesActiveBackgroundRequest() async throws {
     let backgroundID = UUID(uuidString: "10000000-0000-4000-8000-000000000001")!
     let interactiveID = UUID(uuidString: "10000000-0000-4000-8000-000000000002")!
@@ -692,13 +727,22 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
   }
 
   func testProtocolFailureRetiresDesynchronizedWorkerAndNextRequestUsesNewPID() async throws {
+    try await assertQueuedRecognitionSurvivesReplacement(firstReply: "not-json\n", replacementGeneration: 2)
+  }
+
+  func testWrongResultRetiresWorkerBeforeQueuedRecognitionStarts() async throws {
+    let prepared = makePreparationResponse(requestID: speechWorkerTestRequestID, generation: 1)
+    try await assertQueuedRecognitionSurvivesReplacement(firstReply: prepared, replacementGeneration: 3)
+  }
+
+  private func assertQueuedRecognitionSurvivesReplacement(firstReply: String, replacementGeneration: UInt64) async throws {
     let markerURL = FileManager.default.temporaryDirectory.appendingPathComponent(
       "rill-worker-marker-\(UUID().uuidString)"
     )
     defer { try? FileManager.default.removeItem(at: markerURL) }
     let response = makeSuccessResponse(
       requestID: speechWorkerTestRequestID,
-      generation: 2
+      generation: replacementGeneration
     )
     let script = """
       IFS= read -r request || exit 0
@@ -707,14 +751,15 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
         while IFS= read -r request; do printf '%s' "$2"; done
       else
         : > "$1"
-        printf 'not-json\\n'
-        while :; do :; done
+        while [ ! -s "$1" ]; do sleep 0.01; done
+        printf '%s' "$3"
+        while IFS= read -r request; do :; done
       fi
       """
     let supervisor = SpeechWorkerSupervisor(
       configuration: .init(
         executableURL: URL(fileURLWithPath: "/bin/sh"),
-        arguments: ["-c", script, "rill-fake", markerURL.path, response]
+        arguments: ["-c", script, "rill-fake", markerURL.path, response, firstReply]
       ),
       requestIDGenerator: { speechWorkerTestRequestID }
     )
@@ -723,6 +768,13 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
       try await supervisor.recognize(payload, timeout: .seconds(2))
     }
     let firstPID = try await waitForPID(supervisor)
+    await waitUntil { FileManager.default.fileExists(atPath: markerURL.path) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
+    async let queued = supervisor.recognize(payload, timeout: .seconds(2))
+    await waitUntil { await supervisor.queuedRequestCountForTesting() == 1 }
+    let waiting = await supervisor.queuedRequestCountForTesting()
+    XCTAssertEqual(waiting, 1)
+    try Data([1]).write(to: markerURL)
 
     do {
       _ = try await firstTask.value
@@ -733,11 +785,15 @@ final class SpeechWorkerSupervisorTests: XCTestCase {
     let firstPIDIsGone = await waitUntilPIDIsGone(firstPID)
     XCTAssertTrue(firstPIDIsGone)
 
-    let secondResult = try await supervisor.recognize(payload, timeout: .seconds(2))
+    let secondResult = try await queued
     let activePID = await supervisor.activeProcessIdentifier()
     let secondPID = try XCTUnwrap(activePID)
     XCTAssertNotEqual(secondPID, firstPID)
     XCTAssertEqual(secondResult.bestText, "worker result")
+    let nextResult = try await supervisor.recognize(payload, timeout: .seconds(2))
+    XCTAssertEqual(nextResult.bestText, "worker result")
+    let nextPID = await supervisor.activeProcessIdentifier()
+    XCTAssertEqual(nextPID, secondPID)
     try await supervisor.shutdown()
   }
 

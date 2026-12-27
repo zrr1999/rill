@@ -663,11 +663,13 @@ private func privacyStaticUUID(_ string: String) -> UUID {
   return uuid
 }
 
-private extension String {
+package extension String {
   var normalizedPrivacyIdentifier: String {
     trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
+}
 
+private extension String {
   var isValidPrivacyBundleIdentifier: Bool {
     guard utf8.count <= 255 else { return false }
     let components = split(separator: ".", omittingEmptySubsequences: false)

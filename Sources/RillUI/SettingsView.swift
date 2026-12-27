@@ -182,6 +182,24 @@ public struct SettingsView: View {
           Section { builtinPushToTalkSection }
           Section { voiceAssistantResourcesSection }
           Section { recordPanelSection }
+          Section(L10n.text(.screenshotTitle, language: model.settings.language)) {
+            HotkeyRecorderView(
+              binding: model.settings.screenshotShortcut.map(HotkeyBindingDescriptor.keyboardShortcut),
+              language: model.settings.language,
+              beginRecordPanelShortcutRecording: model.beginRecordPanelShortcutRecording,
+              endRecordPanelShortcutRecording: model.endRecordPanelShortcutRecording,
+              commitRecordPanelShortcutRecording: model.commitRecordPanelShortcutRecording,
+              onRecord: { model.setScreenshotShortcut($0) },
+              onReset: { model.setScreenshotShortcut(nil) },
+              commandLabel: L10n.text(.screenshotShortcut, language: model.settings.language),
+              resetLabel: L10n.text(.screenshotClear, language: model.settings.language),
+              identifier: "settings.screenshot-hotkey"
+            )
+            .disabled(!model.settings.canMutateScalarSettings(in: .input))
+            if model.screenshotShortcutConflict {
+              Text(L10n.text(.screenshotConflict, language: model.settings.language)).foregroundStyle(.red)
+            }
+          }
           launcherSettingsSection
           if let input = model.inputMethod {
             InputMethodSettingsView(
@@ -551,10 +569,13 @@ extension SettingsView {
       return L10n.text(.microphone, language: model.settings.language) + " · "
         + L10n.permissionState(model.permissionSnapshot.microphone, language: model.settings.language)
     case .speech:
-      let name = model.selectedTrustedLocalSpeechModelIdentifier
+      let name = model.localSpeechModelDisplayName(model.selectedTrustedLocalSpeechModelIdentifier)
       return name.isEmpty
         ? L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language)
         : L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language) + " · " + name
+    case .tts:
+      return model.ttsModelOptions.first { $0.id == model.settings.ttsModelIdentifier }?.displayName
+        ?? L10n.settingsSectionSummary(section, language: model.settings.language)
     case .input:
       return L10n.workflowExplanationCopy(.outputs, language: model.settings.language)
     case .language:

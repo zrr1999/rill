@@ -23,9 +23,8 @@ The reviewed `model.safetensors` and `config.json` hashes are defined in `Source
 
 | Rill model ID | Upstream repository | Pinned revision |
 | --- | --- | --- |
-| `qwen3-tts-0.6b-customvoice-mlx-4bit` | `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit` | `08c72cad5e2fd0f41730c8bd1f28149585e46361` |
 | `qwen3-tts-0.6b-customvoice-mlx-8bit` | `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` | `049ef77fe8816b536193c0c25f9a214d17921282` |
-| `qwen3-tts-0.6b-customvoice-mlx-bf16` | `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16` | `6415d95f88be018ff9e46813119dc3bc12261328` |
+| `qwen3-tts-1.7b-customvoice-mlx-8bit` | `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | `41d3337e8b7f2843a75841595fc14e4b9a7a4b96` |
 
 The exact TTS file inventory is defined in `Sources/RillSpeechContracts/SpeechSynthesisModelCatalog.swift`. TTS is optional: its worker is started only for a resident TTS model or an active synthesis request.
 

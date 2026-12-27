@@ -52,6 +52,8 @@ final class MenuBarNativeMenuTests: XCTestCase {
       ).model
       await model.waitForInitialVoiceConfiguration()
       var openedSections: [SidebarSection] = []
+      var screenshotRequests = 0
+      model.takeScreenshot = { screenshotRequests += 1 }
       let menu = NSHostingMenu(
         rootView: MenuBarStatusView(model: model, openMainWindow: { openedSections.append(model.selectedSidebarSection) })
           .labelStyle(.titleOnly)
@@ -67,14 +69,16 @@ final class MenuBarNativeMenuTests: XCTestCase {
           L10n.text(.sidebarStream, language: language),
           L10n.launcher(.menu, language: language),
           L10n.string(.menuOpenDrafts, language: language),
+          L10n.text(.screenshotTitle, language: language),
         ])
       let first = try XCTUnwrap(destinations.first)
       XCTAssertEqual(first.keyEquivalent.lowercased(), "o")
       XCTAssertTrue(first.keyEquivalentModifierMask.contains(.command))
       XCTAssertTrue(first.keyEquivalentModifierMask.contains(.shift) || first.keyEquivalent == "O")
       let copyIndex = try XCTUnwrap(menu.items.firstIndex { $0.title == L10n.string(.menuCopyLastResult, language: language) })
-      let actions = Array(destinations) + menu.items[copyIndex...].filter { !$0.isSeparatorItem }
-      XCTAssertEqual(actions.count, 13)
+      let commands = menu.items[copyIndex...].filter { !$0.isSeparatorItem }
+      XCTAssertEqual(commands.count, 8)
+      let actions = Array(destinations) + commands
       for item in actions {
         XCTAssertNotNil(item.image, "Missing native menu icon: \(item.title)")
         XCTAssertNil(item.view, "Use native menu items: \(item.title)")
@@ -94,6 +98,9 @@ final class MenuBarNativeMenuTests: XCTestCase {
       for index in 0..<4 { menu.performActionForItem(at: index) }
       XCTAssertEqual(openedSections, [.workflows, .records, .stream])
       XCTAssertTrue(didShowLauncher)
+      XCTAssertEqual(screenshotRequests, 0)
+      menu.performActionForItem(at: try XCTUnwrap(destinations.indices.last))
+      XCTAssertEqual(screenshotRequests, 1)
       await model.recordWorkspace.shutdown()
     }
   }

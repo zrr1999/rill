@@ -254,7 +254,7 @@ for target in package.targets {
 if domainTests {
   let excluded: Set<String> = [
     "RillApp", "RillUI", "RillSpeechWorker", "RillMLXRuntime", "RillTestSupport",
-    "RillAppTests", "RillUITests", "RillMLXRuntimeTests", "RillPlatformTests",
+    "RillAppTests", "RillUITests", "RillMLXRuntimeTests",
     "RillInputMethod", "RillInputMethodKit", "RillInputMethodTests", "CRime",
   ]
   package.targets.removeAll { excluded.contains($0.name) }

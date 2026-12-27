@@ -26,7 +26,7 @@ mise run test
 | `mise run test` | 不依赖真实桌面焦点的领域和原生测试；不启用压力与渲染证据 |
 | `mise run test --desktop --evidence` | 在已解锁桌面运行交互测试、记录压力测试和 UI 渲染检查 |
 | `mise run package:smoke` | 验证 arm64 Release 构建、App 装配和临时签名 |
-| `mise run coverage` | Python 与 Swift 领域测试覆盖率 |
+| `mise run coverage` | Python 与 Swift 领域、平台测试覆盖率 |
 | `mise run audit:dependencies` | 联网审计 Swift 与 Python 锁定依赖 |
 
 提交前运行 `mise run check`、`mise run test` 和 `git diff --check`。更改构建、装配或交付时，另运行 `mise run package:smoke`；桌面测试需要已解锁的交互式桌面。
@@ -35,13 +35,14 @@ mise run test
 
 ## 本地 App 与发布
 
-构建可执行文件后，还需装配 App 才能验证权限声明和系统集成。完成验证后，使用本机可用的开发签名身份进行本地安装：
+日常安装使用与发布版同一团队的 Developer ID Application 签名。预检通过后再安装：
 
 ```bash
-SIGN_IDENTITY="Apple Development" bash scripts/release.sh --install
+mise exec -- bash scripts/release.sh --install --validate-config
+mise exec -- bash scripts/release.sh --install
 ```
 
-省略 `--install` 可在 `.artifacts/release/` 生成本地产物。正式发布的版本标签、签名、公证和验收由维护者按 [发布步骤](docs/releasing.md)执行。
+只有 Apple Development 证书时，用 `mise exec -- bash scripts/release.sh --dev` 生成独立的开发版。详见[本地安装与调试](docs/development.md#本地安装与调试)和[正式发布步骤](docs/releasing.md)。
 
 ## 文档归属
 

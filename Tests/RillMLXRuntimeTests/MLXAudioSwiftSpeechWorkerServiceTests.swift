@@ -6,10 +6,10 @@ import XCTest
 @testable import RillCore
 @testable import RillMLXRuntime
 final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
-  func testTTSInventoryUsesPublishedReceiptAndFileInventory() throws {
+  func testTTSInventoryUsesPublishedReceiptAndFileInventory() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let descriptor = SpeechSynthesisModelCatalog.qwen3TTS06BCustomVoiceBF16
+    let descriptor = SpeechSynthesisModelCatalog.qwen3TTS17BCustomVoiceInt8
     let publication =
       root
       .appendingPathComponent("tts", isDirectory: true)
@@ -59,35 +59,85 @@ final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
       ),
       [descriptor.id.rawValue]
     )
+    let installed = try await store.modelDirectory(
+      descriptor: descriptor, downloadIfNeeded: false, progress: { _ in })
+    XCTAssertEqual(installed, publication)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.hubCacheRootURL.path))
   }
 
-  func testTTSModelStoreRemovesOnlySelectedModelsAbandonedTransactions() throws {
+  func testVADRemovesInterruptedDownloadOnlyAfterAcquiringItsLease() async throws {
+    let root = try makeTemporaryDirectory()
+    let files = FileManager.default
+    defer { try? files.removeItem(at: root) }
+    let parent = root.appending(path: "vad")
+    let store = MLXSileroVADModelStore(modelRootURL: root, hubCacheRootURL: root.appending(path: "hub"))
+    let modelID = MLXSileroVADConstants.modelID
+    try await assertLookupFails(.modelUnavailable(modelID)) {
+      try await store.modelDirectory(downloadIfNeeded: false)
+    }
+    XCTAssertFalse(files.fileExists(atPath: parent.path))
+
+    func staging() -> URL {
+      parent.appending(path: ".silero-vad-v6." + UUID().uuidString.lowercased() + ".partial")
+    }
+    let partial = staging()
+    let other = parent.appending(path: ".other." + UUID().uuidString + ".partial")
+    let published = parent.appending(path: "mlx-community_silero-vad-v6")
+    let unrelated = parent.appending(path: ".silero-vad-v6.notes.partial")
+    for entry in [partial, other, published, unrelated] {
+      try files.createDirectory(at: entry, withIntermediateDirectories: true)
+    }
+    let link = staging()
+    try files.createSymbolicLink(at: link, withDestinationURL: published)
+    let regularFile = staging()
+    try Data("keep".utf8).write(to: regularFile)
+    do {
+      let lease = try ModelDownloadLease(directory: parent, identity: modelID)
+      defer { withExtendedLifetime(lease) {} }
+      try await assertLookupFails(.invalidModelStore) {
+        try await store.modelDirectory(downloadIfNeeded: false)
+      }
+      XCTAssertTrue(files.fileExists(atPath: partial.path))
+    }
+    try await assertLookupFails(.modelUnavailable(modelID)) {
+      try await store.modelDirectory(downloadIfNeeded: false)
+    }
+    XCTAssertFalse(files.fileExists(atPath: partial.path))
+    for entry in [published, other, unrelated, link, regularFile] {
+      XCTAssertTrue(files.fileExists(atPath: entry.path), entry.lastPathComponent)
+    }
+    XCTAssertFalse(files.fileExists(atPath: store.hubCacheRootURL.path))
+  }
+
+  func testTTSModelStoreRemovesOnlySelectedModelsAbandonedTransactions() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let selected = SpeechSynthesisModelID.qwen3TTS06BCustomVoiceInt8
-    let stalePartial = root.appendingPathComponent(
+    let parent = root.appending(path: "tts")
+    let descriptor = SpeechSynthesisModelCatalog.qwen3TTS06BCustomVoiceInt8
+    let selected = descriptor.id
+    let stalePartial = parent.appendingPathComponent(
       ".\(selected.rawValue).old.partial",
       isDirectory: true
     )
-    let otherPartial = root.appendingPathComponent(
-      ".\(SpeechSynthesisModelID.qwen3TTS06BCustomVoiceBF16.rawValue).old.partial",
+    let otherPartial = parent.appendingPathComponent(
+      ".\(SpeechSynthesisModelID.qwen3TTS17BCustomVoiceInt8.rawValue).old.partial",
       isDirectory: true
     )
-    let published = root.appendingPathComponent(
+    let published = parent.appendingPathComponent(
       "\(selected.rawValue)-published",
       isDirectory: true
     )
     for directory in [stalePartial, otherPartial, published] {
       try FileManager.default.createDirectory(
         at: directory,
-        withIntermediateDirectories: false
+        withIntermediateDirectories: true
       )
     }
 
-    try MLXAudioSwiftTTSModelStore.removeAbandonedEntries(
-      in: root,
-      for: selected
-    )
+    let store = MLXAudioSwiftTTSModelStore(modelRootURL: root, hubCacheRootURL: root.appending(path: "hub"))
+    try await assertLookupFails(.modelUnavailable(selected.rawValue)) {
+      try await store.modelDirectory(descriptor: descriptor, downloadIfNeeded: false, progress: { _ in })
+    }
 
     XCTAssertFalse(FileManager.default.fileExists(atPath: stalePartial.path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: otherPartial.path))
@@ -374,33 +424,35 @@ final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
     )
   }
 
-  func testModelStoreRemovesOnlySelectedModelsAbandonedTransactions() throws {
+  func testModelStoreRemovesOnlySelectedModelsAbandonedTransactions() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let selected = MLXAudioModelID.qwen3ASR17BInt8
-    let stalePartial = root.appendingPathComponent(
+    let parent = root.appending(path: "mlx-audio")
+    let descriptor = MLXAudioModelCatalog.qwen3ASR17BInt8
+    let selected = descriptor.id
+    let stalePartial = parent.appendingPathComponent(
       ".\(selected.rawValue).old.partial",
       isDirectory: true
     )
-    let staleReplacement = root.appendingPathComponent(
+    let staleReplacement = parent.appendingPathComponent(
       ".\(selected.rawValue).old.replaced",
       isDirectory: true
     )
-    let published = root.appendingPathComponent(
+    let published = parent.appendingPathComponent(
       "mlx-community_Qwen3-ASR-1.7B-8bit",
       isDirectory: true
     )
     for directory in [stalePartial, staleReplacement, published] {
       try FileManager.default.createDirectory(
         at: directory,
-        withIntermediateDirectories: false
+        withIntermediateDirectories: true
       )
     }
 
-    try MLXAudioSwiftModelStore.removeAbandonedEntries(
-      in: root,
-      for: selected
-    )
+    let store = MLXAudioSwiftModelStore(modelRootURL: root, hubCacheRootURL: root.appending(path: "hub"))
+    try await assertLookupFails(.modelUnavailable(selected.rawValue)) {
+      try await store.modelDirectory(descriptor: descriptor, downloadIfNeeded: false, progress: { _ in })
+    }
 
     XCTAssertFalse(FileManager.default.fileExists(atPath: stalePartial.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: staleReplacement.path))
@@ -458,6 +510,18 @@ final class MLXAudioSwiftSpeechWorkerServiceTests: XCTestCase {
       throw CocoaError(.fileWriteUnknown)
     }
     return url
+  }
+
+  private func assertLookupFails(
+    _ expected: MLXAudioSwiftRuntimeError, file: StaticString = #filePath, line: UInt = #line,
+    lookup: () async throws -> URL
+  ) async throws {
+    do {
+      let result = try await lookup()
+      XCTFail("Unexpected model at " + result.path, file: file, line: line)
+    } catch let error as MLXAudioSwiftRuntimeError {
+      XCTAssertEqual(error, expected, file: file, line: line)
+    }
   }
 
   private func makeTemporaryDirectory() throws -> URL {

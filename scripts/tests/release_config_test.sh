@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # These tests must not inherit release CI signing configuration.
-unset NOTARY_KEYCHAIN RILL_NIGHTLY_TAG
+unset NOTARY_KEYCHAIN RILL_NIGHTLY_TAG SIGN_IDENTITY RILL_ICLOUD_PROVISIONING_PROFILE
 
 # Git exports repository-local variables to hooks. This suite creates and
 # executes independent fixture repositories, so inherited paths such as
@@ -413,6 +413,8 @@ run_process_enumeration_failure_case() {
   4242 /Applications/Voice Tools/Rill.app/Contents/MacOS/Rill
   4343 /Applications/Voice Tools/Rill.app/Contents/Helpers/RillSpeechWorker
   5151 /Applications/Voice Tools/Other.app/Contents/MacOS/Other
+  6161 /Worktree/Rill Dev.app/Contents/MacOS/Rill
+  6262 /Worktree/Rill Dev.app/Contents/Helpers/RillSpeechWorker
 PROCESS_LISTING
     }
     running_rill_pids
@@ -714,47 +716,85 @@ run_release_source_revalidation_case() {
   echo "PASS: source revalidation rejects drift after initial validation"
 }
 
-run_local_icloud_profile_case() {
-  local fixture="$TEST_ROOT/local-icloud"
-  git init -q "$fixture"
+run_daily_replacement_case() {
   (
     set --
     # shellcheck source=/dev/null
     source "$RELEASE_SCRIPT"
-    PROJECT_DIR="$fixture"
-    unset RILL_ICLOUD_PROVISIONING_PROFILE
-    RESOLVED_SIGN_IDENTITY_NAME="Apple Development: Test"
-    resolve_icloud_signing
-    [[ -z "$ICLOUD_PROFILE" ]]
-
-    touch "$fixture/local profile" "$fixture/explicit"
-    git -C "$fixture" config --local rill.icloudProductionProfile "$fixture/local profile"
-    resolve_icloud_signing
-    [[ "$ICLOUD_PROFILE" == "$fixture/local profile" && "$ICLOUD_ENVIRONMENT" == Production ]]
-
-    RILL_ICLOUD_PROVISIONING_PROFILE=explicit
-    resolve_icloud_signing
-    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Development ]]
-    RILL_ICLOUD_PROVISIONING_PROFILE=""
-    resolve_icloud_signing
-    [[ -z "$ICLOUD_PROFILE" ]]
-
-    unset RILL_ICLOUD_PROVISIONING_PROFILE
-    RESOLVED_SIGN_IDENTITY_NAME="Developer ID Application: Test"
-    resolve_icloud_signing
-    [[ -z "$ICLOUD_PROFILE" ]]
-    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/explicit"
-    resolve_icloud_signing
-    [[ "$ICLOUD_PROFILE" == "$fixture/explicit" && "$ICLOUD_ENVIRONMENT" == Production ]]
-
-    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/missing"
-    if (resolve_icloud_signing) >/dev/null 2>&1; then
-      echo "FAIL: accepted a missing iCloud provisioning profile" >&2
+    local authority="Developer ID Application: Test (TEAM)"
+    codesign() {
+      if [[ "$1" == -d ]]; then
+        printf 'Authority=%s\ndesignated => identifier "dev.zrr.Rill" and anchor apple generic\n' "$authority"
+      else
+        [[ "$3" == '-R=identifier "dev.zrr.Rill" and anchor apple generic' && "$4" == same-team ]]
+      fi
+    }
+    verify_daily_replacement "$TEST_ROOT/missing" first-install
+    verify_daily_replacement "$TEST_ROOT" same-team
+    if (verify_daily_replacement "$TEST_ROOT" different-team) 2>/dev/null; then
+      echo "FAIL: accepted an incompatible daily replacement" >&2
       exit 1
     fi
+    authority="Apple Development: Test (DEV)"
+    verify_daily_replacement "$TEST_ROOT" migrate
   )
   PASSED=$((PASSED + 1))
-  echo "PASS: local Production profile and explicit signing overrides"
+  echo "PASS: daily replacement checks the installed requirement and allows migration from Apple Development"
+}
+
+run_signing_modes_case() {
+  local fixture="$TEST_ROOT/signing"
+  local dev_hash=1111111111111111111111111111111111111111
+  local daily_hash=2222222222222222222222222222222222222222
+  mkdir -p "$fixture"
+  cat >"$fixture/security" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "find-identity -v -p codesigning" ]] || exit 1
+cat "$IDENTITIES"
+STUB
+  chmod +x "$fixture/security"
+  (
+    export PATH="$fixture:$PATH" IDENTITIES="$fixture/identities"
+    export RELEASE_OUTPUT_DIR="$fixture/out"
+    validate() { bash "$RELEASE_SCRIPT" --validate-config "$@"; }
+    reject() {
+      local output
+      if output="$(validate "$@" 2>&1)"; then
+        echo "FAIL: unexpected signing success: $*" >&2
+        exit 1
+      fi
+      [[ "$output" == *"$expected"* ]] || {
+        echo "$output" >&2
+        exit 1
+      }
+    }
+
+    printf '  1) %s "Apple Development: Test (DEV)"\n' "$dev_hash" >"$IDENTITIES"
+    expected="Developer ID Application"
+    reject --install
+    [[ "$(validate --dev)" == *"签名身份: Apple Development: Test (DEV)"* ]]
+    printf '  2) %s "Developer ID Application: Test (TEAM)"\n' "$daily_hash" >>"$IDENTITIES"
+    [[ "$(validate --install)" == *"签名身份: Developer ID Application: Test (TEAM)"* ]]
+    SIGN_IDENTITY="Apple Development" reject --install
+    SIGN_IDENTITY="$dev_hash" reject --install
+    expected="Apple Development"
+    SIGN_IDENTITY="$daily_hash" reject --dev
+    expected="--dev"
+    reject --dev --notarize
+    reject --install --dev
+    touch "$fixture/profile"
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/profile" reject --dev
+    [[ "$(RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/profile" validate --install)" == *"CloudKit 环境: Production"* ]]
+    expected="无法读取 iCloud"
+    RILL_ICLOUD_PROVISIONING_PROFILE="$fixture/missing" reject --install
+    printf '  3) %s "Developer ID Application: Other (OTHER)"\n' 3333333333333333333333333333333333333333 >>"$IDENTITIES"
+    expected="多个证书"
+    reject --install
+    [[ "$(SIGN_IDENTITY="$daily_hash" validate --install)" == *"签名身份: Developer ID Application: Test (TEAM)"* ]]
+    [[ ! -e "$RELEASE_OUTPUT_DIR" ]]
+  )
+  PASSED=$((PASSED + 1))
+  echo "PASS: daily signing requires Developer ID and development builds cannot install or use the daily profile"
 }
 
 run_install_quit_policy_case
@@ -769,6 +809,7 @@ run_existing_install_concurrent_identity_case
 run_release_index_flags_case
 run_nightly_identity_case
 run_release_source_revalidation_case
-run_local_icloud_profile_case
+run_signing_modes_case
+run_daily_replacement_case
 
 echo "All $PASSED release safety tests passed."

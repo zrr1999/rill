@@ -16,21 +16,23 @@ public struct XDGWorkflowFileStore: WorkflowFileStore, Sendable {
   public let stateDirectoryURL: URL
   private static let writer = WorkflowFileWriter()
 
-  public init() {
+  public init(profile: RillProfile = .daily) {
     self.init(
+      profile: profile,
       environment: ProcessInfo.processInfo.environment,
       homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser
     )
   }
 
   public init(
-    environment: [String: String],
+    profile: RillProfile = .daily, environment: [String: String],
     homeDirectoryURL: URL
   ) {
+    let directory = profile == .daily ? "rill/workflows" : "rill-dev/workflows"
     let stateBase =
       environment["XDG_STATE_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
       ?? homeDirectoryURL.appendingPathComponent(".local/state", isDirectory: true)
-    stateDirectoryURL = stateBase.appendingPathComponent("rill/workflows", isDirectory: true)
+    stateDirectoryURL = stateBase.appendingPathComponent(directory, isDirectory: true)
     let baseURL: URL
     if let configuredPath = environment["XDG_CONFIG_HOME"],
       !configuredPath.isEmpty,
@@ -44,8 +46,7 @@ public struct XDGWorkflowFileStore: WorkflowFileStore, Sendable {
     }
     configurationDirectoryURL =
       baseURL
-      .appendingPathComponent("rill", isDirectory: true)
-      .appendingPathComponent("workflows", isDirectory: true)
+      .appendingPathComponent(directory, isDirectory: true)
       .standardizedFileURL
   }
 

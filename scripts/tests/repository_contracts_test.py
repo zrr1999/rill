@@ -151,6 +151,8 @@ locked_swift() { echo "$*"; }
                             if matching:
                                 parallel = not interactive and module in ("RillCoreTests", "RillRuntimeTests")
                                 self.assertEqual("--parallel" in matching[0], parallel)
+                                if not parallel and not interactive:
+                                    self.assertIn("--no-parallel", matching[0])
 
     def test_package_smoke_only_archives_a_verified_build_and_always_cleans_up(self):
         scripts = PROJECT / "scripts"
@@ -327,6 +329,11 @@ ditto() { cp "$5/signature" "$6"; }
                 calls = [json.loads(line) for line in commands.read_text().splitlines()]
                 swift = [args for args in calls if Path(args[0]).name == "uv"]
                 self.assertEqual(len(swift), 2)
+                skipped = swift[0][swift[0].index("--skip") + 1]
+                self.assertNotRegex("RillPlatformTests.Fixture/testCapture", skipped)
+                for name in ("testDesktopCapture", "testBenchmarkCapture"):
+                    self.assertRegex("RillPlatformTests.Fixture/" + name, skipped)
+                self.assertRegex("RillQualityEvaluations.Fixture/testProvider", skipped)
                 for args in swift:
                     self.assertIn("-instrprof-atomic-counter-update-all", args)
                     self.assertIn("-fprofile-update=atomic", args)
