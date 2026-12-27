@@ -294,6 +294,17 @@ class BuildDriverTests(unittest.TestCase):
                     self.context.build("build", [], {})
                 clean.assert_not_called()
 
+    def test_release_rejects_missing_debug_objects_after_one_clean_retry(self):
+        warning = "warning: failed to load CAS object: unknown object 'llvmcas://abc'"
+        with (
+            patch.object(self.context, "clean") as clean,
+            patch.object(self.context, "swift", return_value=warning) as swift,
+        ):
+            with self.assertRaisesRegex(build.BuildError, "debug"):
+                self.context.build("build", [], {})
+            self.assertEqual(swift.call_count, 2)
+            clean.assert_called_once()
+
     def test_lock_blocks_second_process_and_release_recovers(self):
         receiver, sender = multiprocessing.Pipe(False)
         with self.context.lock():

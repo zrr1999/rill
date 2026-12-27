@@ -34,6 +34,8 @@ mise exec -- uv run --no-build --script scripts/build_driver.py test-domain --fi
 
 SwiftBuild 单独构建输入法或语音 worker 时，会清理主应用依赖的 `Sparkle.framework`。命中 worker 缓存时，构建驱动先构建输入法，最后构建 `RillApp`。如果随后无法确认依赖与锁文件一致，驱动会在同一次构建中编译全部产品，确保产物快照包含 Sparkle。
 
+增量 Release 构建时，LLVM 缓存中的调试对象可能已经失效。即使编译成功，`dsymutil` 也可能留下不完整的 dSYM。构建驱动识别到缺失对象的警告后，会清理当前 Release 构建目录，按原顺序重建这批产品一次。重建后仍缺失对象时，构建失败，不生成产物回执。
+
 ```bash
 mise exec -- uv run --no-build --script scripts/build_driver.py cache status
 mise exec -- uv run --no-build --script scripts/build_driver.py cache clean

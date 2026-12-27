@@ -40,6 +40,10 @@ class BuildError(Exception):
     pass
 
 
+class IncompleteDebugInfo(BuildError):
+    pass
+
+
 class BuildFailure(BuildError):
     def __init__(self, subcommand: str, status: int, output: str):
         super().__init__(f"Swift {subcommand} failed (exit {status})")
@@ -507,22 +511,46 @@ class BuildContext:
         return output
 
     def build(
-        self, subcommand: str, arguments: list[str], environment: dict[str, object]
+        self,
+        subcommand: str,
+        arguments: list[str],
+        environment: dict[str, object],
+        *,
+        products: list[str] | None = None,
     ) -> None:
+        # Cleaning a shared arena also removes products built earlier in the batch.
+        commands = [[*arguments, "--product", name] for name in products] if products else [arguments]
+
+        def build_once() -> None:
+            for command in commands:
+                output = self.swift(subcommand, command)
+                # dsymutil can return success with missing SDK modules in the dSYM.
+                if (
+                    self.configuration == "release"
+                    and subcommand == "build"
+                    and "warning: failed to load CAS object: unknown object 'llvmcas://" in output
+                ):
+                    raise IncompleteDebugInfo("Release debug information references missing LLVM cache objects")
+
         self.prepare(environment)
         lock_path = self.root / "Package.resolved"
         reduced_profile = environment.get("profile", "full") != "full"
         lock_snapshot = lock_path.read_bytes() if reduced_profile and lock_path.is_file() else None
         try:
             try:
-                self.swift(subcommand, arguments)
+                build_once()
+            except IncompleteDebugInfo:
+                corrupt_checkout = False
             except BuildFailure as error:
                 if not STALE_CACHE.search(error.output):
                     raise
-                info("Detected a stale cache; cleaning this arena and retrying once")
-                self.clean(corrupt_checkout="Failed to clone" in error.output)
-                self.prepare(environment)
-                self.swift(subcommand, arguments)
+                corrupt_checkout = "Failed to clone" in error.output
+            else:
+                return
+            info("Detected a stale cache; cleaning this arena and retrying once")
+            self.clean(corrupt_checkout=corrupt_checkout)
+            self.prepare(environment)
+            build_once()
         finally:
             if lock_snapshot is not None and (not lock_path.is_file() or lock_path.read_bytes() != lock_snapshot):
                 atomic_write(lock_path, lock_snapshot, mode=0o644)
@@ -677,16 +705,10 @@ def release(arguments: list[str]) -> None:
                         "Worker inputs changed during the build; retry from stable inputs"
                     )
 
+            products = None
             if cached_products:
-                for product in runtime_products(graph):
-                    if product != WORKER:
-                        context.build(
-                            "build",
-                            swift_args + ["--product", product],
-                            environment,
-                        )
-            else:
-                context.build("build", swift_args, environment)
+                products = [name for name in runtime_products(graph) if name != WORKER]
+            context.build("build", swift_args, environment, products=products)
             verify_inputs()
             if identity is not None:
                 try:

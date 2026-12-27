@@ -173,11 +173,14 @@ class WorkerCacheTests(unittest.TestCase):
         self.assertIsNotNone(self.cache.read(key))
         self.assertFalse(list(self.cache.entries.glob(".pending-*")))
 
-    def run_release(self, *, source=None, mode="auto", checkout_error=None):
+    def run_release(self, *, source=None, mode="auto", checkout_error=None, logs=()):
         root = source or self.source
         result = self.root / ("receipt-" + root.name + ".json")
+        output_logs = iter(logs)
 
-        def compile_product(context, subcommand, arguments, environment):
+        def compile_product(context, subcommand, arguments, *, quiet=False):
+            if "--show-bin-path" in arguments:
+                return str(self.output)
             self.calls.append(list(arguments))
             if "--product" in arguments:
                 products = [arguments[arguments.index("--product") + 1]]
@@ -199,15 +202,15 @@ class WorkerCacheTests(unittest.TestCase):
                 metadata.write_text(app_bundle.read_text())
             elif framework.exists():
                 shutil.rmtree(framework)
+            return next(output_logs, "")
 
         with (
             patch.object(build, "PROJECT", root),
-            patch.object(build.BuildContext, "swift", return_value=str(self.output)),
             patch.object(
                 build.BuildContext, "environment", return_value=self.environment
             ),
             patch.object(
-                build.BuildContext, "build", autospec=True, side_effect=compile_product
+                build.BuildContext, "swift", autospec=True, side_effect=compile_product
             ),
             patch.object(build, "source_inputs", return_value={"source": "stable"}),
             patch.object(build, "package_graph", return_value=self.graph),
@@ -216,6 +219,24 @@ class WorkerCacheTests(unittest.TestCase):
         ):
             build.release(["--worker-cache", mode, "--result-file", str(result)])
         return json.loads(result.read_text())
+
+    def test_missing_app_debug_info_rebuilds_both_products_after_cleaning(self):
+        self.graph["products"].append(
+            {"name": "RillInputMethod", "type": {"executable": None}}
+        )
+        self.run_release()
+        self.calls.clear()
+        warning = "warning: failed to load CAS object: unknown object 'llvmcas://abc'"
+
+        def clean_products(*, corrupt_checkout=False):
+            self.assertFalse(corrupt_checkout)
+            (self.output / "RillInputMethod").unlink()
+
+        with patch.object(build.BuildContext, "clean", side_effect=clean_products) as clean:
+            receipt = self.run_release(logs=["", warning])
+        clean.assert_called_once()
+        self.assertEqual(receipt["workerCache"]["status"], "hit")
+        self.assertEqual([args[-1] for args in self.calls], ["RillInputMethod", "RillApp"] * 2)
 
     def test_cross_checkout_hit_builds_input_method_and_current_app_with_sparkle(self):
         self.graph["products"].append(
