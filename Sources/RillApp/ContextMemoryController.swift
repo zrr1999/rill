@@ -14,7 +14,7 @@ final class ContextMemoryController {
   private let settingsStore: any SettingsStore
   private let providerSettings: @Sendable () async throws -> OpenAISettings
   private let privacySettings: PrivacyPolicySettingsSource
-  private let capture = ScreenContextCapture()
+  private let capture: any ScreenContextCapturing
   private weak var model: AppModel?
   private var settings = ContextFeatureSettings()
   private var authorization: ContextReferenceAuthorization?
@@ -33,13 +33,14 @@ final class ContextMemoryController {
   init(
     repository: any ContextMemoryRepository, history: any HistoryRepository,
     settingsStore: any SettingsStore, providerSettings: @escaping @Sendable () async throws -> OpenAISettings,
-    privacySettings: PrivacyPolicySettingsSource
+    privacySettings: PrivacyPolicySettingsSource, capture: any ScreenContextCapturing = ScreenContextCapture()
   ) {
     self.repository = repository
     self.history = history
     self.settingsStore = settingsStore
     self.providerSettings = providerSettings
     self.privacySettings = privacySettings
+    self.capture = capture
   }
 
   func installRuntimeIdleCheck(_ check: @escaping @Sendable () async -> Bool) {
@@ -68,17 +69,25 @@ final class ContextMemoryController {
     revoke()
     self.settings = settings
     let revision = mutationRevision
-    guard !isShuttingDown, settings.screenContextEnabled || settings.memoryEnabled || settings.vocabularyCorrectionEnabled,
-      settings.providerFingerprint == ContextProviderIdentity.fingerprint(try await providerSettings()),
-      revision == mutationRevision
+    // The context settings read can finish before the provider and its credential are published.
+    await model?.waitForInitialSettings()
+    try Task.checkCancellation()
+    guard !isShuttingDown, revision == mutationRevision else { return false }
+    guard settings.screenContextEnabled || settings.memoryEnabled || settings.vocabularyCorrectionEnabled,
+      let fingerprint = settings.providerFingerprint,
+      privacySettings.hasAvailableSettings,
+      let provider = try? await providerSettings(),
+      !provider.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      fingerprint == ContextProviderIdentity.fingerprint(provider)
     else {
       if revision == mutationRevision { try await repository.setContextAuthorization(nil) }
       return false
     }
-    let token = ContextReferenceAuthorization(providerFingerprint: settings.providerFingerprint!)
-    authorization = token
+    guard revision == mutationRevision else { return false }
+    let token = ContextReferenceAuthorization(providerFingerprint: fingerprint)
     try await repository.setContextAuthorization(token.id)
-    guard authorization === token, token.isValid, !isShuttingDown else { return false }
+    guard revision == mutationRevision, !isShuttingDown else { return false }
+    authorization = token
     return true
   }
 

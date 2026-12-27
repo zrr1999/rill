@@ -1,86 +1,80 @@
 import RillTestSupport
+import Synchronization
+import Testing
 import XCTest
 
 @testable import RillCore
 @testable import RillUI
 
+@MainActor
+@Test(arguments: ["qwen3-tts-0.6b-customvoice-mlx-4bit", "qwen3-tts-0.6b-customvoice-mlx-bf16"])
+func retiredTTSSelectionMigratesWithoutEnablingOrPinningAReplacement(_ retired: String) async {
+  let asr = "qwen3-asr-1.7b-mlx-8bit"
+  let store = UITestSettingsStore(storage: [
+    .ttsModel: retired, .localSpeechModel: asr,
+    .enabledSpeechModels: "[\"\(asr)\",\"\(retired)\"]",
+    .residentSpeechModels: "[\"\(retired)\"]",
+  ])
+  let model = makeHarness(settingsStore: store, ttsModelOptions: testTTSModels).model
+  await model.waitForInitialVoiceConfiguration()
+  await model.flushPendingPersistenceWrites()
+  #expect(model.settings.ttsModelIdentifier == testTTSModels[0].id)
+  #expect(model.settings.localSpeechModel == asr)
+  #expect(model.settings.enabledSpeechModelIDs == [asr])
+  #expect(model.settings.residentSpeechModelIDs.isEmpty)
+  #expect(!model.setPreferredTTSModel(retired))
+  let snapshot = await store.activitySnapshot()
+  #expect(snapshot.storage[.ttsModel] == testTTSModels[0].id)
+  #expect(snapshot.setCounts[.ttsModel] == 1)
+}
+
 final class VoiceAssistantSettingsPresentationTests: XCTestCase {
   @MainActor
-  func testTTSSelectionDefaultsToInt8AndReflectsInstalledModels() {
-    let int4 = TTSModelOption(
-      id: "tts-4bit",
-      precision: "INT4",
-      approximateDownloadByteCount: 1_694_000_000,
-      isDefault: false
-    )
-    let int8 = TTSModelOption(
-      id: "tts-8bit",
-      precision: "INT8",
-      approximateDownloadByteCount: 1_974_000_000,
-      isDefault: true
-    )
-    let bf16 = TTSModelOption(
-      id: "tts-bf16",
-      precision: "BF16",
-      approximateDownloadByteCount: 2_500_000_000,
-      isDefault: false
-    )
-    let harness = makeHarness(
-      ttsModelOptions: [int4, int8, bf16],
-      defaultTTSModelIdentifier: int8.id,
+  func testTTSSelectionDefaultsToCompactAndTracksEnabledDownloads() async {
+    let compact = testTTSModels[0]
+    let large = testTTSModels[1]
+    let installed = Mutex<Set<String>>([])
+    let model = makeHarness(
+      ttsModelOptions: testTTSModels,
+      prepareEnabledSpeechModelAction: { id in
+        _ = installed.withLock { $0.insert(id) }
+      },
       voiceResourceServices: makeVoiceResourceServicesForTesting(
-        prepareWakeWordModel: { _ in "qwen3-asr-test" },
-        selectTTSModel: { _ in },
-        downloadedTTSModelIdentifiers: [bf16.id],
-        validateWakeWordConfiguration: { _ in },
-        stopSpeechPlayback: { false }
+        downloadedTTSModelIdentifiers: { installed.withLock { $0 } }
       )
-    )
+    ).model
 
-    XCTAssertEqual(harness.model.settings.ttsModelIdentifier, int8.id)
-    XCTAssertEqual(harness.model.voice.ttsResourceState, .notInstalled)
-    XCTAssertTrue(harness.model.setPreferredTTSModel(bf16.id))
-    XCTAssertEqual(harness.model.voice.ttsResourceState, .ready)
-    XCTAssertFalse(harness.model.setPreferredTTSModel("unreviewed"))
-    XCTAssertEqual(harness.model.settings.ttsModelIdentifier, bf16.id)
+    XCTAssertEqual(model.settings.ttsModelIdentifier, compact.id)
+    XCTAssertEqual(model.voice.ttsResourceState, .notInstalled)
+    model.setSpeechModelEnabled(large.id, enabled: true)
+    XCTAssertTrue(model.setPreferredTTSModel(large.id))
+    await model.voice.enabledSpeechModelPreparationTasks[large.id]?.value
+    XCTAssertEqual(model.voice.ttsResourceState, .ready)
+    XCTAssertFalse(model.setPreferredTTSModel("unreviewed"))
+    XCTAssertEqual(model.settings.ttsModelIdentifier, large.id)
+    model.setSpeechModelEnabled(large.id, enabled: false)
+    XCTAssertEqual(model.voice.ttsResourceState, .notInstalled)
+    XCTAssertTrue(model.voice.downloadedTTSModelIdentifiers.contains(large.id))
   }
 
   @MainActor
   func testTTSSelectionLoadsAndPersistsReviewedModel() async {
-    let int4 = TTSModelOption(
-      id: "tts-4bit",
-      precision: "INT4",
-      approximateDownloadByteCount: 1_694_000_000,
-      isDefault: false
-    )
-    let int8 = TTSModelOption(
-      id: "tts-8bit",
-      precision: "INT8",
-      approximateDownloadByteCount: 1_974_000_000,
-      isDefault: true
-    )
-    let bf16 = TTSModelOption(
-      id: "tts-bf16",
-      precision: "BF16",
-      approximateDownloadByteCount: 2_500_000_000,
-      isDefault: false
-    )
-    let store = UITestSettingsStore(storage: [.ttsModel: bf16.id])
+    let compact = testTTSModels[0]
+    let large = testTTSModels[1]
+    let store = UITestSettingsStore(storage: [.ttsModel: large.id])
     let harness = makeHarness(
       settingsStore: store,
       settingsWriteDebounceDuration: .zero,
-      ttsModelOptions: [int4, int8, bf16],
-      defaultTTSModelIdentifier: int8.id
+      ttsModelOptions: testTTSModels
     )
 
-    await waitUntil { !harness.model.settings.isLoading }
-    XCTAssertEqual(harness.model.settings.ttsModelIdentifier, bf16.id)
-
-    XCTAssertTrue(harness.model.setPreferredTTSModel(int4.id))
+    await harness.model.waitForInitialVoiceConfiguration()
+    XCTAssertEqual(harness.model.settings.ttsModelIdentifier, large.id)
+    XCTAssertTrue(harness.model.setPreferredTTSModel(compact.id))
     await harness.model.flushPendingPersistenceWrites()
 
     let activity = await store.activitySnapshot()
-    XCTAssertEqual(activity.storage[.ttsModel], int4.id)
+    XCTAssertEqual(activity.storage[.ttsModel], compact.id)
     XCTAssertEqual(activity.setCounts[.ttsModel], 1)
   }
 

@@ -697,12 +697,16 @@ final class UIRenderEvidenceTests: XCTestCase {
     let fixture = JevPanelFixture()
     let workspace = RecordWorkspaceModel(store: fixture.store, cloudRanking: fixture.service)
     try XCTUnwrap(workspace.jevSettings).selectModel(.clef2)
-    let model = makeHarness(recordWorkspace: workspace).model
+    let model = makeHarness(ttsModelOptions: testTTSModels, recordWorkspace: workspace).model
     await model.waitForInitialVoiceConfiguration()
     model.voiceSetupPresentation = .dismissed
+    for modelOption in testTTSModels {
+      model.setSpeechModelEnabled(modelOption.id, enabled: true)
+    }
     for language in AppLanguage.allCases {
       model.setInterfaceLanguage(language)
       for dark in [false, true] {
+        XCTAssertTrue(model.setPreferredTTSModel(testTTSModels[dark ? 1 : 0].id))
         for size in [NSSize(width: 960, height: 720), NSSize(width: 760, height: 640)] {
           for section in [nil, SettingsSection.speech, .decision, .llm, .tts] {
             model.selectedSettingsPane = .models

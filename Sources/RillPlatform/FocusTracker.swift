@@ -63,16 +63,8 @@ public final class FocusTracker: NSObject, @unchecked Sendable {
     return focus
   }
 
-  // Limit individual messages on these elements only. A stalled AX server
-  // must not block the main actor or change the global accessibility timeout.
   @concurrent nonisolated private static func selectedText(pid: Int32) async -> Selection? {
-    let app = AXUIElementCreateApplication(pid)
-    guard AXUIElementSetMessagingTimeout(app, 0.04) == .success,
-      let element = focusedElement(in: app),
-      AXUIElementSetMessagingTimeout(element, 0.04) == .success
-    else { return nil }
-    var owner: pid_t = 0
-    guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
+    guard let (app, element) = focusedInput(for: pid) else { return nil }
     let role = copyStringAttribute(kAXRoleAttribute as CFString, from: element)
     guard !Task.isCancelled, !IsSecureEventInputEnabled() else { return nil }
     let text = copyStringAttribute(kAXSelectedTextAttribute as CFString, from: element) ?? ""
@@ -80,6 +72,21 @@ public final class FocusTracker: NSObject, @unchecked Sendable {
       let current = focusedElement(in: app), CFEqual(element, current)
     else { return nil }
     return Selection(role: role, text: text)
+  }
+
+  // Selection and display lookup must only query the requested app's element.
+  // Bound these AX messages without changing the global accessibility timeout.
+  nonisolated static func focusedInput(
+    for pid: pid_t, read: (AXUIElement) -> AXUIElement? = focusedElement(in:)
+  ) -> (app: AXUIElement, element: AXUIElement)? {
+    let app = AXUIElementCreateApplication(pid)
+    guard !Task.isCancelled, AXUIElementSetMessagingTimeout(app, 0.04) == .success,
+      let element = read(app), !Task.isCancelled,
+      AXUIElementSetMessagingTimeout(element, 0.04) == .success
+    else { return nil }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
+    return (app, element)
   }
 
   nonisolated private static func focusedElement(in app: AXUIElement) -> AXUIElement? {

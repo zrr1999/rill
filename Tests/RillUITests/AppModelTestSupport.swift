@@ -904,14 +904,25 @@ func appModelTestTrustedLocalSpeechModels() -> [LocalSpeechModelDescriptor] {
     LocalSpeechModelDescriptor(
       id: "qwen3-asr-0.6b-mlx-8bit",
       engine: .mlxAudioSwift,
-      englishName: "Qwen3-ASR 0.6B INT8",
-      simplifiedChineseName: "Qwen3-ASR 0.6B INT8"
+      englishName: "Qwen3-ASR 0.6B",
+      simplifiedChineseName: "Qwen3-ASR 0.6B",
+      approximateDownloadByteCount: 1_010_771_234
     ),
     LocalSpeechModelDescriptor(
       id: "qwen3-asr-1.7b-mlx-8bit",
       engine: .mlxAudioSwift,
-      englishName: "Qwen3-ASR 1.7B INT8",
-      simplifiedChineseName: "Qwen3-ASR 1.7B INT8"
+      englishName: "Qwen3-ASR 1.7B",
+      simplifiedChineseName: "Qwen3-ASR 1.7B",
+      approximateDownloadByteCount: 2_468_000_000
     ),
   ]
 }
+
+let testTTSModels = [
+  TTSModelOption(
+    id: "qwen3-tts-0.6b-customvoice-mlx-8bit", displayName: "Qwen3-TTS 0.6B",
+    approximateDownloadByteCount: 1_974_000_000, isDefault: true),
+  TTSModelOption(
+    id: "qwen3-tts-1.7b-customvoice-mlx-8bit", displayName: "Qwen3-TTS 1.7B",
+    approximateDownloadByteCount: 3_080_000_000, isDefault: false),
+]
