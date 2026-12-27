@@ -70,9 +70,8 @@ public enum DiagnosticEventSanitizer {
 
   private static let providerModels: Set<String> = [
     "qwen3-asr-0.6b-mlx-8bit", "qwen3-asr-1.7b-mlx-8bit",
-    "qwen3-tts-0.6b-customvoice-mlx-4bit",
     "qwen3-tts-0.6b-customvoice-mlx-8bit",
-    "qwen3-tts-0.6b-customvoice-mlx-bf16",
+    "qwen3-tts-1.7b-customvoice-mlx-8bit",
     "distil-whisper_distil-large-v3_594MB",
     "openai_whisper-large-v3-v20240930_626MB",
     "openai_whisper-tiny",

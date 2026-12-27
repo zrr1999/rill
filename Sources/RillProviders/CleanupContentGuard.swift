@@ -1,51 +1,27 @@
 import Foundation
 
-/// Conservative literal checks, not a proof that the model preserved meaning.
+/// Only explicit values are checked locally. A rewrite can fix a name or
+/// remove a repeated phrase anywhere, including inside a negative sentence.
 enum CleanupContentGuard {
-  static func accepts(transcript: String, proposed: String, longForm: Bool = false, referenceTerms: [String] = []) -> Bool {
+  static func accepts(transcript: String, proposed: String, longForm: Bool = false) -> Bool {
     let source = Snapshot(transcript, longForm: longForm)
     let result = Snapshot(proposed, longForm: longForm)
-    guard source.quantities == result.quantities, source.urls == result.urls,
-      preservesCode(source.code, in: proposed)
-    else { return false }
-    // A run-on sentence can span an entire dictation. Editing a filler anywhere
-    // in it must not invalidate every paragraph just because one clause is negative.
-    if longForm { return source.negativeSentences.isEmpty == result.negativeSentences.isEmpty }
-    if containsInOrder(source.negativeSentences, in: result.normalized)
-      && containsInOrder(result.negativeSentences, in: source.normalized)
-    {
-      return true
-    }
-    // A name in a negative sentence can itself be the recognition error.
-    // An unrelated glossary must not disable short-form protection.
-    guard !referenceTerms.isEmpty, source.negationCues == result.negationCues else { return false }
-    let before = source.negativeSentences.joined(separator: "\n")
-    let after = result.negativeSentences.joined(separator: "\n")
-    return referenceTerms.contains {
-      let term = normalize($0)
-      return !term.isEmpty && before.ranges(of: term).count != after.ranges(of: term).count
-        && source.normalized.ranges(of: term).count != result.normalized.ranges(of: term).count
-    }
-  }
+    guard source.quantities == result.quantities, source.urls == result.urls else { return false }
 
-  private struct Literal {
-    let text: String
-    let range: NSRange
-    let needsIdentifierBoundary: Bool
+    // Spoken names may become identifiers. Existing code must survive as
+    // complete tokens in order, never as a prefix of a different flag or call.
+    var remaining = result.code[...]
+    for literal in source.code {
+      guard let index = remaining.firstIndex(of: literal) else { return false }
+      remaining = remaining.suffix(from: index + 1)
+    }
+    return true
   }
 
   private struct Snapshot {
     let quantities: [String]
     let urls: [String]
-    let code: [Literal]
-    let negativeSentences: [String]
-    let negationText: String
-    var negationCues: [String] {
-      negation.matches(in: negationText, range: NSRange(negationText.startIndex..., in: negationText)).map {
-        (negationText as NSString).substring(with: $0.range).lowercased()
-      }
-    }
-    let normalized: String
+    let code: [String]
 
     init(_ text: String, longForm: Bool) {
       let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -64,77 +40,38 @@ enum CleanupContentGuard {
             NSIntersectionRange($0, match.range) == match.range
           }
       }
-      code =
-        (quoted.map { Literal(text: (text as NSString).substring(with: $0.range), range: $0.range, needsIdentifierBoundary: false) }
-        + identifiers.map { Literal(text: (text as NSString).substring(with: $0.range), range: $0.range, needsIdentifierBoundary: true) })
-        .sorted { $0.range.location < $1.range.location }
+      let codeRanges = (quoted + identifiers).map(\.range).sorted { $0.location < $1.location }
+      code = codeRanges.map { (text as NSString).substring(with: $0) }
 
       let markers = listMarkers.matches(in: text, range: range).map(\.range).filter { marker in
         !quoted.contains { NSIntersectionRange(marker, $0.range).length > 0 }
       }
-      let quantityText = masking(text, ranges: links.map(\.range) + code.map(\.range))
-      let withoutMarkers = masking(text, ranges: markers)
-      let numberText = masking(quantityText, ranges: markers)
+      let numberText = masking(text, ranges: links.map(\.range) + codeRanges + markers)
       quantities = numericMatches(in: numberText, range: range, longForm: longForm).map {
-        (numberText as NSString).substring(with: $0.range).filter { !$0.isWhitespace }
+        quantity($0, in: numberText as NSString)
       }
-      normalized = normalize(withoutMarkers)
-      negationText = masking(withoutMarkers, ranges: links.map(\.range) + code.map(\.range))
-      negativeSentences = Self.negativeSentences(in: withoutMarkers, detectingIn: negationText)
     }
+  }
 
-    private static func negativeSentences(in text: String, detectingIn detectionText: String) -> [String] {
-      let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
-      let boundaries = sentenceBoundaries.matches(in: detectionText, range: fullRange).map(\.range)
-      var cursor = 0
-      var sentences: [String] = []
-      for boundary in boundaries + [NSRange(location: fullRange.length, length: 0)] {
-        let range = NSRange(location: cursor, length: boundary.location - cursor)
-        if negation.firstMatch(in: detectionText, range: range) != nil {
-          let sentence = normalize((text as NSString).substring(with: range))
-          if !sentence.isEmpty { sentences.append(sentence) }
-        }
-        cursor = NSMaxRange(boundary)
+  // Only canonical spellings that round-trip can be reformatted as digits.
+  // Keep signs, currency, units, decimal precision and ambiguous readings intact.
+  private static let spelledNumbers: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.locale = Locale(identifier: "zh_Hans_CN")
+    formatter.numberStyle = .spellOut
+    return formatter
+  }()
+
+  private static func quantity(_ match: NSTextCheckingResult, in text: NSString) -> String {
+    let chinese = match.range(withName: "chinese")
+    var literal = text.substring(with: match.range)
+    if chinese.location != NSNotFound {
+      let spelling = text.substring(with: chinese)
+      if let value = spelledNumbers.number(from: spelling), spelledNumbers.string(from: value) == spelling {
+        literal = literal.replacingOccurrences(of: spelling, with: value.stringValue)
       }
-      return sentences
     }
-  }
-
-  private static func normalize(_ text: String) -> String {
-    let ignored = CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines)
-    return String(text.unicodeScalars.filter { !ignored.contains($0) }).lowercased()
-  }
-
-  private static func containsInOrder(_ pieces: [String], in text: String) -> Bool {
-    var cursor = text.startIndex
-    for piece in pieces {
-      guard let match = text.range(of: piece, range: cursor..<text.endIndex) else { return false }
-      cursor = match.upperBound
-    }
-    return true
-  }
-
-  private static func preservesCode(_ literals: [Literal], in text: String) -> Bool {
-    var cursor = text.startIndex
-    for literal in literals {
-      var found = false
-      while let match = text.range(of: literal.text, options: .literal, range: cursor..<text.endIndex) {
-        cursor = match.upperBound
-        let prefixIsIdentifier = match.lowerBound > text.startIndex && isIdentifierCharacter(text[text.index(before: match.lowerBound)])
-        let suffixIsIdentifier = match.upperBound < text.endIndex && isIdentifierCharacter(text[match.upperBound])
-        if !literal.needsIdentifierBoundary || (!prefixIsIdentifier && !suffixIsIdentifier) {
-          found = true
-          break
-        }
-      }
-      guard found else { return false }
-    }
-    return true
-  }
-
-  private static func isIdentifierCharacter(_ character: Character) -> Bool {
-    guard let value = character.asciiValue else { return false }
-    return (48...57).contains(value) || (65...90).contains(value) || (97...122).contains(value) || value == 36 || value == 95
+    return literal.filter { !$0.isWhitespace }
   }
 
   private static func masking(_ text: String, ranges: [NSRange]) -> String {
@@ -238,8 +175,4 @@ enum CleanupContentGuard {
   private static let ordinalOrWeekdayCue = try! NSRegularExpression(pattern: #"(?:第|周|星期|礼拜)\s*$"#)
   private static let multiDigitChinese = try! NSRegularExpression(
     pattern: #"^(?:[一二两三四五六七八九壹贰叁肆伍陆柒捌玖][十百千万亿拾佰仟萬億][零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億]*|[十拾][一二两三四五六七八九壹贰叁肆伍陆柒捌玖])$"#)
-  private static let negation = try! NSRegularExpression(
-    pattern: #"[不没无勿]|未(?!来)|(?<![特区类])别|非(?!常)|禁止|\b(?:no|not|never|none|nothing|neither|nor|without|cannot)\b|\b[A-Za-z]+n['’]t\b"#,
-    options: .caseInsensitive)
-  private static let sentenceBoundaries = try! NSRegularExpression(pattern: #"[。！？!?；;\r\n]+|\.(?=\s|$)"#)
 }

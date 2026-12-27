@@ -51,15 +51,14 @@ enum AppBootstrap {
 
   nonisolated static var ttsModelOptions: [TTSModelOption] {
     SpeechSynthesisModelCatalog.supportedModels.map { descriptor in
-      let precision =
+      let displayName =
         switch descriptor.id {
-        case .qwen3TTS06BCustomVoiceInt4: "INT4"
-        case .qwen3TTS06BCustomVoiceInt8: "INT8"
-        case .qwen3TTS06BCustomVoiceBF16: "BF16"
+        case .qwen3TTS06BCustomVoiceInt8: "Qwen3-TTS 0.6B"
+        case .qwen3TTS17BCustomVoiceInt8: "Qwen3-TTS 1.7B"
         }
       return TTSModelOption(
         id: descriptor.id.rawValue,
-        precision: precision,
+        displayName: displayName,
         approximateDownloadByteCount: descriptor.approximateDownloadByteCount,
         isDefault: descriptor.id == SpeechSynthesisModelCatalog.defaultModel.id
       )
@@ -73,8 +72,8 @@ enum AppBootstrap {
         LocalSpeechModelDescriptor(
           id: MLXAudioModelID.qwen3ASR06BInt8.rawValue,
           engine: .mlxAudioSwift,
-          englishName: "Qwen3-ASR · 0.6B · INT8",
-          simplifiedChineseName: "Qwen3-ASR · 0.6B · INT8",
+          englishName: "Qwen3-ASR 0.6B",
+          simplifiedChineseName: "Qwen3-ASR 0.6B",
           englishDetail:
             "Lower-memory Qwen final transcription on Apple Silicon (8 GB minimum, 16 GB recommended) · about 1.01 GB model download · native Swift MLX backend",
           simplifiedChineseDetail:
@@ -94,8 +93,8 @@ enum AppBootstrap {
         LocalSpeechModelDescriptor(
           id: MLXAudioModelID.qwen3ASR17BInt8.rawValue,
           engine: .mlxAudioSwift,
-          englishName: "Qwen3-ASR · 1.7B · INT8",
-          simplifiedChineseName: "Qwen3-ASR · 1.7B · INT8",
+          englishName: "Qwen3-ASR 1.7B",
+          simplifiedChineseName: "Qwen3-ASR 1.7B",
           englishDetail:
             "Higher-capacity Chinese/English final transcription on Apple Silicon (16 GB minimum, 24 GB recommended) · about 2.46 GB model download · native Swift MLX backend",
           simplifiedChineseDetail:
@@ -1600,8 +1599,10 @@ private enum AppContainerFactory {
         stopSettingsReads: {
           await model.iCloudSync?.stop()
           await model.inputMethod?.shutdown()
-          await runtime.contextMemoryController?.shutdown()
+          // Context restoration can be waiting on the initial settings read. Cancel both before draining.
+          async let contextShutdown = runtime.contextMemoryController?.shutdown()
           await model.stopSettingsReadTasksForApplicationShutdown()
+          _ = await contextShutdown
         },
         drainRecordMutations: {
           await model.drainRecordMutationsForApplicationShutdown()
@@ -1764,8 +1765,7 @@ private enum AppModelFactory {
       selectTTSModel: { modelIdentifier in
         _ = providers.ttsModelSelectionSource.selectModel(modelIdentifier)
       },
-      downloadedTTSModelIdentifiers:
-        SpeechSynthesisModelInventory.installedModelIdentifiers(),
+      downloadedTTSModelIdentifiers: { SpeechSynthesisModelInventory.installedModelIdentifiers() },
       validateWakeWordConfiguration: { configuration in
         guard let source = providers.wakeWordTriggerSource else {
           throw WakeWordTriggerSourceError.modelNotInstalled

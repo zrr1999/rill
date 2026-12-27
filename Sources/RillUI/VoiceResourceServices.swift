@@ -4,7 +4,7 @@ import RillCore
 public struct VoiceResourceServices: Sendable {
   let prepareWakeWordModel: @Sendable (@escaping @Sendable (Double) -> Void) async throws -> String
   let selectTTSModel: @Sendable (String) -> Void
-  let downloadedTTSModelIdentifiers: Set<String>
+  let downloadedTTSModelIdentifiers: @Sendable () -> Set<String>
   let validateWakeWordConfiguration: @Sendable (WakeWordConfiguration) async throws -> Void
   let stopSpeechPlayback: @MainActor @Sendable () -> Bool
 
@@ -12,7 +12,7 @@ public struct VoiceResourceServices: Sendable {
     prepareWakeWordModel:
       @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> String,
     selectTTSModel: @escaping @Sendable (String) -> Void,
-    downloadedTTSModelIdentifiers: Set<String>,
+    downloadedTTSModelIdentifiers: @escaping @Sendable () -> Set<String>,
     validateWakeWordConfiguration: @escaping @Sendable (WakeWordConfiguration) async throws -> Void,
     stopSpeechPlayback: @escaping @MainActor @Sendable () -> Bool
   ) {

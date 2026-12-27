@@ -17,9 +17,9 @@ struct CleanupContentGuardTests {
     }
   }
 
-  @Test func longFormRejectsLostNegationAndLiteralChanges() {
+  @Test func longFormRejectsChangedLiterals() {
     let source = "先不要发布。预算500元，调用getUser，参考 https://example.org/a"
-    for (literal, change) in [("不要", ""), ("500", "5000"), ("getUser", "getUsers"), ("/a", "/b")] {
+    for (literal, change) in [("500", "5000"), ("getUser", "getUsers"), ("/a", "/b")] {
       let changed = source.replacingOccurrences(of: literal, with: change)
       #expect(!CleanupContentGuard.accepts(transcript: source, proposed: changed, longForm: true))
     }
@@ -65,7 +65,7 @@ struct CleanupContentGuardTests {
     ("预算人民币500", "预算美元500。"),
     ("延迟-5ms", "延迟5ms。"),
     ("比例5%", "比例5。"),
-    ("预算五百", "预算500。"),
+    ("预算五百", "预算501。"),
     ("版本v1.2.3", "版本v1.2.4。"),
     ("版本v2", "版本v3。"),
     ("买5,卖6", "买6,卖5。"),
@@ -82,21 +82,29 @@ struct CleanupContentGuardTests {
     ("保留`user_id`", "保留`userID`。"),
     ("使用sha256", "使用sha512。"),
     ("运行--dry-run", "运行--force。"),
-    ("不要删除原件，删除副本", "删除原件，不要删除副本。"),
-    ("不能发布", "能发布。"),
-    ("暂时发布", "暂时不发布。"),
-    ("Don't delete it", "Delete it."),
-    ("Do not delete it", "Do not archive it."),
+    ("运行--dry-run", "运行--dry-run-now。"),
+    ("访问 https://example.com/v1", "访问 https://example.com/v1/"),
+    ("检查 requestID", "检查 requestId"),
+    ("检查 requestID", "检查 requestID.value"),
+    ("调用 fooBar 后调用 fooBar", "调用 fooBar"),
+    ("最多五百元", "最多 500 美元"),
+    ("预算五百元", "预算 5000 元"),
     ("预算为1. 版本待定", "预算为2. 版本待定"),
     ("1.2.3版本", "1.2.4版本"),
     ("1. 预算500。\n2. 延迟5ms。", "3. 预算2000。\n4. 延迟5ms。"),
     ("```\n1. 500\n```", "```\n1. 2000\n```"),
   ])
-  func rejectsLiteralOrNegationChanges(_ pair: (String, String)) {
+  func rejectsLiteralChanges(_ pair: (String, String)) {
     #expect(!CleanupContentGuard.accepts(transcript: pair.0, proposed: pair.1))
   }
 
   @Test(arguments: [
+    ("预算五百元", "预算 500 元。"),
+    ("预算500元", "预算五百元。"),
+    ("预算十分有限，先不要发", "预算很有限，先不要发。"),
+    ("暂时不改接囗", "暂时不改接口。"),
+    ("Do not delete it", "Never delete it."),
+    ("不要删原件。先接借口。", "不要删原件，先接接口。"),
     ("温度−5℃", "温度−5 ℃。"),
     ("延迟5 ms", "延迟5ms。"),
     ("内存2 MiB", "内存2MiB。"),
@@ -141,14 +149,5 @@ struct CleanupContentGuardTests {
   ])
   func permitsFormattingAndSpokenIdentifierCorrections(_ pair: (String, String)) {
     #expect(CleanupContentGuard.accepts(transcript: pair.0, proposed: pair.1))
-  }
-
-  @Test(arguments: [
-    ("暂时不改接囗", "暂时不改接口。"),
-    ("Do not delete it", "Never delete it."),
-    ("不要删原件。先接借口。", "不要删原件，先接接口。"),
-  ])
-  func conservativelyRejectsWordEditsInsideNegationSentences(_ pair: (String, String)) {
-    #expect(!CleanupContentGuard.accepts(transcript: pair.0, proposed: pair.1))
   }
 }
