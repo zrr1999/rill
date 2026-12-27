@@ -176,6 +176,42 @@ final class LocalTimelineTests: XCTestCase {
     XCTAssertEqual(events[1].id, "tab")
   }
 
+  private enum Link: CaseIterable { case directory, symbolic, hard }
+
+  func testLinkedPathsAreNeverReadOrRotated() throws {
+    for link in Link.allCases {
+      let files = FileManager.default
+      let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? files.removeItem(at: root) }
+      let other = root.appendingPathComponent("other", isDirectory: true)
+      let original = other.appendingPathComponent("events.jsonl")
+      let content = #"{"v":1,"t":1,"src":"rill","kind":"dictation.started"}"# + "\n"
+      try files.createDirectory(at: other, withIntermediateDirectories: true)
+      try Data(content.utf8).write(to: original)
+      try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: other.path)
+      try files.setAttributes([.posixPermissions: 0o640], ofItemAtPath: original.path)
+
+      let folder = root.appendingPathComponent("LocalTimeline", isDirectory: true)
+      let file = folder.appendingPathComponent("events.jsonl")
+      if link == .directory {
+        try files.createSymbolicLink(at: folder, withDestinationURL: other)
+      } else {
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        if link == .symbolic {
+          try files.createSymbolicLink(at: file, withDestinationURL: original)
+        } else {
+          try files.linkItem(at: original, to: file)
+        }
+      }
+
+      XCTAssertThrowsError(try LocalTimeline.read(from: file), "\(link)")
+      XCTAssertThrowsError(try LocalTimeline.append("new", to: file, limit: 4), "\(link)")
+      XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), content, "\(link)")
+      XCTAssertEqual(try mode(of: original) & 0o777, 0o640, "\(link)")
+      XCTAssertEqual(try mode(of: other) & 0o777, 0o750, "\(link)")
+    }
+  }
+
   func testMissingFileReadsAsEmptyAndPermissionsStayPrivate() throws {
     let missing = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString)

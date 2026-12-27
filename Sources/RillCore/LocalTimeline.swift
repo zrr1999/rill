@@ -111,19 +111,13 @@ public struct LocalTimeline: Sendable {
   /// Appends one line. The file stays at most `limit` bytes by dropping the oldest
   /// complete lines while this write holds an exclusive lock.
   public static func append(_ line: String, to url: URL, limit: Int = maximumFileBytes) throws {
-    let directory = url.deletingLastPathComponent()
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     let text = line.hasSuffix("\n") ? line : line + "\n"
     var payload = Data(text.utf8)
     guard payload.count <= maximumLineBytes + 1 else { throw LocalTimelineError.lineTooLong }
     #if canImport(Darwin)
-      let descriptor = Darwin.open(url.path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
-      guard descriptor >= 0 else { throw LocalTimelineError.unwritable }
-      defer { _ = Darwin.close(descriptor) }
-      _ = fchmod(descriptor, 0o600)
-      guard flock(descriptor, LOCK_EX) == 0 else { throw LocalTimelineError.unwritable }
-      defer { _ = flock(descriptor, LOCK_UN) }
+      guard let file = try lockedFile(at: url, writing: true) else { throw LocalTimelineError.unwritable }
+      defer { try? file.close() }
+      let descriptor = file.fileDescriptor
       let end = lseek(descriptor, 0, SEEK_END)
       guard end >= 0 else { throw LocalTimelineError.unwritable }
       if end > 0 {
@@ -153,6 +147,38 @@ public struct LocalTimeline: Sendable {
   private static let maximumLineBytes = 511  // Excludes the terminating newline.
 
   #if canImport(Darwin)
+    // Rotation truncates its target. Pin the directory and reject links before changing permissions or data.
+    private static func lockedFile(at url: URL, writing: Bool) throws -> FileHandle? {
+      let directory = url.deletingLastPathComponent()
+      let flags = O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC
+      var folder = Darwin.open(directory.path, flags)
+      if folder < 0 && errno == ENOENT {
+        guard writing else { return nil }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        folder = Darwin.open(directory.path, flags)
+      }
+      guard folder >= 0 else { throw LocalTimelineError.unwritable }
+      defer { _ = Darwin.close(folder) }
+      var info = stat()
+      guard fstat(folder, &info) == 0, info.st_uid == geteuid() else { throw LocalTimelineError.unwritable }
+      if writing && info.st_mode & 0o7777 != 0o700 {
+        guard fchmod(folder, 0o700) == 0 else { throw LocalTimelineError.unwritable }
+      }
+
+      let access = writing ? O_RDWR | O_CREAT | O_APPEND : O_RDONLY
+      let fd = Darwin.openat(folder, url.lastPathComponent, access | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+      if fd < 0 && !writing && errno == ENOENT { return nil }
+      guard fd >= 0 else { throw LocalTimelineError.unwritable }
+      let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+        flock(fd, writing ? LOCK_EX : LOCK_SH) == 0
+      else { throw LocalTimelineError.unwritable }
+      if writing && info.st_mode & 0o7777 != 0o600 {
+        guard fchmod(fd, 0o600) == 0 else { throw LocalTimelineError.unwritable }
+      }
+      return file
+    }
+
     private static func trimOldest(_ descriptor: Int32, size: Int, limit: Int) throws {
       // Include the preceding byte so a line that fits exactly is retained.
       let count = max(0, limit) + 1
@@ -178,18 +204,17 @@ public struct LocalTimeline: Sendable {
   /// Read under the same lock as append so rotation never exposes the truncate/rewrite gap.
   /// Close the file before parsing to release the shared lock promptly.
   private static func snapshot(from url: URL) throws -> Data {
-    let file: FileHandle
-    do {
-      file = try FileHandle(forReadingFrom: url)
-    } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
-      return Data()
-    }
-    defer { try? file.close() }
     #if canImport(Darwin)
-      guard flock(file.fileDescriptor, LOCK_SH) == 0 else {
-        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      guard let file = try lockedFile(at: url, writing: false) else { return Data() }
+    #else
+      let file: FileHandle
+      do {
+        file = try FileHandle(forReadingFrom: url)
+      } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+        return Data()
       }
     #endif
+    defer { try? file.close() }
     return try file.readToEnd() ?? Data()
   }
 
