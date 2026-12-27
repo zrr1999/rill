@@ -80,10 +80,13 @@ public enum MenuBarSystemSymbolPolicy {
 public enum MenuBarVoiceSetupStatus: Sendable, Equatable {
   case loading
   case incomplete
+  case disabled
   case ready
 
   init(readiness: VoiceSetupReadiness) {
-    if readiness.isComplete {
+    if readiness.provider == .localDisabled {
+      self = .disabled
+    } else if readiness.isComplete {
       self = .ready
     } else if readiness.globalInput == .checking
       || readiness.provider == .loading
@@ -165,6 +168,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return L10n.string(.menuStatusSetupLoading, language: language)
+    case .disabled:
+      return L10n.text(.voiceSetupLocalDisabled, language: language)
     case .incomplete:
       return L10n.string(.menuStatusFinishSetup, language: language)
     case .ready:
@@ -186,6 +191,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return L10n.string(.menuStatusSetupLoadingDetail, language: language)
+    case .disabled:
+      return nil
     case .incomplete:
       return L10n.string(.menuStatusFinishSetupDetail, language: language)
     case .ready:
@@ -210,6 +217,8 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
     switch voiceSetupStatus {
     case .loading:
       return RillSystemSymbol.hourglassCircle.rawValue
+    case .disabled:
+      return RillSystemSymbol.pauseCircleFill.rawValue
     case .incomplete:
       return RillSystemSymbol.exclamationmarkCircleFill.rawValue
     case .ready:
@@ -326,6 +335,7 @@ public struct MenuBarOperationPanelState: Sendable, Equatable {
 }
 
 public struct MenuBarStatusView: View {
+  @Environment(UpdateSettings.self) private var updates: UpdateSettings?
   @Bindable private var model: AppModel
   private let openMainWindow: () -> Void
   private let openAbout: () -> Void
@@ -345,30 +355,17 @@ public struct MenuBarStatusView: View {
 
   public var body: some View {
     Group {
-      statusHeader
-
       if !model.isApplicationShuttingDown {
-        Divider()
-
         Button {
-          model.launcher.showPanel?()
+          openMainWindow()
         } label: {
           Label(
-            L10n.launcher(.menu, language: model.settings.language),
-            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+            L10n.string(.menuOpenMainWindow, language: model.settings.language),
+            systemImage: RillSystemSymbol.macwindow.rawValue
           )
         }
-        .accessibilityIdentifier("menu.open-launcher")
-
-        Button {
-          model.recordWorkspace.buffers.openEditorAction()
-        } label: {
-          Label(
-            L10n.string(.menuOpenDrafts, language: model.settings.language),
-            systemImage: RillSystemSymbol.squareAndPencil.rawValue
-          )
-        }
-        .accessibilityIdentifier("menu.open-drafts")
+        .keyboardShortcut("o", modifiers: [.command, .shift])
+        .accessibilityIdentifier("menu.open-main-window")
 
         Button {
           model.selectSidebarSection(.records)
@@ -393,6 +390,32 @@ public struct MenuBarStatusView: View {
         }
         .accessibilityIdentifier("menu.open-activity")
 
+        Button {
+          model.launcher.showPanel?()
+        } label: {
+          Label(
+            L10n.launcher(.menu, language: model.settings.language),
+            systemImage: RillSystemSymbol.magnifyingglass.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-launcher")
+
+        Button {
+          model.recordWorkspace.buffers.openEditorAction()
+        } label: {
+          Label(
+            L10n.string(.menuOpenDrafts, language: model.settings.language),
+            systemImage: RillSystemSymbol.squareAndPencil.rawValue
+          )
+        }
+        .accessibilityIdentifier("menu.open-drafts")
+
+        Divider()
+      }
+
+      statusHeader
+
+      if !model.isApplicationShuttingDown {
         Divider()
 
         Button {
@@ -440,16 +463,6 @@ public struct MenuBarStatusView: View {
         Divider()
 
         Button {
-          openMainWindow()
-        } label: {
-          Label(
-            L10n.string(.menuOpenMainWindow, language: model.settings.language),
-            systemImage: RillSystemSymbol.macwindow.rawValue
-          )
-        }
-        .keyboardShortcut("o", modifiers: [.command, .shift])
-
-        Button {
           model.presentSettings()
           openMainWindow()
         } label: {
@@ -457,6 +470,8 @@ public struct MenuBarStatusView: View {
         }
         .keyboardShortcut(",", modifiers: .command)
         .accessibilityIdentifier("menu.open-settings")
+
+        CheckForUpdatesButton(updates: updates, language: model.settings.language)
 
         Button {
           openAbout()
@@ -498,7 +513,7 @@ public struct MenuBarStatusView: View {
         Label(panelState.statusTitle, systemImage: panelState.statusSystemImage)
       }
       .accessibilityIdentifier("menu.status.open-activity")
-    } else if panelState.voiceSetupStatus == .ready || model.voice.isRunning {
+    } else if panelState.voiceSetupStatus == .ready || panelState.voiceSetupStatus == .disabled || model.voice.isRunning {
       Label(panelState.statusTitle, systemImage: panelState.statusSystemImage)
         .accessibilityIdentifier("menu.status.summary")
     } else {

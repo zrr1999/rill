@@ -143,7 +143,7 @@ extension AppModel {
       physicalMemoryByteCount: UInt64(max(localSpeechPhysicalMemoryGiB, 0))
         * 1_073_741_824
     )
-    if budget.requiresConfirmation,
+    if resident, budget.requiresConfirmation,
       self.settings.residentSpeechBudgetConfirmation != budget.confirmationFingerprint
     {
       self.voice.pendingResidentSpeechModelIDs = proposed

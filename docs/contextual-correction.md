@@ -6,11 +6,11 @@ The recognized transcript is the sole content source. References can resolve cle
 
 Contextual correction and rewrites with `preserve_content = true` ask the model to preserve negation scope, conditions, quantities, units, versions, URLs, code and command-line arguments. With `preserve_content = true`, passages of at least 80 non-whitespace characters also receive instructions to remove empty transitions, combine restarts, split sentences and group topics.
 
-Rill accepts the completed, nonempty text without comparing it to the input. This lets the editor remove repetition inside a negative sentence or correct a misheard word. A mistaken change to a fact or identifier can also reach the output. The [evaluation suites](../Evals/README.md) check the model's work separately.
+Rill compares detected HTTP(S) links, code and quantities against the transcript sent to the model, including when a reference suggests another value. Explicit identifiers, quoted code and command flags must survive in order. Spoken names can become identifiers. Spacing around units and unambiguous Chinese number formatting can change. The model handles wording, including edits within negative sentences. The [evaluation suites](../Evals/README.md) assess meaning separately.
 
 The rewrite deadline is five seconds through 500 characters. Longer cleanup allows one second per 100 input characters, capped at 15 seconds. This changes the timeout only. There is no second request or retry.
 
-With the built-in cleanup failure policy, a recoverable request failure, empty or malformed response, or incomplete generation preserves the text immediately before the rewrite. The executor records a skipped step and a fallback, omits a successful model trace and delivers once. Cancellation, revoked authorization, authentication errors and explicit provider refusals still stop delivery.
+With the built-in cleanup failure policy, a detected change to a protected value, a recoverable request failure, an empty or malformed response, or incomplete generation preserves the text immediately before the rewrite. The executor records a skipped step and a fallback, omits a successful model trace and delivers once. Cancellation, revoked authorization, authentication errors and explicit provider refusals still stop delivery.
 
 ## Vocabulary references
 

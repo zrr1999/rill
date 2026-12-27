@@ -671,7 +671,8 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
       request.referenceImage = ContextProviderIdentity.supportsImages(settings) ? correction.referenceImage : nil
       request.referenceData = try ContextCorrectionPrompts.referenceData(correction)
     }
-    if isRewrite, step.preservesContent || correction != nil {
+    let protectsCleanup = isRewrite && (step.preservesContent || correction != nil)
+    if protectsCleanup {
       if longForm {
         request.instructions += "\n\n" + Self.longFormCleanup
       }
@@ -698,6 +699,7 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
     startedEvent.metadata["provider.segment_count"] = segmentCount.map(String.init)
     await diagnosticReporter(startedEvent)
 
+    var contentRejected = false
     do {
       let response = try await createResponse(
         request: request, apiKey: apiKey, usesRewriteBudget: isRewrite, authorization: correction?.authorization
@@ -706,6 +708,10 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
       _ = try await authorizedSettings(context: context)
       try ContextProviderIdentity.validate(correction?.authorization, settings: settings)
       let output = try Self.acceptedOutput(from: response)
+      if protectsCleanup, !CleanupContentGuard.accepts(transcript: input, proposed: output, longForm: longForm) {
+        contentRejected = true
+        throw OpenAITextRewriteError.invalidResponse
+      }
       await diagnosticReporter(
         diagnosticEvent(
           runID: context.runID,
@@ -740,7 +746,7 @@ public struct OpenAITextRewriteTransformer: TracedTextTransformer {
           runID: context.runID,
           event: .providerOpenaiRewriteFailed,
           level: .error,
-          outcome: mapped.diagnosticOutcome,
+          outcome: contentRejected ? "content-rejected" : mapped.diagnosticOutcome,
           duration: startedAt.duration(to: .now),
           httpStatusCode: httpStatusCode
         )

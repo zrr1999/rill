@@ -85,9 +85,9 @@ struct CleanupProtectionProviderTests {
   }
 
   @Test(arguments: [false, true], ["gpt-5.6-luna", LLMTextProcessing.deepSeekModel])
-  func completedCleanupIsNotVetoedByLiteralDifferences(contextual: Bool, model: String) async throws {
+  func completedCleanupKeepsTheSameValuesDespiteFormatting(contextual: Bool, model: String) async throws {
     let transcript = "预算五百元，请查看 https://example.com/v1 并检查 requestID"
-    let output = "预算 500 元，请查看 https://example.com/v1/ 并检查 requestId。"
+    let output = "预算 500 元，请查看 https://example.com/v1 并检查 requestID。"
     let client = CleanupProtectionClient(output: output)
     let settings = OpenAISettings(
       apiKey: "synthetic-test-key", baseURL: model.hasPrefix("deepseek") ? LLMTextProcessing.deepSeekBaseURL : OpenAISettings.defaultBaseURL, model: model)
@@ -105,6 +105,29 @@ struct CleanupProtectionProviderTests {
     #expect(result.trace.systemPrompt.contains(OpenAITextRewriteTransformer.cleanupFidelity))
     #expect(await client.inputs == [transcript])
     await transformer.shutdown()
+  }
+
+  @Test(arguments: [false, true], ["gpt-5.6-luna", LLMTextProcessing.deepSeekModel])
+  func cleanupChecksTheActualRequestEvenWhenAReferenceSuggestsDifferentCode(contextual: Bool, model: String) async throws {
+    let transcript = "预算500元，请查看 https://example.com/v1 并检查 requestID"
+    let settings = OpenAISettings(
+      apiKey: "synthetic-test-key", baseURL: model.hasPrefix("deepseek") ? LLMTextProcessing.deepSeekBaseURL : OpenAISettings.defaultBaseURL, model: model)
+    var context = context(try cleanupWorkflow())
+    if contextual {
+      context.correctionRequest = .init(
+        transcript: transcript, imageSummary: .init(terms: ["requestId"], observations: []),
+        authorization: .init(providerFingerprint: ContextProviderIdentity.fingerprint(settings)))
+    }
+    for (original, changed) in [("500", "5000"), ("/v1", "/v1/"), ("requestID", "requestId")] {
+      let output = transcript.replacingOccurrences(of: original, with: changed)
+      let client = CleanupProtectionClient(output: output)
+      let transformer = OpenAITextRewriteTransformer(settingsProvider: { _ in settings }, clientFactory: { client })
+      await #expect(throws: OpenAITextRewriteError.invalidResponse) {
+        _ = try await transformer.transformWithTrace(text: contextual ? output : transcript, step: cleanupStep, context: context)
+      }
+      #expect(await client.inputs == [transcript])
+      await transformer.shutdown()
+    }
   }
 
   @Test(arguments: [false, true])

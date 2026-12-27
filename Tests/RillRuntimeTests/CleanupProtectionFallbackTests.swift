@@ -71,6 +71,7 @@ struct CleanupProtectionFallbackTests {
 
 enum CleanupReply: String, CaseIterable, Sendable {
   case completed
+  case changedQuantity = "content-rejected"
   case empty = "invalid-response"
   case incomplete
   case timeout = "timed-out"
@@ -93,6 +94,8 @@ private actor CleanupClient: OpenAIResponsesServing {
     switch reply {
     case .completed:
       return .init(status: .completed, outputText: "预算 500 元。", containsRefusal: false, httpStatusCode: 200)
+    case .changedQuantity:
+      return .init(status: .completed, outputText: "预算两千元。", containsRefusal: false, httpStatusCode: 200)
     case .empty:
       return .init(status: .completed, outputText: " \n ", containsRefusal: false, httpStatusCode: 200)
     case .incomplete:
