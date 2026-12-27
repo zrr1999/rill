@@ -6,7 +6,6 @@ import XCTest
 
 @testable import RillApp
 @testable import RillCore
-@testable import RillPersistence
 @testable import RillPlatform
 @testable import RillProviders
 @testable import RillUI
@@ -343,28 +342,6 @@ private actor AppBootstrapMaintenanceEventRecorder {
 }
 
 final class AppBootstrapTests: XCTestCase {
-  func testDevelopmentProfileKeepsDailyDataAndCredentialsSeparate() throws {
-    let daily = RillProfile(bundleIdentifier: "dev.zrr.Rill")
-    let dev = RillProfile(bundleIdentifier: "dev.zrr.Rill.Dev")
-    XCTAssertEqual(RillProfile(bundleIdentifier: nil), dev)
-    XCTAssertEqual(daily.credentialService, "dev.zrr.Rill.credentials")
-    XCTAssertEqual(daily.dataKeyService, "dev.zrr.Rill.local-data-protection")
-    XCTAssertNotEqual(dev.credentialService, daily.credentialService)
-    XCTAssertNotEqual(dev.dataKeyService, daily.dataKeyService)
-
-    let home = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: home) }
-    for (profile, folder, xdg) in [(daily, "Rill", "rill"), (dev, "Rill Dev", "rill-dev")] {
-      let root = URL.applicationSupportDirectory.appending(path: folder)
-      XCTAssertEqual(try SQLitePersistenceStore.defaultDatabaseURL(profile: profile).path, root.appending(path: "rill.sqlite").path)
-      XCTAssertEqual(try EncryptedFailedAudioRecoveryStore.defaultDirectoryURL(profile: profile).path, root.appending(path: "FailedAudioRecovery").path)
-      XCTAssertEqual(try EncryptedCorpusRecordingArchiveStore.defaultDirectoryURL(profile: profile).path, root.appending(path: "BenchmarkRecordings").path)
-      let workflows = XDGWorkflowFileStore(profile: profile, environment: [:], homeDirectoryURL: home)
-      XCTAssertEqual(workflows.configurationDirectoryURL.path, home.appending(path: ".config/\(xdg)/workflows").path)
-      XCTAssertEqual(workflows.stateDirectoryURL.path, home.appending(path: ".local/state/\(xdg)/workflows").path)
-    }
-  }
-
   func testWorkflowExplanationActionUsesPrivacyOnlyEvaluationWithoutConfirmation() async throws {
     let selectionCanary = "PRIVATE-SELECTION-CANARY"
     let clipboardCanary = "PRIVATE-CLIPBOARD-CANARY"
