@@ -35,13 +35,14 @@ mise run test
 
 ## 本地 App 与发布
 
-构建可执行文件后，还需装配 App 才能验证权限声明和系统集成。完成验证后，使用本机可用的开发签名身份进行本地安装：
+日常安装使用与发布版同一团队的 Developer ID Application 签名。预检通过后再安装：
 
 ```bash
-SIGN_IDENTITY="Apple Development" bash scripts/release.sh --install
+mise exec -- bash scripts/release.sh --install --validate-config
+mise exec -- bash scripts/release.sh --install
 ```
 
-省略 `--install` 可在 `.artifacts/release/` 生成本地产物。正式发布的版本标签、签名、公证和验收由维护者按 [发布步骤](docs/releasing.md)执行。
+只有 Apple Development 证书时，用 `mise exec -- bash scripts/release.sh --dev` 生成独立的开发版。详见[本地安装与调试](docs/development.md#本地安装与调试)和[正式发布步骤](docs/releasing.md)。
 
 ## 文档归属
 

@@ -126,6 +126,24 @@ final class RillTemporaryFileJanitorTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: activeRecognitionWorkURL.path))
   }
 
+  func testStartupAndRecoveryClearLeaveOtherProfileAudioUntouched() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let old = cutoff.addingTimeInterval(-RillTemporaryFileJanitor.defaultMinimumAge - 1)
+    for (profile, other) in [(RillProfile.daily, RillProfile.development), (.development, .daily)] {
+      let janitor = RillTemporaryFileJanitor(profile: profile, temporaryDirectory: directory)
+      for owner in [profile, other] {
+        try createFile(named: owner.recoveryPrefix + "retry.wav", in: directory, modifiedAt: old)
+        try createFile(named: owner.recognitionPrefix + "session.wav", in: directory, modifiedAt: old)
+      }
+      XCTAssertEqual(janitor.cleanupRecoveryArtifacts().removedCount, 1)
+      XCTAssertEqual(janitor.cleanupStartupOrphans(now: cutoff).removedCount, 1)
+      XCTAssertEqual(
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(),
+        [other.recoveryPrefix + "retry.wav", other.recognitionPrefix + "session.wav"].sorted())
+    }
+  }
+
   func testCleanupPreservesUnknownAndIncompleteNames() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

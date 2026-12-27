@@ -6,7 +6,8 @@
 # 用法:
 #   ./scripts/release.sh                  # 构建 + 签名 + DMG
 #   ./scripts/release.sh --notarize       # 构建 + 签名 + 公证 + DMG
-#   ./scripts/release.sh --install        # 增量构建 + 安装到 /Applications
+#   ./scripts/release.sh --install        # Developer ID 日常安装到 /Applications
+#   ./scripts/release.sh --dev            # 生成独立的 Rill Dev.app
 #   ./scripts/release.sh --validate-config # 仅验证发布签名配置
 #   RELEASE_OUTPUT_DIR=/tmp/rill-release ./scripts/release.sh # 输出到仓库外目录
 #
@@ -81,19 +82,9 @@ if [[ "${1-}" == "github" ]]; then
 fi
 
 # ─── 配置 ────────────────────────────────────────────────────────
-APP_NAME="Rill"
-BUNDLE_ID="dev.zrr.Rill"
 SPEECH_WORKER_NAME="RillSpeechWorker"
-SPEECH_WORKER_IDENTIFIER="dev.zrr.Rill.SpeechWorker"
 MLX_RESOURCE_BUNDLE_NAME="mlx-swift_Cmlx.bundle"
 
-# 签名身份（Developer ID Application 用于分发，Apple Development 用于本地）
-SIGN_IDENTITY_WAS_SET=false
-if [[ "${SIGN_IDENTITY+x}" == "x" ]]; then
-  SIGN_IDENTITY_WAS_SET=true
-else
-  SIGN_IDENTITY="Developer ID Application"
-fi
 # notarytool keychain profile 名称
 NOTARY_PROFILE="${NOTARY_PROFILE-Rill}"
 NOTARY_KEYCHAIN="${NOTARY_KEYCHAIN-}"
@@ -119,6 +110,7 @@ INSTALL_TRANSACTION_NEW_IDENTITY=""
 # ─── 参数解析 ────────────────────────────────────────────────────
 DO_NOTARIZE=false
 DO_INSTALL=false
+DO_DEV=false
 DO_VALIDATE_CONFIG=false
 VALIDATED_RELEASE_TAG=""
 VALIDATED_RELEASE_COMMIT=""
@@ -140,11 +132,14 @@ for arg in "$@"; do
   case "$arg" in
   --notarize) DO_NOTARIZE=true ;;
   --install) DO_INSTALL=true ;;
+  --dev) DO_DEV=true ;;
   --validate-config) DO_VALIDATE_CONFIG=true ;;
   --help | -h)
     echo "用法: $0 [--notarize] [--install] [--validate-config]"
+    echo "      $0 --dev [--validate-config]"
     echo "  --notarize   签名后提交 Apple 公证（需要 Developer ID Application 证书）"
-    echo "  --install    构建后安装到 /Applications"
+    echo "  --install    使用 Developer ID Application 安装到 /Applications/Rill.app"
+    echo "  --dev        使用 Apple Development 生成独立的 Rill Dev.app，不安装、不公证"
     echo "  --validate-config  仅验证签名身份和公证参数，不构建、不签名"
     echo "  RELEASE_OUTPUT_DIR  可选输出目录；默认 .artifacts/release"
     exit 0
@@ -155,6 +150,21 @@ for arg in "$@"; do
     ;;
   esac
 done
+
+if $DO_DEV; then
+  if $DO_INSTALL || $DO_NOTARIZE; then
+    error "--dev 不能和 --install 或 --notarize 同时使用"
+  fi
+  APP_NAME="Rill Dev"
+  BUNDLE_ID="dev.zrr.Rill.Dev"
+  SIGNING_FAMILY="Apple Development"
+else
+  APP_NAME="Rill"
+  BUNDLE_ID="dev.zrr.Rill"
+  SIGNING_FAMILY="Developer ID Application"
+fi
+SPEECH_WORKER_IDENTIFIER="$BUNDLE_ID.SpeechWorker"
+SIGN_IDENTITY="${SIGN_IDENTITY-$SIGNING_FAMILY}"
 
 # ─── 辅助函数 ────────────────────────────────────────────────────
 validate_project_worktree_alignment() {
@@ -475,6 +485,19 @@ rollback_install_transaction_if_needed() {
     return 1
     ;;
   esac
+}
+
+# macOS evaluates the new binary against the previous designated requirement
+# when reusing privacy grants. Allow the one-time migration from a development build.
+verify_daily_replacement() {
+  local installed="$1" candidate="$2" details requirement
+  [[ -d "$installed" ]] || return 0
+  details="$(codesign -d -r- --verbose=2 "$installed" 2>&1)" || error "无法读取已安装 Rill 的签名"
+  [[ "$(signature_detail_value "$details" Authority)" == "Developer ID Application: "* ]] || return 0
+  requirement="$(sed -n 's/^designated => //p' <<<"$details")"
+  [[ -n "$requirement" ]] || error "无法读取已安装 Rill 的签名要求"
+  codesign --verify --strict -R="$requirement" "$candidate" \
+    || error "新版本不符合已安装 Rill 的签名要求。请使用同一团队的 Developer ID Application 证书"
 }
 
 verify_install_candidate() {
@@ -868,7 +891,7 @@ resolve_build_identity() {
     fi
   done <<<"$pointed_tags"
 
-  if [[ "${#release_tags[@]}" -eq 1 && "$RESOLVED_SOURCE_DIRTY" == "false" ]]; then
+  if ! $DO_DEV && [[ "${#release_tags[@]}" -eq 1 && "$RESOLVED_SOURCE_DIRTY" == "false" ]]; then
     RESOLVED_APP_VERSION="${release_tags[0]#v}"
     RESOLVED_BUILD_KIND="tagged"
     RESOLVED_VERSION_LABEL="$RESOLVED_APP_VERSION"
@@ -877,7 +900,8 @@ resolve_build_identity() {
 
   short_revision="${RESOLVED_SOURCE_REVISION:0:12}"
   RESOLVED_APP_VERSION="0.0.0"
-  RESOLVED_BUILD_KIND="development"
+  RESOLVED_BUILD_KIND="local"
+  if $DO_DEV; then RESOLVED_BUILD_KIND="development"; fi
   RESOLVED_VERSION_LABEL="0.0.0-dev+$short_revision"
   if [[ "$RESOLVED_SOURCE_DIRTY" == "true" ]]; then
     RESOLVED_VERSION_LABEL+=".dirty"
@@ -984,20 +1008,11 @@ select_unique_signing_identity() {
   RESOLVED_SIGN_IDENTITY="$RESOLVED_SIGN_IDENTITY_HASH"
 }
 
-is_developer_id_application_identity() {
-  [[ "$1" == "Developer ID Application: "* ]]
-}
-
 resolve_icloud_signing() {
   ICLOUD_PROFILE="${RILL_ICLOUD_PROVISIONING_PROFILE-}"
-  ICLOUD_ENVIRONMENT=Development
-  if is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
-    ICLOUD_ENVIRONMENT=Production
-  elif [[ "$RESOLVED_SIGN_IDENTITY_NAME" == "Apple Development: "* && -z "${RILL_ICLOUD_PROVISIONING_PROFILE+x}" ]]; then
-    ICLOUD_PROFILE="$(git -C "$PROJECT_DIR" config --local --path --default '' --get rill.icloudProductionProfile)"
-    ICLOUD_ENVIRONMENT=Production
+  if $DO_DEV && [[ -n "$ICLOUD_PROFILE" ]]; then
+    error "--dev 不使用 Rill 的 iCloud 描述文件，请取消设置 RILL_ICLOUD_PROVISIONING_PROFILE"
   fi
-
   if [[ -z "$ICLOUD_PROFILE" ]]; then
     info "未配置 iCloud 描述文件，此构建仅提供本地功能"
     return
@@ -1006,12 +1021,10 @@ resolve_icloud_signing() {
     ICLOUD_PROFILE="$PROJECT_DIR/$ICLOUD_PROFILE"
   fi
   [[ -f "$ICLOUD_PROFILE" && -r "$ICLOUD_PROFILE" ]] || error "无法读取 iCloud 描述文件：$ICLOUD_PROFILE"
-  info "CloudKit 环境: $ICLOUD_ENVIRONMENT"
+  info "CloudKit 环境: Production"
 }
 
 validate_release_configuration() {
-  local requested_identity="$SIGN_IDENTITY"
-
   if [[ -n "${RILL_RELEASE_SOURCE_SNAPSHOT-}" ||
     -n "${RILL_RELEASE_SOURCE_COMMIT-}" ]]; then
     error "RILL_RELEASE_SOURCE_SNAPSHOT/COMMIT 是保留的内部变量，不能由调用方设置"
@@ -1025,14 +1038,14 @@ validate_release_configuration() {
   fi
   RELEASE_OUTPUT_DIR="$(resolve_release_output_location "$RELEASE_OUTPUT_DIR")"
   case "$RELEASE_OUTPUT_DIR" in
-  "/Applications" | "/Applications/$APP_NAME.app" | "/Applications/$APP_NAME.app/"*)
-    error "RELEASE_OUTPUT_DIR 不能与安装目标 /Applications/$APP_NAME.app 重合"
+  "/Applications" | "/Applications/Rill.app" | "/Applications/Rill.app/"*)
+    error "RELEASE_OUTPUT_DIR 不能与安装目标 /Applications/Rill.app 重合"
     ;;
   esac
-  if $SIGN_IDENTITY_WAS_SET && [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  if [[ -z "$SIGN_IDENTITY" ]]; then
     error "SIGN_IDENTITY 不能为空"
   fi
-  if [[ "$requested_identity" == *$'\n'* || "$requested_identity" == *$'\r'* ]]; then
+  if [[ "$SIGN_IDENTITY" == *$'\n'* || "$SIGN_IDENTITY" == *$'\r'* ]]; then
     error "SIGN_IDENTITY 不能包含换行符"
   fi
   if $DO_NOTARIZE; then
@@ -1048,23 +1061,11 @@ validate_release_configuration() {
   fi
 
   load_code_signing_identities
-  if ! select_unique_signing_identity "$requested_identity"; then
-    if $DO_NOTARIZE; then
-      error "公证发布需要可用的 Developer ID Application 身份；未找到 '$requested_identity'"
-    fi
-    if $SIGN_IDENTITY_WAS_SET; then
-      error "未找到指定的签名身份 '$requested_identity'"
-    fi
-
-    info "未找到默认 Developer ID Application 身份，尝试本地 Apple Development 身份..."
-    if ! select_unique_signing_identity "Apple Development"; then
-      error "未找到可用的 Developer ID Application 或 Apple Development 签名身份"
-    fi
-    info "⚠ 使用 $RESOLVED_SIGN_IDENTITY_NAME 签名（仅适用于本地构建，不支持公证）"
+  if ! select_unique_signing_identity "$SIGN_IDENTITY"; then
+    error "未找到可用的签名身份 '$SIGN_IDENTITY'。$APP_NAME 需要 $SIGNING_FAMILY 证书及私钥"
   fi
-
-  if $DO_NOTARIZE && ! is_developer_id_application_identity "$RESOLVED_SIGN_IDENTITY_NAME"; then
-    error "公证发布只能使用 Developer ID Application；当前身份为 '$RESOLVED_SIGN_IDENTITY_NAME'"
+  if [[ "$RESOLVED_SIGN_IDENTITY_NAME" != "$SIGNING_FAMILY: "* ]]; then
+    error "$APP_NAME 需要 $SIGNING_FAMILY 签名，当前身份为 '$RESOLVED_SIGN_IDENTITY_NAME'"
   fi
   resolve_icloud_signing
 
@@ -1078,7 +1079,7 @@ validate_release_configuration() {
     require_command stat
     require_command xcrun
     xcrun --find clang >/dev/null 2>&1 || error "当前 Xcode toolchain 不包含 clang"
-  else
+  elif ! $DO_DEV; then
     require_command hdiutil
   fi
   if $DO_NOTARIZE; then
@@ -1143,7 +1144,7 @@ require_signature_identity() {
     | grep -Eq '^CodeDirectory .*flags=.*\([^)]*runtime[^)]*\)'; then
     error "${subject}签名未启用 hardened runtime"
   fi
-  if $DO_NOTARIZE; then
+  if ! $DO_DEV; then
     if ! printf '%s\n' "$signature_details" \
       | grep -Fxq 'Authority=Developer ID Certification Authority'; then
       if [[ -n "$subject" ]]; then
@@ -1547,7 +1548,7 @@ if [[ -n "$ICLOUD_PROFILE" ]]; then
   codesign --display --extract-certificates="$RELEASE_TEMP_DIR/icloud-signer-" "$SPEECH_WORKER_EXECUTABLE"
   uv run --no-build --script "$SCRIPT_DIR/configure_icloud_signing.py" \
     "$RELEASE_TEMP_DIR/icloud-profile.plist" "$ENTITLEMENTS" "$BUNDLE_ID" \
-    "$RELEASE_TEMP_DIR/icloud-signer-0" "$ICLOUD_ENVIRONMENT"
+    "$RELEASE_TEMP_DIR/icloud-signer-0" Production
 fi
 
 bash "$SCRIPT_DIR/sign_sparkle.sh" "$APP_BUNDLE" "$RESOLVED_SIGN_IDENTITY"
@@ -1582,8 +1583,12 @@ if $DO_NOTARIZE && $DO_INSTALL; then
 fi
 
 # ─── 步骤 4: 安装 或打包最终 DMG ─────────────────────────────────
-if $DO_INSTALL; then
+if $DO_DEV; then
   publish_staged_app
+  info "开发版已生成: $APP_BUNDLE"
+elif $DO_INSTALL; then
+  publish_staged_app
+  verify_daily_replacement "/Applications/$APP_NAME.app" "$APP_BUNDLE"
   quit_running_rill_if_needed
   info "安装到 /Applications..."
   install_verified_app "$APP_BUNDLE" "/Applications/$APP_NAME.app"

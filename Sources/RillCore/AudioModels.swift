@@ -31,7 +31,7 @@ public enum CapturedAudioFileOwnership: String, Codable, Sendable, Equatable {
 /// Names isolated recognition payloads so startup cleanup can distinguish a
 /// previous process's crash residue from work owned by the current process.
 public enum RecognitionTemporaryAudioNamespace {
-  public static let filenamePrefix = "rill-recognition-"
+  public static let filenamePrefix = RillProfile.current.recognitionPrefix
   public static let currentProcessFilenamePrefix =
     filenamePrefix + UUID().uuidString.lowercased() + "-"
 }

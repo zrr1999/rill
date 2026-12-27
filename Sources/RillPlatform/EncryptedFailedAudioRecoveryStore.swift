@@ -136,7 +136,7 @@ public actor EncryptedFailedAudioRecoveryStore: FailedAudioRecoveryStore {
   }
 
   public static func defaultDirectoryURL(
-    fileManager: FileManager = .default
+    profile: RillProfile = .daily, fileManager: FileManager = .default
   ) throws -> URL {
     guard
       let appSupportURL = fileManager.urls(
@@ -148,7 +148,7 @@ public actor EncryptedFailedAudioRecoveryStore: FailedAudioRecoveryStore {
     }
     return
       appSupportURL
-      .appendingPathComponent("Rill", isDirectory: true)
+      .appendingPathComponent(profile.supportDirectoryName, isDirectory: true)
       .appendingPathComponent("FailedAudioRecovery", isDirectory: true)
   }
 
@@ -540,7 +540,7 @@ public actor EncryptedFailedAudioRecoveryStore: FailedAudioRecoveryStore {
       }
 
       let materializedURL = fileManager.temporaryDirectory
-        .appendingPathComponent("rill-recovery-\(UUID().uuidString).wav")
+        .appendingPathComponent("\(RillProfile.current.recoveryPrefix)\(UUID().uuidString).wav")
       temporaryURL = materializedURL
       try writeDecryptedTemporary(plaintext, to: materializedURL)
       return try CapturedAudio(
