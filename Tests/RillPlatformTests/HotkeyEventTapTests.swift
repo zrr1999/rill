@@ -39,6 +39,31 @@ struct HotkeyGestureStateTests {
 }
 
 final class HotkeyEventTapTests: XCTestCase {
+  func testScreenshotIsIndependentOfClipboardCaptureAndConsumesOnlyTheRecordedChord() async throws {
+    let tap = HotkeyEventTap()
+    tap.setRecordPanelShortcutEnabled(false)
+    var events = tap.stream().makeAsyncIterator()
+    let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true))
+    event.flags = [.maskAlternate, .maskCommand]
+    XCTAssertNotNil(tap.testingHandle(type: .keyDown, event: event))
+    tap.setScreenshotShortcut(KeyboardShortcut(keyCode: 1, modifiers: [.option, .command]))
+    let lease = tap.beginRecordPanelShortcutRecording()
+    XCTAssertNotNil(tap.testingHandle(type: .keyDown, event: event))
+    tap.endRecordPanelShortcutRecording(lease)
+    XCTAssertNil(tap.testingHandle(type: .keyDown, event: event))
+    XCTAssertNil(tap.testingHandle(type: .keyDown, event: event))
+    event.flags = []
+    XCTAssertNil(tap.testingHandle(type: .keyUp, event: event))
+    tap.testingEmit(.recordPanelRequested)
+    let first = await events.next()
+    let next = await events.next()
+    XCTAssertEqual(first, .screenshotRequested)
+    XCTAssertEqual(next, .recordPanelRequested)
+    tap.setScreenshotShortcut(nil)
+    event.flags = [.maskAlternate, .maskCommand]
+    XCTAssertNotNil(tap.testingHandle(type: .keyDown, event: event))
+  }
+
   func testEventTapHealthAcceptsValidEnabledTapWithoutReenabling() {
     var enableCount = 0
     let checker = HotkeyEventTapHealthChecker<Int>(

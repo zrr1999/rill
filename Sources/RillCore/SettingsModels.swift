@@ -81,6 +81,7 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case legacyClipboardMergeSimilarItems = "clipboard.merge-similar-items"
   case recordHistoryVisibility = "record.history-visibility"
   case legacyClipboardHistoryVisibility = "clipboard.history-visibility"
+  case screenshotHotkey = "input.screenshot-hotkey"
   case recordPanelHotkey = "record.panel-hotkey"
   case bufferOutputHotkey = "record.output-next-hotkey"
   case legacyClipboardPanelHotkey = "clipboard.panel-hotkey"

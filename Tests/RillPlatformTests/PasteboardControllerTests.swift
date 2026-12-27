@@ -57,6 +57,10 @@ final class PasteboardControllerTests: XCTestCase {
     } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {}
     XCTAssertFalse(writer.copyVaultText("must not be deferred"))
     do {
+      try await writer.copyScreenshot(makePNGData(), ifChangeCountIs: writer.currentChangeCount())
+      XCTFail("A screenshot cannot replace a busy board")
+    } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {}
+    do {
       try await writer.writePlainText("must not race AppKit")
       XCTFail("The provider still owns this board")
     } catch let error as SystemClipboardPort.ConditionalWriteError {
@@ -86,6 +90,60 @@ final class PasteboardControllerTests: XCTestCase {
     XCTAssertEqual(pasteboard.string(forType: .string), "owned by Rill")
     let owned = await controller.isOwnedChangeCount(changeCount)
     XCTAssertTrue(owned)
+  }
+
+  func testScreenshotPublishesOneMarkedPNGAndLeavesTheNextExternalWriteUnowned() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let port = SystemClipboardPort(pasteboard: board)
+    try await port.writePlainText("before")
+    let png = try makePNGData()
+    try await port.copyScreenshot(png, ifChangeCountIs: port.currentChangeCount())
+    XCTAssertEqual(board.pasteboardItems?.count, 1)
+    XCTAssertEqual(board.data(forType: .png), png)
+    XCTAssertNotNil(board.data(forType: .init("dev.rill.metadata")))
+    XCTAssertNil(board.string(forType: .string))
+    let owned = await port.isOwnedChangeCount(board.changeCount)
+    XCTAssertTrue(owned)
+
+    board.clearContents()
+    XCTAssertTrue(board.setString("external", forType: .string))
+    let externalOwned = await port.isOwnedChangeCount(board.changeCount)
+    XCTAssertFalse(externalOwned)
+  }
+
+  func testStaleCancelledAndEmptyScreenshotsKeepTheNewerClipboard() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let port = SystemClipboardPort(pasteboard: board)
+    let old = port.currentChangeCount()
+    let png = try makePNGData()
+    board.clearContents()
+    XCTAssertTrue(board.setString("newer", forType: .string))
+    let current = board.changeCount
+    do {
+      try await port.copyScreenshot(png, ifChangeCountIs: old)
+      XCTFail("A new external copy must win while a screenshot encodes")
+    } catch SystemClipboardPort.ConditionalWriteError.changeCountChanged {}
+    let cancelled = Task { @MainActor in try await port.copyScreenshot(png, ifChangeCountIs: current) }
+    cancelled.cancel()
+    do {
+      try await cancelled.value
+      XCTFail("A cancelled screenshot must not reach the pasteboard")
+    } catch is CancellationError {}
+    do {
+      try await port.copyScreenshot(Data(), ifChangeCountIs: current)
+      XCTFail("An empty image must not clear the pasteboard")
+    } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {}
+    var limits = preservationLimits()
+    limits.maximumMetadataByteCount = 1
+    let unmarked = SystemClipboardPort(pasteboard: board, temporaryPreservationLimits: limits)
+    do {
+      try await unmarked.copyScreenshot(png, ifChangeCountIs: current)
+      XCTFail("An image without the ownership marker must not replace the pasteboard")
+    } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {}
+    XCTAssertEqual(board.changeCount, current)
+    XCTAssertEqual(board.string(forType: .string), "newer")
   }
 
   func testPasteboardProtectionTypesAreClassifiedWithoutReadingPayload() {

@@ -133,6 +133,7 @@ public enum RillSystemSymbol: String, CaseIterable, Sendable {
   case textformat = "textformat"
   case trash = "trash"
   case tray = "tray"
+  case viewfinder = "viewfinder"
   case wandAndStars = "wand.and.stars"
   case waveform = "waveform"
   case waveformBadgeMic = "waveform.badge.mic"

@@ -169,7 +169,7 @@ Settings has six sidebar pages: General, Input, Model services, Vocabulary & Mem
 
 Main-window navigation keeps All Records, Activity, and Workflows in one top group, Collections below, and a glass Settings button in the bottom safe-area bar. `ToolbarSpacer` separates global search from the contextual toolbar actions. A single toolbar search opens grouped results. The Records compact Back path preserves selection; exact record navigation opens detail again even for the same selected record.
 
-The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, and Open Drafts. Status and recovery items follow these destinations so changing status never moves the first command.
+The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, Open Drafts, and Take Screenshot. Status and recovery items follow these destinations so changing status never moves the first command.
 
 ## Elevation & Depth
 

@@ -410,6 +410,14 @@ public struct MenuBarStatusView: View {
         }
         .accessibilityIdentifier("menu.open-drafts")
 
+        Button {
+          model.takeScreenshot?()
+        } label: {
+          Label(L10n.text(.screenshotTitle, language: model.settings.language), systemImage: RillSystemSymbol.viewfinder.rawValue)
+        }
+        .accessibilityIdentifier("menu.screenshot")
+        .disabled(model.takeScreenshot == nil)
+
         Divider()
       }
 

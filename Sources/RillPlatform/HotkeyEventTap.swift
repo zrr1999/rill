@@ -58,6 +58,8 @@ public final class HotkeyEventTap: GlobalInputSource, @unchecked Sendable {
   private var recordPanelHotkeyBinding: HotkeyBindingDescriptor = .doubleCommand
   private var doubleCommandTapRecognizer = DoubleCommandTapRecognizer()
   private var bufferOutputBinding: HotkeyBindingDescriptor = .keyboardShortcut(.outputNext)
+  private var screenshotBinding: HotkeyBindingDescriptor?
+  private var screenshotRecognizer = RecordPanelShortcutRecognizer()
   private var bufferOutputRecognizer = RecordPanelShortcutRecognizer()
   private var recordPanelShortcutRecognizer = RecordPanelShortcutRecognizer()
   private var pushToTalkRecognizer = PushToTalkGestureRecognizer()
@@ -137,6 +139,13 @@ public final class HotkeyEventTap: GlobalInputSource, @unchecked Sendable {
       }
       recordPanelShortcutRecognizer.reset()
       doubleCommandTapRecognizer.reset()
+    }
+  }
+
+  package func setScreenshotShortcut(_ shortcut: KeyboardShortcut?) {
+    withLock {
+      screenshotBinding = shortcut.flatMap { GlobalHotkeyPolicy.acceptsScreenshot($0) ? .keyboardShortcut($0) : nil }
+      screenshotRecognizer.reset()
     }
   }
 
@@ -421,6 +430,7 @@ extension HotkeyEventTap {
     releaseCommittedRecordPanelShortcutRecordingSuspensions { _ in true }
     doubleCommandTapRecognizer.reset()
     recordPanelShortcutRecognizer.reset()
+    screenshotRecognizer.reset()
     bufferOutputRecognizer.reset()
     liveAudioEscapeRecognizer.reset()
     _ = pushToTalkRecognizer.interrupt()
@@ -436,6 +446,7 @@ extension HotkeyEventTap {
       !physicalKeyStateProvider($0)
     }
     recordPanelShortcutRecognizer.reset()
+    screenshotRecognizer.reset()
     bufferOutputRecognizer.reset()
     doubleCommandTapRecognizer.reset()
     liveAudioEscapeRecognizer.resetLatch()
@@ -553,6 +564,20 @@ extension HotkeyEventTap {
       if let emittedEvent {
         emit(emittedEvent)
       }
+      return nil
+    }
+
+    let screenshot = withLock {
+      guard let screenshotBinding, !draftEditorActive, recordPanelShortcutRecordingSuspensions.isEmpty,
+        screenshotBinding != bufferOutputBinding, screenshotBinding != recordPanelHotkeyBinding
+      else {
+        screenshotRecognizer.reset()
+        return RecordPanelShortcutRecognizerOutput.passThrough
+      }
+      return screenshotRecognizer.handle(type: type, keyCode: keyCode, flags: event.flags, binding: screenshotBinding)
+    }
+    if case .swallow(let shouldEmit) = screenshot {
+      if shouldEmit { emit(.screenshotRequested) }
       return nil
     }
 

@@ -218,6 +218,22 @@ extension L10n {
     case clipboardCaptureDisabledTitle
     case clipboardCaptureDisabledDescription
     case clipboardCaptureEnable
+    case screenshotTitle
+    case screenshotShortcut
+    case screenshotUnassigned
+    case screenshotConflict
+    case screenshotSelect
+    case screenshotScreen
+    case screenshotCancel
+    case screenshotRetake
+    case screenshotSave
+    case screenshotPreview
+    case screenshotFailed
+    case screenshotPermission
+    case screenshotOpen
+    case screenshotOutputFailed
+    case screenshotWorking
+    case screenshotClear
     case recordPanelHotkeyRecord
     case recordPanelHotkeyRecording
     case recordPanelHotkeyReset
