@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate Git-visible workflow files or scan the repository for secrets.
+# Scan the repository for secrets or validate repository domain and commit policies.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
@@ -7,30 +7,6 @@ error() {
   echo "✗ $*" >&2
   return 1
 }
-
-check_workflows() (
-  cd "$PROJECT_DIR" || return
-  local file_list path
-  local -a files=()
-  file_list="$(mktemp "${TMPDIR:-/tmp}/rill-workflows.XXXXXX")" || return
-  trap 'rm -f -- "$file_list"' EXIT
-  if ! git ls-files --cached --others --exclude-standard -z >"$file_list"; then
-    error "Cannot enumerate Git-visible workflow files"
-    return
-  fi
-  while IFS= read -r -d '' path; do
-    case "$path" in
-    .github/workflows/*.yml | .github/workflows/*.yaml | .github/workflows/actions.lock | .github/dependabot.yml | .github/dependabot.yaml | action.yml | action.yaml | */action.yml | */action.yaml)
-      [[ -e "$path" || -L "$path" ]] && files+=("$path")
-      ;;
-    esac
-  done <"$file_list"
-  if [[ ${#files[@]} -eq 0 ]]; then
-    error "No repository workflows or actions found"
-    return
-  fi
-  jactionlint --shellcheck=shellcheck --ruff=ruff "$@" "${files[@]}"
-)
 
 copy_current_source_snapshot() {
   local project_dir="$1"
@@ -93,7 +69,7 @@ verify_current_source_snapshot() {
     error "Cannot verify the current source snapshot manifest"
     return
   }
-  current_file_list="$(mktemp "${TMPDIR:-/tmp}/rill-source-files.XXXXXX")"
+  current_file_list="$(mktemp "${TMPDIR:-/tmp}/rill-source-files.XXXXXX")" || return
   if ! git -C "$project_dir" ls-files -z --cached --others --exclude-standard \
     >"$current_file_list"; then
     rm -f "$current_file_list"
@@ -129,14 +105,12 @@ verify_current_source_snapshot() {
   done <"$original_file_list"
 }
 
-run_secret_scan() {
+run_secret_scan() (
   local project_dir="$1"
   local config_path="$2"
   local binary="$3"
-  local snapshot_root=""
-  local snapshot_manifest=""
-  local history_status=0
-  local snapshot_status=0
+  local snapshot_root snapshot_dir snapshot_manifest
+  local options=(--config "$config_path" --redact --no-banner --no-color --timeout 120)
 
   if [[ ! -f "$config_path" ]]; then
     error "Gitleaks policy is missing: $config_path"
@@ -151,40 +125,16 @@ run_secret_scan() {
     return
   fi
 
-  "$binary" git \
-    --config "$config_path" \
-    --log-opts="--all HEAD" \
-    --redact \
-    --no-banner \
-    --no-color \
-    --timeout 120 \
-    "$project_dir" || history_status=$?
-  [[ "$history_status" -eq 0 ]] || return "$history_status"
-
-  snapshot_root="$(mktemp -d "${TMPDIR:-/tmp}/rill-secret-scan.XXXXXX")"
-  (
-    trap 'rm -rf "$snapshot_root"' EXIT INT TERM
-    snapshot_dir="$snapshot_root/source"
-    snapshot_manifest="$snapshot_root/source-files.zlist"
-    mkdir -p "$snapshot_dir" || exit $?
-    copy_current_source_snapshot \
-      "$project_dir" \
-      "$snapshot_dir" \
-      "$snapshot_manifest" || exit $?
-    "$binary" dir \
-      --config "$config_path" \
-      --redact \
-      --no-banner \
-      --no-color \
-      --timeout 120 \
-      "$snapshot_dir" || exit $?
-    verify_current_source_snapshot \
-      "$project_dir" \
-      "$snapshot_dir" \
-      "$snapshot_manifest"
-  ) || snapshot_status=$?
-  return "$snapshot_status"
-}
+  "$binary" git "${options[@]}" --log-opts="--all HEAD" "$project_dir" || return
+  snapshot_root="$(mktemp -d "${TMPDIR:-/tmp}/rill-secret-scan.XXXXXX")" || return
+  trap 'rm -rf -- "$snapshot_root"' EXIT
+  snapshot_dir="$snapshot_root/source"
+  snapshot_manifest="$snapshot_root/source-files.zlist"
+  mkdir "$snapshot_dir" || return
+  copy_current_source_snapshot "$project_dir" "$snapshot_dir" "$snapshot_manifest" || return
+  "$binary" dir "${options[@]}" "$snapshot_dir" || return
+  verify_current_source_snapshot "$project_dir" "$snapshot_dir" "$snapshot_manifest"
+)
 
 reject_record_matches() {
   local message="$1" status
@@ -265,10 +215,6 @@ check_commit_messages() (
 
 main() {
   case "${1:-}" in
-  workflows)
-    shift
-    check_workflows "$@"
-    ;;
   commit-messages)
     shift
     check_commit_messages "$@"
@@ -285,7 +231,7 @@ main() {
     fi
     ;;
   *)
-    echo "Usage: $0 {workflows [jactionlint arguments] | secrets | record-boundary | commit-messages [BASE [HEAD]]}" >&2
+    echo "Usage: $0 {secrets | record-boundary | commit-messages [BASE [HEAD]]}" >&2
     return 2
     ;;
   esac

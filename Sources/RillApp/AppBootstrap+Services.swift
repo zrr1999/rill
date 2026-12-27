@@ -25,6 +25,7 @@ struct PersistenceBackends {
   /// not substitute an ephemeral repository and publish it as durable truth.
   let runReceiptRepository: (any WorkflowRunReceiptRepository & WorkflowRunReceiptMaintaining)?
   let settingsStore: (any SettingsStore)?
+  let clipboardVault: (any SystemClipboardVault)?
   let recordGraphPersistenceStore: (any RecordGraphPersistenceStore)?
   let residuePurger: (any StorageResiduePurging)?
   let temporaryFileCleanupService: RillTemporaryFileCleanupService
@@ -124,6 +125,17 @@ struct ProviderServices {
   let speechPlaybackService: AVSpeechPlaybackService
   let ttsMemoryPressureSource: DispatchSourceMemoryPressure
   let speechModelPoolPresentationBridge: SpeechModelPoolPresentationBridge
+
+  func retireUnpinnedSpeechWorkers(affectedBy removedIDs: Set<String>) async {
+    for (supervisor, modelIDs) in [
+      (speechWorkerSupervisor, MLXAudioModelCatalog.distributableModelIdentifiers),
+      (ttsSpeechWorkerSupervisor, SpeechSynthesisModelCatalog.supportedModelIdentifiers),
+    ] where !removedIDs.isDisjoint(with: modelIDs) {
+      try? await supervisor.retireWhenIdle { [localSpeechSettingsSource] in
+        (try? localSpeechSettingsSource.currentSettings().residentModelIDs.isDisjoint(with: modelIDs)) == true
+      }
+    }
+  }
 }
 
 struct Registries {

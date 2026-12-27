@@ -5,6 +5,95 @@ import XCTest
 
 @MainActor
 final class VoiceSetupReadinessTests: XCTestCase {
+  func testStartupRequestsMicrophoneOnlyOnceInForegroundAndShortcutNeverRequestsIt() async throws {
+    var requests = 0
+    let workflow = makeBuiltinPushToTalkWorkflow()
+    let model = makeHarness(workflow: workflow, requestMicrophoneAction: { requests += 1 }).model
+    await model.waitForInitialVoiceConfiguration()
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .presented)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: false)
+    XCTAssertEqual(requests, 0)
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 1)
+    model.considerInitialVoiceSetup()
+    model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    for state in [PermissionState.unknown, .denied] {
+      XCTAssertThrowsError(try model.recordingWorkflows(microphone: state)) {
+        XCTAssertEqual($0 as? RecordingStartFailure, .microphonePermissionRequired)
+      }
+    }
+    XCTAssertEqual(try model.recordingWorkflows(microphone: .granted).map(\.id), [workflow.id])
+    XCTAssertEqual(requests, 1)
+  }
+
+  func testStartupSkipsDecidedPermissionsAndDoesNotPromptAfterDeferralOrShutdown() async {
+    var requests = 0
+    for state in [PermissionState.granted, .denied, .unknown] {
+      let model = makeHarness(
+        workflow: makeBuiltinPushToTalkWorkflow(),
+        permissionSnapshot: .init(accessibility: .granted, microphone: state),
+        requestMicrophoneAction: { requests += 1 }
+      ).model
+      await model.waitForInitialVoiceConfiguration()
+      model.considerInitialVoiceSetup()
+      if state == .unknown {
+        model.voiceSetupPresentation = .dismissed
+        model.voiceSetupPresentation = .presented
+      }
+      model.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    }
+    let closing = makeHarness(workflow: makeBuiltinPushToTalkWorkflow(), requestMicrophoneAction: { requests += 1 }).model
+    await closing.waitForInitialVoiceConfiguration()
+    closing.considerInitialVoiceSetup()
+    closing.beginApplicationShutdown()
+    closing.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    let inactive = makeHarness(workflows: [], requestMicrophoneAction: { requests += 1 }).model
+    await inactive.waitForInitialVoiceConfiguration()
+    inactive.considerInitialVoiceSetup()
+    inactive.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 0)
+  }
+
+  func testTrialOpensWhenReadyAndOnlyShowsItsOwnTranscript() async throws {
+    let store = UITestSettingsStore()
+    let harness = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted))
+    let model = harness.model
+    await model.waitForInitialVoiceConfiguration()
+    model.considerInitialVoiceSetup()
+    let runID = UUID()
+    XCTAssertNil(model.beginVoiceSetupPractice(runID: runID))
+    model.prepareLocalSpeechModel()
+    await model.voice.waitForLocalSpeechPreparation()
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .presented)
+    let trial = try XCTUnwrap(model.beginVoiceSetupPractice(runID: runID))
+    XCTAssertEqual(trial.plan.process.steps.map(\.kind), [.recognizeSpeech])
+    XCTAssertTrue(trial.plan.output.actions.isEmpty)
+    var summary = WorkflowRunSummary(runID: UUID(), workflowID: trial.id, workflow: trial.presentation, trigger: .hotkey, finalText: "First note")
+    model.handle(.runCompleted(summary))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .ready)
+    model.handle(.recordingReleaseChanged(runID: runID, isReleased: true))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .processing)
+    model.handle(.runFailed(runID: UUID(), workflow: nil, message: "Unrelated failure"))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .processing)
+    summary.runID = runID
+    model.handle(.runCompleted(summary))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .result("First note"))
+    let secondRun = UUID()
+    XCTAssertNotNil(model.beginVoiceSetupPractice(runID: secondRun))
+    model.handle(.runDiscarded(runID: secondRun))
+    XCTAssertEqual(model.voiceSetupPractice.phase, .retry)
+    model.finishVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPractice.phase, .ready)
+    XCTAssertEqual(model.voiceSetupPresentation, .complete)
+    await model.flushPendingPersistenceWrites()
+    let relaunched = makeHarness(settingsStore: store, permissionSnapshot: .init(accessibility: .granted, microphone: .granted)).model
+    await relaunched.waitForInitialVoiceConfiguration()
+    relaunched.considerInitialVoiceSetup()
+    XCTAssertEqual(relaunched.voiceSetupPresentation, .complete)
+  }
+
   func testInitialSetupWaitsForLoadingAndDoesNotReopenAfterSkipping() {
     let model = makeHarness().model
     model.settings.isLoading = true
@@ -249,6 +338,73 @@ final class VoiceSetupReadinessTests: XCTestCase {
     XCTAssertFalse(exposedText.contains("background-secret"))
     XCTAssertFalse(exposedText.contains("abcdef0123456789"))
   }
+  func testDisabledModelSuppressesSetupWithoutOfferingPracticeOrRequestingMicrophone() async {
+    let store = UITestSettingsStore()
+    var requests = 0
+    let model = makeHarness(settingsStore: store).model
+    await model.waitForInitialVoiceConfiguration()
+    let selected = model.selectedTrustedLocalSpeechModelIdentifier
+    model.considerInitialVoiceSetup()
+    XCTAssertTrue(model.shouldOfferVoiceSetup)
+    model.setSpeechModelEnabled(selected, enabled: false)
+    model.considerInitialVoiceSetup()
+    XCTAssertEqual(model.voiceSetupPresentation, .dismissed)
+    XCTAssertFalse(model.shouldOfferVoiceSetup)
+    await model.flushPendingPersistenceWrites()
+
+    let relaunched = makeHarness(
+      workflow: makeBuiltinPushToTalkWorkflow(), settingsStore: store, requestMicrophoneAction: { requests += 1 }
+    ).model
+    await relaunched.waitForInitialVoiceConfiguration()
+    relaunched.considerInitialVoiceSetup()
+    relaunched.requestInitialMicrophoneAccessIfNeeded(isActive: true)
+    XCTAssertEqual(requests, 0)
+    XCTAssertEqual(relaunched.voiceSetupReadiness.provider, .localDisabled)
+    XCTAssertEqual(relaunched.voiceSetupPresentation, .dismissed)
+    XCTAssertFalse(relaunched.shouldOfferVoiceSetup)
+    XCTAssertEqual(MenuBarVoiceSetupStatus(readiness: relaunched.voiceSetupReadiness), .disabled)
+    XCTAssertNil(relaunched.beginVoiceSetupPractice(runID: UUID()))
+
+    relaunched.setSpeechModelEnabled(selected, enabled: true)
+    XCTAssertTrue(relaunched.shouldOfferVoiceSetup)
+    XCTAssertEqual(relaunched.voiceSetupReadiness.provider, .localNeedsPreparation(downloadIfNeeded: true))
+    XCTAssertTrue(relaunched.settings.residentSpeechModelIDs.isEmpty)
+  }
+
+  func testFirstSetupKeepsModelOnDemandAndRestoresOnlyExplicitResidency() async {
+    let store = UITestSettingsStore()
+    let permissions = PermissionSnapshot(accessibility: .granted, microphone: .granted)
+    let model = makeHarness(settingsStore: store, permissionSnapshot: permissions).model
+    await model.waitForInitialVoiceConfiguration()
+    let selected = model.selectedTrustedLocalSpeechModelIdentifier
+    XCTAssertTrue(model.settings.enabledSpeechModelIDs.contains(selected))
+    XCTAssertTrue(model.settings.residentSpeechModelIDs.isEmpty)
+    XCTAssertNil(model.voice.residentSpeechModelSynchronizationTask)
+    model.prepareLocalSpeechModel()
+    await model.voice.waitForLocalSpeechPreparation()
+    XCTAssertTrue(model.voiceSetupReadiness.isComplete)
+    XCTAssertTrue(model.settings.residentSpeechModelIDs.isEmpty)
+    XCTAssertNil(model.voice.residentSpeechModelSynchronizationTask)
+    model.setSpeechModelResident(selected, resident: true)
+    model.finishVoiceSetup()
+    await model.flushPendingPersistenceWrites()
+
+    let pinned = makeHarness(settingsStore: store, permissionSnapshot: permissions).model
+    await pinned.waitForInitialVoiceConfiguration()
+    XCTAssertEqual(pinned.settings.residentSpeechModelIDs, [selected])
+    XCTAssertNotNil(pinned.voice.residentSpeechModelSynchronizationTask)
+    pinned.setSpeechModelResident(selected, resident: false)
+    await pinned.flushPendingPersistenceWrites()
+
+    let onDemand = makeHarness(settingsStore: store, permissionSnapshot: permissions).model
+    await onDemand.waitForInitialVoiceConfiguration()
+    onDemand.considerInitialVoiceSetup()
+    XCTAssertTrue(onDemand.settings.residentSpeechModelIDs.isEmpty)
+    XCTAssertNil(onDemand.voice.residentSpeechModelSynchronizationTask)
+    XCTAssertEqual(onDemand.voiceSetupPresentation, .complete)
+    XCTAssertFalse(onDemand.shouldOfferVoiceSetup)
+  }
+
   func testRelaunchRequiresBothEnabledModelAndItsDownloadRecord() {
     let descriptor = LocalSpeechModelDescriptor(
       id: "qwen3-asr-0.6b-mlx-8bit", englishName: "Qwen3-ASR", simplifiedChineseName: "Qwen3-ASR"
@@ -266,7 +422,7 @@ final class VoiceSetupReadinessTests: XCTestCase {
         XCTAssertEqual(model.voice.localSpeechPreparationState, .idle)
         XCTAssertEqual(
           model.voiceSetupReadiness.provider,
-          enabled && recorded ? .localReady : .localNeedsPreparation(downloadIfNeeded: true),
+          !enabled ? .localDisabled : (recorded ? .localReady : .localNeedsPreparation(downloadIfNeeded: true)),
           "enabled=\(enabled), recorded=\(recorded)"
         )
         XCTAssertEqual(model.voiceSetupReadiness.isComplete, enabled && recorded)

@@ -318,6 +318,46 @@ struct RecordingReleasePresentationTests {
 
 @MainActor
 struct LiveSubtitleHideTests {
+  @Test func blockedAttemptIsReadableWithoutClaimingCaptureOrHidingTheNextRun() async throws {
+    let app = makeHarness().model
+    app.setInterfaceLanguage(.simplifiedChinese)
+    let gate = LiveSubtitleMeterRefreshGate()
+    app.voice.waitForLiveSubtitleHide = { delay in
+      #expect(delay == .seconds(5))
+      await gate.wait()
+    }
+    var cancellable: UUID?
+    app.voice.installLiveAudioCancellationAction { cancellable = $0 }
+    let failed = LiveSubtitleSnapshot(runID: UUID(), phase: .failed, startFailure: .missingAPIKey)
+    app.handle(.liveSubtitleUpdated(failed))
+    let hide = try #require(app.voice.pendingLiveSubtitleHideTask)
+    await gate.waitUntilScheduled()
+    app.voice.scheduleLiveSubtitleHide()
+    #expect(!hide.isCancelled)
+    #expect(app.voice.liveSubtitleSnapshot?.startFailure == .missingAPIKey)
+    #expect(app.lastFailure?.contains("设置 → 模型服务 → 语言模型") == true)
+    #expect(!app.voice.isRunning && cancellable == nil)
+    app.setInterfaceLanguage(.english)
+    #expect(app.lastFailure?.contains("API key") == true)
+    await gate.releaseAll()
+    await hide.value
+    #expect(app.voice.liveSubtitleSnapshot == nil)
+
+    let repeatGate = LiveSubtitleMeterRefreshGate()
+    app.voice.waitForLiveSubtitleHide = { _ in await repeatGate.wait() }
+    app.handle(.liveSubtitleUpdated(.init(runID: UUID(), phase: .failed, startFailure: .pendingAPIKey)))
+    let repeatHide = try #require(app.voice.pendingLiveSubtitleHideTask)
+    await repeatGate.waitUntilScheduled()
+    let recording = LiveSubtitleSnapshot(runID: UUID(), phase: .recording)
+    app.handle(.liveSubtitleUpdated(recording))
+    app.handle(.liveSubtitleUpdated(failed))
+    await repeatGate.releaseAll()
+    await repeatHide.value
+    #expect(repeatHide.isCancelled)
+    #expect(app.voice.liveSubtitleSnapshot?.runID == recording.runID)
+    #expect(cancellable == recording.runID)
+  }
+
   @Test func preparationHidesOnlyAfterItsTimerCompletes() async throws {
     let app = makeHarness().model
     let gate = LiveSubtitleMeterRefreshGate()

@@ -4,7 +4,7 @@ import RillCore
 import RillDomainTestSupport
 import RillInputMethodContracts
 import RillPersistence
-import RillPlatform
+@testable import RillPlatform
 import RillRecords
 import Testing
 
@@ -60,21 +60,110 @@ struct ICloudSyncReplicaTests {
     #expect(await cloud.count(.clipboard) == 3)
   }
 
+  private func profile(_ id: UUID, in root: URL) throws -> URL {
+    let dir = root.appendingPathComponent(id.uuidString)
+    let sync = dir.appendingPathComponent("sync")
+    let own = sync.appendingPathComponent("rill-" + id.uuidString.lowercased())
+    try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+    try "installation_id: 'rill-\(id.uuidString.lowercased())'\nsync_dir: '\(sync.path)'\n".write(
+      to: dir.appendingPathComponent("installation.yaml"), atomically: true, encoding: .utf8)
+    try Data("#@/db_name\tpinyin_simp\nni \t你\tc=1 d=1 t=1\n".utf8).write(to: own.appendingPathComponent("pinyin_simp.userdb.txt"))
+    try Data("private configuration".utf8).write(to: own.appendingPathComponent("default.custom.yaml"))
+    return dir
+  }
+
+  private func peerSnapshot() -> RimeSyncReplica.Snapshot {
+    .init(installation: UUID(), dictionary: "pinyin_simp", bytes: Data("#@/db_name\tpinyin_simp\nhao \t好\tc=1 d=1 t=1\n".utf8))
+  }
+
+  @Test func idleRimeSyncStillPullsAndMergesPeerDictionaries() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = try profile(UUID(), in: root)
+    let exchange = RimeDictionaryExchange(profile: local)
+    let replica = RimeSyncReplica(profile: local, helper: URL(fileURLWithPath: "/usr/bin/true"))
+    let cloud = TestICloudTransport()
+    let settings = try SQLitePersistenceStore(
+      databaseURL: root.appendingPathComponent("settings.sqlite"),
+      localDataProtector: AESGCMDataProtector(key: Data(repeating: 1, count: AESGCMDataProtector.keyByteCount)))
+    let session = ICloudSyncSession(transport: cloud, settings: settings)
+    replica.waitForExport = { try exchange.handleRequest { true } }
+    try await session.run(.rime, replica: replica, account: "test-account")
+    replica.waitForExport = { throw ICloudSyncError.waitingForInputMethod }
+    try await session.run(.rime, replica: replica, account: "test-account")
+    #expect(await cloud.count(.rime) == 1)
+
+    let snapshot = peerSnapshot()
+    _ = try await cloud.save(
+      ICloudSyncEncoding.encode(snapshot), id: snapshot.id, mutation: UUID(), replacing: nil, in: .rime, account: "test-account", validate: {})
+    let incoming = exchange.directory.appendingPathComponent("rill-\(snapshot.installation.uuidString.lowercased())/pinyin_simp.userdb.txt")
+    replica.waitForExport = { try exchange.handleRequest { FileManager.default.fileExists(atPath: incoming.path) } }
+    try await session.run(.rime, replica: replica, account: "test-account")
+    #expect(try Data(contentsOf: incoming) == snapshot.bytes)
+    #expect(!exchange.hasRequest)
+  }
+
+  @Test func rimeExportsChangesInsideUserDatabaseAndRetriesPendingWork() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let id = UUID(), local = try profile(id, in: root)
+    let database = local.appendingPathComponent("pinyin_simp.userdb")
+    try FileManager.default.createDirectory(at: database, withIntermediateDirectories: false)
+    let log = database.appendingPathComponent("000001.log")
+    try Data([1]).write(to: log)
+    let exchange = RimeDictionaryExchange(profile: local)
+    let replica = RimeSyncReplica(profile: local, helper: URL(fileURLWithPath: "/usr/bin/true"))
+    replica.waitForExport = { try exchange.handleRequest { true } }
+    try await replica.prepare()
+    replica.waitForExport = { throw ICloudSyncError.waitingForInputMethod }
+    try await replica.prepare()
+    try Data([2]).write(to: log)
+    await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await replica.prepare() }
+    #expect(exchange.hasRequest)
+    replica.waitForExport = { try exchange.handleRequest { true } }
+    try await replica.prepare()
+    #expect(!exchange.hasRequest)
+    try exchange.requestRefresh()
+    try await replica.prepare()
+    #expect(!exchange.hasRequest)
+
+    let own = exchange.directory.appendingPathComponent("rill-" + id.uuidString.lowercased())
+    replica.waitForExport = { throw ICloudSyncError.waitingForInputMethod }
+    try Data([3]).write(to: own.appendingPathComponent("default.custom.yaml"))
+    try await replica.prepare()
+    try FileManager.default.removeItem(at: own.appendingPathComponent("pinyin_simp.userdb.txt"))
+    await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await replica.prepare() }
+  }
+
+  @Test(arguments: [false, true])
+  func rimeOnlyReexportsEditsAfterAnEarlyPeerMerge(editedAfterMerge: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = try profile(UUID(), in: root)
+    let exchange = RimeDictionaryExchange(profile: local)
+    let replica = RimeSyncReplica(profile: local, helper: URL(fileURLWithPath: "/usr/bin/true"))
+    replica.waitForExport = { try exchange.handleRequest { true } }
+    try await replica.prepare()
+    let peer = peerSnapshot()
+    _ = try await replica.apply(ICloudSyncEncoding.encode(peer), id: peer.id, localID: nil)
+    let database = local.appendingPathComponent("pinyin_simp.userdb")
+    try exchange.handleRequest { FileManager.default.createFile(atPath: database.path, contents: Data([1])) }
+    if editedAfterMerge { try Data([2]).write(to: database) }
+    try await replica.finish()
+
+    replica.waitForExport = { throw ICloudSyncError.waitingForInputMethod }
+    if editedAfterMerge {
+      await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await replica.prepare() }
+    } else {
+      try await replica.prepare()
+    }
+    #expect(exchange.hasRequest == editedAfterMerge)
+  }
+
   @Test func rimeExchangesOnlyValidatedDictionarySnapshots() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
-    func profile(_ id: UUID) throws -> URL {
-      let dir = root.appendingPathComponent(id.uuidString)
-      let sync = dir.appendingPathComponent("sync")
-      let own = sync.appendingPathComponent("rill-" + id.uuidString.lowercased())
-      try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-      try "installation_id: 'rill-\(id.uuidString.lowercased())'\nsync_dir: '\(sync.path)'\n".write(
-        to: dir.appendingPathComponent("installation.yaml"), atomically: true, encoding: .utf8)
-      try Data("#@/db_name\tpinyin_simp\nni \t你\tc=1 d=1 t=1\n".utf8).write(to: own.appendingPathComponent("pinyin_simp.userdb.txt"))
-      try Data("private configuration".utf8).write(to: own.appendingPathComponent("default.custom.yaml"))
-      return dir
-    }
-    let firstID = UUID(), source = try profile(firstID), destination = try profile(UUID())
+    let firstID = UUID(), source = try profile(firstID, in: root), destination = try profile(UUID(), in: root)
     let helper = URL(fileURLWithPath: "/usr/bin/true")
     let first = RimeSyncReplica(profile: source, helper: helper)
     let second = RimeSyncReplica(profile: destination, helper: helper)
@@ -93,10 +182,16 @@ struct ICloudSyncReplicaTests {
     #expect(try await second.index().count == 1)
     let exchange = RimeDictionaryExchange(profile: destination)
     #expect(exchange.hasRequest)
+    second.waitForExport = {}
     await #expect(throws: ICloudSyncError.waitingForInputMethod) { try await second.finish() }
     #expect(throws: CocoaError.self) { try exchange.handleRequest { false } }
     #expect(exchange.hasRequest)
-    try exchange.handleRequest { true }
+    second.waitForExport = { throw CancellationError() }
+    await #expect(throws: CancellationError.self) { try await second.prepare() }
+    #expect(exchange.hasRequest)
+    second.waitForExport = { try exchange.handleRequest { true } }
+    try await second.prepare()
+    #expect(!exchange.hasRequest)
     try await second.finish()
     #expect(!exchange.hasRequest)
     let wrong = source.appendingPathComponent("sync/rill-" + firstID.uuidString.lowercased() + "/pinyin_simp.userdb.txt")
@@ -116,16 +211,7 @@ struct ICloudSyncReplicaTests {
     defer { if inherited >= 0 { close(inherited) } }
 
     func holdDescriptor() throws {
-      var lock = stat()
-      let status = lstat(exchange.directory.appendingPathComponent(".rill-exchange-lock").path, &lock)
-      guard status == 0 else { throw CocoaError(.fileReadUnknown) }
-      let existing = (0..<getdtablesize()).first { descriptor in
-        var file = stat()
-        return fstat(descriptor, &file) == 0 && file.st_dev == lock.st_dev && file.st_ino == lock.st_ino
-      }
-      guard let descriptor = existing else { throw CocoaError(.fileNoSuchFile) }
-      inherited = dup(descriptor)
-      guard inherited >= 0 else { throw CocoaError(.fileReadUnknown) }
+      inherited = try duplicateRimeLock(at: exchange.directory.appendingPathComponent(".rill-exchange-lock"))
       #expect(throws: CocoaError(.fileLocking)) { try exchange.withLock {} }
       if actionThrows { throw ActionFailure.stopped }
     }

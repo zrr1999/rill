@@ -29,8 +29,11 @@ struct RecordRouteEditorView: View {
         if workspace.snapshot.captureRules.isEmpty {
           emptyRoutes(L10n.recordText(.captureRoutesEmpty, language: language))
         } else {
-          ForEach(workspace.snapshot.captureRules) { rule in
-            captureRuleRow(rule)
+          // Estimate each rule type separately. Including the shorter headers can make the final card unreachable.
+          LazyVStack(alignment: .leading, spacing: 22) {
+            ForEach(workspace.snapshot.captureRules) { rule in
+              captureRuleRow(rule)
+            }
           }
         }
 
@@ -44,8 +47,10 @@ struct RecordRouteEditorView: View {
         if workspace.snapshot.deliveryRules.isEmpty {
           emptyRoutes(L10n.recordText(.deliveryRoutesEmpty, language: language))
         } else {
-          ForEach(sortedDeliveryRules) { rule in
-            deliveryRuleRow(rule)
+          LazyVStack(alignment: .leading, spacing: 22) {
+            ForEach(sortedDeliveryRules) { rule in
+              deliveryRuleRow(rule)
+            }
           }
         }
       }

@@ -7,9 +7,11 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import io
-import json
+import os
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
@@ -21,73 +23,138 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
+from file_io import read_json, read_regular_file, sha256
+
 ROOT = Path(__file__).resolve().parent.parent
-RIME_MANIFEST = json.loads((ROOT / "scripts/rime_runtime_manifest.json").read_text())
+RIME_MANIFEST = read_json(ROOT / "scripts/rime_runtime_manifest.json")
 DATA_MANIFEST_PATH = ROOT / "scripts/input_method_data_manifest.json"
-DATA_MANIFEST = json.loads(DATA_MANIFEST_PATH.read_text())
-DATA_CACHE = ROOT / ".artifacts/input-method/default-assets"
+DATA_MANIFEST = read_json(DATA_MANIFEST_PATH)
 DEFAULT_PROFILE = ROOT / "Resources/InputMethodDefaultProfile"
 CODESIGN = "/usr/bin/codesign"
 
 
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def default_cache_root() -> Path:
+    configured = os.environ.get("RILL_INPUT_METHOD_CACHE_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    if os.environ.get("CI", "").lower() == "true":
+        return ROOT / ".artifacts/input-method-cache"
+    return Path.home() / "Library/Caches/Rill/InputMethodAssets"
+
+
+def prepare_cache_root(root: Path | None = None) -> Path:
+    cache_root = default_cache_root() if root is None else root
+    if cache_root.is_symlink():
+        raise ValueError("Input method cache root must not be a symlink")
+    cache_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if cache_root.stat().st_uid != os.getuid():
+        raise ValueError("Input method cache root must belong to the current user")
+    cache_root.chmod(0o700)
+    return cache_root
+
+
+@contextmanager
+def cache_lock(lock_dir: Path, name: str):
+    if lock_dir.is_symlink():
+        raise ValueError("Input method cache lock directory must not be a symlink")
+    lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = lock_dir / f"{name}.lock"
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(lock_path, flags, 0o600)
+    with os.fdopen(fd, "r+b") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("Input method cache lock must be a regular file")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def verify_runtime(directory: Path) -> bool:
+    if directory.is_symlink() or not directory.is_dir():
+        return False
     return all(
         (directory / name).is_file()
         and not (directory / name).is_symlink()
-        and checksum(directory / name) == digest
+        and sha256(directory / name) == digest
         for entry in RIME_MANIFEST["files"]
         for name, digest in [(entry["path"], entry["sha256"])]
     )
 
 
+def _runtime_ready(destination: Path, digest: str) -> bool:
+    receipt = destination / "archive.sha256"
+    if destination.is_symlink() or not destination.is_dir():
+        return False
+    try:
+        recorded = read_regular_file(receipt).decode("utf-8").strip()
+    except (OSError, ValueError):
+        return False
+    return recorded == digest and verify_runtime(destination)
+
+
 def prepare_runtime() -> Path:
     version = RIME_MANIFEST["version"]
     digest = RIME_MANIFEST["archive_sha256"]
-    destination = ROOT / ".artifacts" / "rime" / version
-    receipt = destination / "archive.sha256"
-    if receipt.is_file() and receipt.read_text().strip() == digest and verify_runtime(destination):
-        return destination
-    archive_cache = destination.parent / f"rime-{version}.tar.bz2"
-    if archive_cache.is_file():
-        archive = archive_cache.read_bytes()
-    else:
-        with urllib.request.urlopen(RIME_MANIFEST["archive_url"], timeout=60) as response:
-            archive = response.read()
-    if hashlib.sha256(archive).hexdigest() != digest:
-        raise ValueError("Rime archive checksum mismatch")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
-        staging = Path(temporary)
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as bundle:
-            bundle.extractall(staging, filter="data")
-        if not verify_runtime(staging / "dist"):
-            raise ValueError("Rime runtime file checksum mismatch")
-        (staging / "dist" / "archive.sha256").write_text(digest + "\n")
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.move(str(staging / "dist"), destination)
+    cache_root = prepare_cache_root()
+    rime_root = cache_root / "rime"
+    if rime_root.is_symlink():
+        raise ValueError("Rime runtime cache directory must not be a symlink")
+    cache_key = f"{version}-{digest[:16]}"
+    destination = rime_root / cache_key
+    with cache_lock(cache_root / "locks", f"rime-{cache_key}"):
+        if _runtime_ready(destination, digest):
+            return destination
+        if destination.is_symlink():
+            raise ValueError("Rime runtime cache destination must not be a symlink")
+        archive_cache = rime_root / f"rime-{version}.tar.bz2"
+        if archive_cache.is_file() and not archive_cache.is_symlink():
+            archive = read_regular_file(archive_cache, max_bytes=256 * 1024 * 1024)
+        else:
+            with urllib.request.urlopen(RIME_MANIFEST["archive_url"], timeout=60) as response:
+                archive = response.read()
+        if hashlib.sha256(archive).hexdigest() != digest:
+            raise ValueError("Rime archive checksum mismatch")
+        rime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=rime_root) as temporary:
+            staging = Path(temporary)
+            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as bundle:
+                bundle.extractall(staging, filter="data")
+            if not verify_runtime(staging / "dist"):
+                raise ValueError("Rime runtime file checksum mismatch")
+            (staging / "dist" / "archive.sha256").write_text(digest + "\n")
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            elif destination.exists():
+                destination.unlink()
+            os.replace(staging / "dist", destination)
     return destination
 
 
 def asset(name: str) -> Path:
     entry = DATA_MANIFEST[name]
-    DATA_CACHE.mkdir(parents=True, exist_ok=True)
-    target = DATA_CACHE / entry["filename"]
-    if not target.exists():
-        with tempfile.TemporaryDirectory(dir=DATA_CACHE) as temporary:
-            download = Path(temporary) / "download"
-            with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            if checksum(download) != entry["sha256"]:
-                raise ValueError(f"{name} download checksum mismatch")
-            download.replace(target)
-    if target.is_symlink() or checksum(target) != entry["sha256"]:
-        raise ValueError(f"{name} cached asset checksum mismatch")
+    digest = entry["sha256"]
+    cache_root = prepare_cache_root()
+    data_root = cache_root / "default-assets"
+    if data_root.is_symlink():
+        raise ValueError("Input method data cache directory must not be a symlink")
+    entry_dir = data_root / digest
+    target = entry_dir / entry["filename"]
+    with cache_lock(cache_root / "locks", f"asset-{name}-{digest[:16]}"):
+        if entry_dir.is_symlink():
+            raise ValueError("Input method data cache entry must not be a symlink")
+        entry_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not target.exists() and not target.is_symlink():
+            with tempfile.TemporaryDirectory(dir=entry_dir) as temporary:
+                download = Path(temporary) / "download"
+                with urllib.request.urlopen(entry["url"], timeout=60) as response, download.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                if sha256(download) != digest:
+                    raise ValueError(f"{name} download checksum mismatch")
+                os.replace(download, target)
+        if target.is_symlink() or not target.is_file() or sha256(target) != digest:
+            raise ValueError(f"{name} cached asset checksum mismatch")
     return target
 
 
@@ -118,6 +185,9 @@ def prepare_data(resources: Path) -> None:
         if not required.is_file():
             raise ValueError(f"Missing bundled input method data: {required.name}")
     shutil.copy2(DATA_MANIFEST_PATH, resources / "InputMethodDataManifest.json")
+    # Runtime-only translator. Keep it out of SharedData, which is copied into the user's profile.
+    (resources / "lua").mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "Resources/rill_correction.lua", resources / "lua")
 
 
 def assemble(executable: Path, output: Path) -> None:
@@ -129,7 +199,7 @@ def assemble(executable: Path, output: Path) -> None:
         (contents / name).mkdir(parents=True, exist_ok=True)
     prepare_data(contents / "Resources")
     icon = ROOT / "Resources/AppIcon/RillInputMethodTemplate.tiff"
-    icon_name = f"RillInputMethod-{hashlib.sha256(icon.read_bytes()).hexdigest()[:16]}Template.tiff"
+    icon_name = f"RillInputMethod-{sha256(icon)[:16]}Template.tiff"
     shutil.copy2(icon, contents / "Resources" / icon_name)
     shutil.copy2(executable, contents / "MacOS/RillInputMethod")
     subprocess.run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks",
@@ -146,7 +216,8 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleIdentifier": identifier, "CFBundleName": "Rill", "CFBundleDisplayName": "Rill",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
-        "CFBundleVersion": "3", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        # Increment for input method updates independently of the host application's build.
+        "CFBundleVersion": "7", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",
@@ -179,9 +250,14 @@ def assemble(executable: Path, output: Path) -> None:
                     contents / "Resources/Licenses", dirs_exist_ok=True)
 
 
-def sign_bundle(output: Path, identity: str) -> None:
+def signing_identity(identity: str) -> str:
     if identity != "-" and re.fullmatch(r"[0-9A-Fa-f]{40}", identity) is None:
         raise ValueError("Signing identity must be '-' or a SHA-1 certificate hash")
+    return identity
+
+
+def sign_bundle(output: Path, identity: str) -> None:
+    signing_identity(identity)
     output = output.resolve(strict=True)
     if output.suffix != ".app" or not output.is_dir():
         raise ValueError("Signing target must be an existing app bundle")
@@ -212,18 +288,25 @@ def sign_bundle(output: Path, identity: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--executable", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--executable", type=Path)
+    source.add_argument("--sign-existing", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--sign-existing", type=Path)
-    parser.add_argument("--unsigned", action="store_true")
-    parser.add_argument("--signing-identity", default="-")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--unsigned", action="store_true")
+    signing.add_argument("--signing-identity", type=signing_identity, default="-")
     args = parser.parse_args()
     if args.sign_existing:
-        sign_bundle(args.sign_existing, args.signing_identity)
-    elif args.executable is not None and args.output is not None:
+        if args.output or args.unsigned:
+            parser.error("--sign-existing cannot be combined with --output or --unsigned")
+        try:
+            sign_bundle(args.sign_existing, args.signing_identity)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        if not args.executable.is_file() or not args.output or args.output.resolve().suffix != ".app":
+            parser.error("assembly requires an existing --executable and an --output ending in .app")
         assemble(args.executable, args.output)
         if not args.unsigned:
             sign_bundle(args.output, args.signing_identity)
-    else:
-        parser.error("--executable and --output are required when assembling")

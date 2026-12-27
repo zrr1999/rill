@@ -329,6 +329,7 @@ final class TrustedLocalSpeechCatalogTests: XCTestCase {
       }
     )
 
+    harness.model.setSpeechModelResident(models[0].id, resident: true)
     harness.model.setSpeechModelEnabled(models[1].id, enabled: true)
     harness.model.setSpeechModelResident(models[1].id, resident: true)
     harness.model.setSpeechModelResident(models[0].id, resident: false)
@@ -337,8 +338,8 @@ final class TrustedLocalSpeechCatalogTests: XCTestCase {
 
     XCTAssertEqual(harness.model.settings.residentSpeechModelIDs, [models[1].id])
     let calls = await probe.snapshot()
-    XCTAssertEqual(calls.map(\.added), [[models[1].id], []])
-    XCTAssertEqual(calls.map(\.removed), [[], [models[0].id]])
+    XCTAssertEqual(calls.map(\.added), [[models[0].id], [models[1].id], []])
+    XCTAssertEqual(calls.map(\.removed), [[], [], [models[0].id]])
   }
 
   func testResidentModelBudgetRequiresExplicitConfirmationAndInvalidatesOnChange() {
@@ -367,6 +368,7 @@ final class TrustedLocalSpeechCatalogTests: XCTestCase {
       localSpeechPhysicalMemoryGiB: 8
     )
 
+    harness.model.setSpeechModelResident(models[0].id, resident: true)
     harness.model.setSpeechModelEnabled(models[1].id, enabled: true)
     harness.model.setSpeechModelResident(models[1].id, resident: true)
 
@@ -400,7 +402,7 @@ final class TrustedLocalSpeechCatalogTests: XCTestCase {
     )
 
     harness.model.setSpeechModelEnabled(models[1].id, enabled: true)
-    try? await Task.sleep(for: .milliseconds(20))
+    await harness.model.voice.enabledSpeechModelPreparationTasks[models[1].id]?.value
     let preparedModelIDs = await probe.snapshot()
 
     XCTAssertEqual(preparedModelIDs, [models[1].id])
@@ -425,6 +427,7 @@ final class TrustedLocalSpeechCatalogTests: XCTestCase {
       defaultLocalSpeechModelIdentifier: modelID
     )
     await waitUntil { !harness.model.settings.isLoading }
+    harness.model.setSpeechModelResident(modelID, resident: true)
     harness.model.applyResidentSpeechBudgetConfirmation(harness.model.residentSpeechModelBudget.confirmationFingerprint)
 
     harness.model.recordMeasuredSpeechModelPeak(

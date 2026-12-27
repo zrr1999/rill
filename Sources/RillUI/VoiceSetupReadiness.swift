@@ -5,6 +5,7 @@ public enum VoiceSetupProviderReadiness: Sendable, Equatable {
   case loading
   case localPreparing(progress: Double)
   case localReady
+  case localDisabled
   case localUnavailable(LocalSpeechAvailability)
   case localPreviouslyPrepared
   case localNeedsPreparation(downloadIfNeeded: Bool)
@@ -14,6 +15,7 @@ public enum VoiceSetupProviderReadiness: Sendable, Equatable {
     case .localReady:
       return true
     case .loading,
+      .localDisabled,
       .localPreparing,
       .localUnavailable,
       .localPreviouslyPrepared,
@@ -124,26 +126,22 @@ extension AppModel {
     }
   }
 
-  /// Trusted-model (model pool) readiness. Pool models are prepared by the
-  /// enable/resident synchronization rather than the legacy warm-up path, so
-  /// a recorded preparation plus pool membership is sufficient — the user
-  /// must not be asked to re-confirm after every relaunch.
+  /// A disabled selection opts out of setup and cannot be used for practice.
+  /// A downloaded, enabled model is ready even when it is not kept in memory.
   private var trustedModelPoolReadiness: VoiceSetupProviderReadiness {
+    let selected = selectedTrustedLocalSpeechModelIdentifier
+    if !selected.isEmpty, !settings.enabledSpeechModelIDs.contains(selected) {
+      return .localDisabled
+    }
     switch self.voice.localSpeechPreparationState {
     case .preparing:
       return .localPreparing(progress: self.voice.localSpeechPreparationProgress)
-    case .ready:
-      return .localReady
-    case .idle:
+    case .ready, .idle:
       if self.voice.localSpeechPreparationError != nil {
         return .localPreparationFailed
       }
-      let selected = selectedTrustedLocalSpeechModelIdentifier
-      guard !selected.isEmpty else {
-        return .localNeedsPreparation(downloadIfNeeded: true)
-      }
-      if self.settings.enabledSpeechModelIDs.contains(selected),
-        self.voice.downloadedLocalSpeechModels.contains(selected)
+      if !selected.isEmpty,
+        self.voice.localSpeechPreparedModelIdentifier == selected || self.voice.downloadedLocalSpeechModels.contains(selected)
       {
         return .localReady
       }
@@ -174,19 +172,44 @@ extension AppModel {
   }
 }
 
-/// Session-only presentation; readiness remains the source of truth.
 public enum VoiceSetupPresentation { case waiting, presented, dismissed, complete }
 
 extension AppModel {
+  var shouldOfferVoiceSetup: Bool {
+    let readiness = voiceSetupReadiness
+    return voiceSetupPresentation != .waiting && readiness.provider != .localDisabled
+      && (!readiness.isComplete || !didFinishVoiceSetup)
+  }
+
   public func considerInitialVoiceSetup() {
     let readiness = voiceSetupReadiness
-    if readiness.isComplete {
-      voiceSetupPresentation = .complete
-    } else if voiceSetupPresentation == .waiting,
-      readiness.globalInput != .checking,
+    if readiness.provider == .localDisabled {
+      voiceSetupPresentation = .dismissed
+      return
+    }
+    if !readiness.isComplete { voiceSetupPractice = VoiceSetupPractice() }
+    guard voiceSetupPresentation == .waiting, readiness.globalInput != .checking,
       readiness.provider != .loading, readiness.privacy != .loading
-    {
-      voiceSetupPresentation = .presented
+    else { return }
+    initialMicrophoneRequestPending = readiness.microphone == .unknown && activeVoiceInputWorkflow != nil
+    voiceSetupPresentation = readiness.isComplete && didFinishVoiceSetup ? .complete : .presented
+  }
+
+  /// Wait for the setup sheet to be visible in the foreground. Reopening
+  /// setup or returning from System Settings must not start another request.
+  func requestInitialMicrophoneAccessIfNeeded(isActive: Bool) {
+    guard isActive, initialMicrophoneRequestPending, voiceSetupPresentation == .presented else { return }
+    initialMicrophoneRequestPending = false
+    guard !hasBegunApplicationShutdown, permissionSnapshot.microphone == .unknown, activeVoiceInputWorkflow != nil else { return }
+    requestMicrophonePermission()
+  }
+
+  func finishVoiceSetup() {
+    guard voiceSetupReadiness.isComplete else { return }
+    voiceSetupPresentation = .complete
+    if !didFinishVoiceSetup {
+      didFinishVoiceSetup = true
+      persistStringSetting("true", for: .voiceSetupCompleted)
     }
   }
 }

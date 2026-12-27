@@ -18,6 +18,7 @@ METRICS = (
     "release_to_saved_ms",
     "release_to_paste_posted_ms",
     "worker_request_ms",
+    "worker_finish_to_final_ms",
     "worker_inference_ms",
     "peak_memory_bytes",
     "model_prepare_ms",

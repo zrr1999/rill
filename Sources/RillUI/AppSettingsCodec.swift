@@ -8,8 +8,11 @@ enum AppSettingsCodec {
   static let vocabularyRulesSettingKey = AppSettingKey(rawValue: "vocabulary.rules")!
   static let vocabularyLibrarySettingKey = AppSettingKey.vocabularyLibrary
   static let workflowLibrarySettingKey = AppSettingKey.workflowLibrary
-  static let settingsLoadKeys: [AppSettingKey] = [
+  static let launcherSettingKeys = ProjectEditor.allCases.map { $0.provider.settingKey } + [.launcherShortcutEnabled]
+  static let settingsLoadKeys = baseSettingKeys + launcherSettingKeys
+  private static let baseSettingKeys: [AppSettingKey] = [
     .interfaceLanguage,
+    .voiceSetupCompleted,
     .customWorkflows,
     .workflowLibrary,
     .systemClipboardCaptureEnabled,
@@ -48,6 +51,7 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
     .recordRetentionPeriod,
     .legacyClipboardHistoryRetentionPeriod,
     .runHistoryRetentionPeriod,
@@ -65,6 +69,7 @@ enum AppSettingsCodec {
     .privacyCloudProcessingAuthorizations,
     .privacyHistoryPreviewMode,
     .privacySecureInputConservativeMode,
+    .privacyClipboardSecretHandling,
   ]
   static let openAIConfigurationSettingKeys: Set<AppSettingKey> = [
     .openAIBaseURL,
@@ -259,7 +264,7 @@ enum AppSettingsCodec {
     case .inputMethodLearning: .input
     case .iCloudSyncSettings: .privacy
     case .iCloudClipboardCheckpoint, .iCloudVocabularyCheckpoint, .iCloudRimeCheckpoint: nil
-    case .interfaceLanguage:
+    case .interfaceLanguage, .voiceSetupCompleted:
       .interface
     case .systemClipboardCaptureEnabled,
       .recordHistoryVisibility,
@@ -278,7 +283,8 @@ enum AppSettingsCodec {
       .speechModelMeasuredPeaks,
       .openAIBaseURL, .openAIModel:
       .speech
-    case .longRecordingModeEnabled, .recordingDurationLimit:
+    case .launcherCursorProjectsEnabled, .launcherVSCodeProjectsEnabled, .launcherCodexProjectsEnabled,
+      .launcherShortcutEnabled, .longRecordingModeEnabled, .recordingDurationLimit:
       .input
     case .vocabularyRules, .vocabularyLibrary:
       .vocabulary
@@ -306,6 +312,7 @@ enum AppSettingsCodec {
       .privacyCloudProcessingAuthorizations,
       .privacyHistoryPreviewMode,
       .privacySecureInputConservativeMode,
+      .privacyClipboardSecretHandling,
       .recordRetentionPeriod,
       .runHistoryRetentionPeriod,
       .localHistoryMaintenanceState,
@@ -468,6 +475,7 @@ enum AppSettingsCodec {
       ),
       .privacyHistoryPreviewMode: policy.historyPreviewMode.rawValue,
       .privacySecureInputConservativeMode: policy.secureInputConservativeMode ? "true" : "false",
+      .privacyClipboardSecretHandling: policy.clipboardSecretHandling.rawValue,
     ]
   }
 
@@ -510,6 +518,12 @@ enum AppSettingsCodec {
     {
       policy.historyPreviewMode = historyPreviewMode
     }
+    if let rawHandling = values[.privacyClipboardSecretHandling] {
+      guard let handling = SystemClipboardSecretHandling(rawValue: rawHandling) else {
+        throw PrivacyPolicySettingsSourceError.unavailable("Clipboard secret handling is invalid.")
+      }
+      policy.clipboardSecretHandling = handling
+    }
     if let rawSecureInputMode = values[.privacySecureInputConservativeMode] {
       policy.secureInputConservativeMode = storedBoolean(
         rawSecureInputMode,
@@ -538,6 +552,9 @@ enum AppSettingsCodec {
 
     if let value = values[.interfaceLanguage], AppLanguage(rawValue: value) == nil {
       invalidKeys.insert(.interfaceLanguage)
+    }
+    if let value = values[.voiceSetupCompleted], storedBooleanIfValid(value) == nil {
+      invalidKeys.insert(.voiceSetupCompleted)
     }
     if let value = values[.recordHistoryVisibility],
       RecordHistoryVisibility(rawValue: value) == nil
@@ -571,8 +588,8 @@ enum AppSettingsCodec {
     {
       invalidKeys.insert(.speechModelMeasuredPeaks)
     }
-    if let value = values[.longRecordingModeEnabled], storedBooleanIfValid(value) == nil {
-      invalidKeys.insert(.longRecordingModeEnabled)
+    for key in launcherSettingKeys + [.longRecordingModeEnabled] {
+      if let value = values[key], storedBooleanIfValid(value) == nil { invalidKeys.insert(key) }
     }
     if let value = values[.recordingDurationLimit],
       RecordingDurationLimit(rawValue: value) == nil

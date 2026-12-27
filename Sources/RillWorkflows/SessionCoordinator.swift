@@ -615,6 +615,7 @@ public extension SessionCoordinator {
       let deliverySummary = try await deliver(
         finalText: finalText,
         recognition: resolvedRecognition,
+        capturedAudio: capturedAudio,
         in: session
       )
       correctionSource.storedRecordID = deliverySummary.storedRecordID
@@ -1691,12 +1692,16 @@ private extension SessionCoordinator {
   private func deliver(
     finalText: String,
     recognition: RecognitionResult,
+    capturedAudio: CapturedAudio? = nil,
     in session: RunSession
   ) async throws -> DeliveryExecutionSummary {
     state = .delivering(session.runID)
     return try await outputExecutor.deliver(
-      finalText: finalText, recognition: recognition, in: session,
-      bufferEntryID: speechBufferInputs[session.runID]?.id
+      finalText: finalText,
+      recognition: recognition,
+      in: session,
+      bufferEntryID: speechBufferInputs[session.runID]?.id,
+      capturedAudio: capturedAudio
     )
   }
 

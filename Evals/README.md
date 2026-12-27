@@ -12,12 +12,13 @@ Python environment; it neither loads models nor calls providers. The commands be
 | --- | --- | --- | --- |
 | `asr` | Authorized local recordings; `ASR/collection-plan.json` is an unfilled collection plan | CER/WER, critical content, silence hallucination, paired noninferiority | Local replay and comparison |
 | `text-rewrite` | `TextRewrite/cases.json` | All expected-content matches; ignores punctuation and whitespace, preserves case; protected literals match exactly | Explicit provider calls, three repetitions |
+| `text-rewrite --long-form` | `TextRewrite/long-form.json` | Report protected literals, meaning cues, filler removal and paragraph breaks separately | Explicit provider calls, three repetitions |
 | `vocabulary-correction` | `VocabularyCorrection/cases.json` | Report exact matches after trimming surrounding whitespace, preservation mismatches and fallbacks | Explicit DeepSeek calls, three repetitions |
 | `context-correction` | `ContextCorrection/cases.json` | Report content matches ignoring punctuation, whitespace and case, plus fallbacks | Explicit DeepSeek calls; fixed synthetic reference images |
 
 The vocabulary and context suites have no automatic quality threshold. Their
 completed reports say `not_assessed`; they do not manufacture a quality pass.
-Text rewrite retains its all-matches requirement. A failed request cannot be
+Short text rewrite retains its all-matches requirement. A failed request cannot be
 replaced by an expected answer. Small synthetic corpora are regression signals,
 not estimates of production accuracy.
 
@@ -29,6 +30,18 @@ count in the output must match the expectation. Swift checks this during executi
 and the Python reporter independently checks the raw output against the corpus.
 Other content retains the existing normalization rule.
 
+Both rewrite suites use the packaged cleanup step, including its content check.
+Each sample runs with and without a synthetic reference, alternating order between
+repetitions. The long suite spans about 100 to 1,000 characters. It counts exact
+literal occurrences against the input, checks for at least one phrase in each
+`meaning_units` group, searches for remaining `disfluencies` ignoring punctuation and
+spacing, and counts paragraphs separated by blank lines. A fallback earns no edit
+credit. A completed run without provider failures reports `not_assessed`. Inspect
+the private outputs for changes in scope, conditions, commitments and tone.
+An equivalent paraphrase can miss a cue and a contradiction can retain it.
+The long-form performance report includes per-category request timing to separate
+shorter dictation from the thousand-character sample.
+
 ## Run explicitly
 
 ```sh
@@ -38,6 +51,7 @@ uv run --locked --project tools rill-eval-quality context-correction
 
 # Set OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL securely.
 uv run --locked --project tools rill-eval-quality text-rewrite
+uv run --locked --project tools rill-eval-quality text-rewrite --long-form
 ```
 
 These commands send the selected corpus to the configured provider. They do not

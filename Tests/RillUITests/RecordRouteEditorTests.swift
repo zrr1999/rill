@@ -1,0 +1,54 @@
+import AppKit
+import RillCore
+import RillTestSupport
+import SwiftUI
+import XCTest
+@testable import RillUI
+
+@MainActor
+final class RecordRouteEditorTests: NativeAccessibilityTestCase {
+  func testDesktopScrollingReachesLowestPriorityDeliveryRuleWithoutMountingEveryCard() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
+    let model = makeHarness().model
+    let workspace = model.recordWorkspace
+    await workspace.refresh()
+    let target = try XCTUnwrap(workspace.snapshot.collections.first?.id)
+    let rules = (1...120).map {
+      DeliveryRouteRule(
+        matcher: .init(targetBundleIdentifiers: ["org.example.source\($0)"]),
+        priority: $0, sourceCollectionIDs: [target], sink: .systemClipboard)
+    }
+    await workspace.replaceDeliveryRules(rules)
+    XCTAssertEqual(workspace.snapshot.deliveryRules.count, rules.count)
+    let window = desktopTestPanel(size: NSSize(width: 760, height: 640))
+    window.setAccessibilityIdentifier("route-\(UUID().uuidString)")
+    defer { window.close() }
+    let view = NSHostingView(rootView: RecordRouteEditorView(workspace: workspace, language: .english))
+    view.sizingOptions = []
+    window.contentView = view
+    await present(window)
+    func labels() -> Set<String> { Set(accessibilityText(window).components(separatedBy: "\n")) }
+    let initial = labels()
+    XCTAssertTrue(initial.contains("org.example.source120"))
+    XCTAssertFalse(initial.contains("org.example.source1"))
+    func findScroll(_ node: NSView) -> NSScrollView? {
+      if let scroll = node as? NSScrollView { return scroll }
+      for child in node.subviews {
+        if let scroll = findScroll(child) { return scroll }
+      }
+      return nil
+    }
+    let scroll = try XCTUnwrap(findScroll(view))
+    await wait(window) {
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.documentRect.maxY - scroll.contentView.bounds.height))
+      scroll.reflectScrolledClipView(scroll.contentView)
+      return labels().contains("org.example.source1")
+    }
+    XCTAssertTrue(press(try XCTUnwrap(buttons(L10n.recordText(.edit, language: .english), in: window).last)))
+    await wait(window) { window.attachedSheet != nil }
+    let editor = try XCTUnwrap(window.attachedSheet)
+    XCTAssertTrue(accessibilityText(editor).components(separatedBy: "\n").contains("org.example.source1"))
+    window.endSheet(editor)
+    await workspace.shutdown()
+  }
+}

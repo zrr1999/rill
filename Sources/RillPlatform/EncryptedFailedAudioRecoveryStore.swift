@@ -1686,20 +1686,25 @@ public actor EncryptedFailedAudioRecoveryStore: FailedAudioRecoveryStore {
       throw FailedAudioRecoveryError.storageUnavailable
     }
 
-    while true {
-      if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { break }
+    // Startup probes run synchronously on the main thread. Do not wait there:
+    // an unavailable binding requires the existing key and prevents repair.
+    // Background readers can wait briefly for a writer to finish a pair.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    var observedContention = false
+    while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
       let lockError = errno
+      guard !Thread.isMainThread, ContinuousClock.now < deadline, !Task.isCancelled else {
+        throw FailedAudioRecoveryError.storageUnavailable
+      }
       if lockError == EINTR { continue }
       guard lockError == EWOULDBLOCK || lockError == EAGAIN else {
         throw FailedAudioRecoveryError.storageUnavailable
       }
-      hooks.didObserveContention()
-      while flock(descriptor, LOCK_EX) != 0 {
-        guard errno == EINTR else {
-          throw FailedAudioRecoveryError.storageUnavailable
-        }
+      if !observedContention {
+        hooks.didObserveContention()
+        observedContention = true
       }
-      break
+      Thread.sleep(forTimeInterval: 0.01)
     }
     return try operation(descriptor)
   }

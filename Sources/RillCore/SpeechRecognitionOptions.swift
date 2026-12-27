@@ -25,6 +25,8 @@ public struct SpeechRecognitionRequestOptions: Sendable, Equatable {
   public var vocabulary: RecognitionVocabularySnapshot?
   public var language: String?
   public var hints: RecognitionHints
+  /// Set at admission for live dictation with a content-preserving cleanup step.
+  public var allowsPauseSegmentation = false
 
   public init(
     modelID: String? = nil,

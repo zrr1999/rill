@@ -106,6 +106,56 @@ private actor PrivacyContextSequence {
 }
 
 final class PrivacyRunGateTests: XCTestCase {
+  func testStartupDisclosureMatchesRecordingWithoutConfirmingOrBypassingSensitiveApps() async throws {
+    let models = LanguageModelSettingsSource()
+    let workflow = makeRunWorkflow(recognizerID: "remote.speech")
+    let probe = ConfirmationProbe()
+    let policy = PrivacyPolicySettings(sensitiveAppRules: [SensitiveAppRule(bundleIdentifier: "com.example.vault")])
+    let privacy = PrivacyPolicySettingsSource(initialSettings: policy)
+    var gate = PrivacyRunGate(
+      settingsProvider: { try privacy.currentSettings() },
+      cloudConfirmationProvider: { workflow, _, destinations, snapshot in
+        await probe.record()
+        guard let scope = CloudProcessingAuthorization(workflow: workflow, processingDestinations: destinations, modelSnapshot: snapshot)
+        else { return false }
+        return (try? privacy.currentSettings().cloudProcessingAuthorizations.contains { $0.hasSameScope(as: scope) }) == true
+      }
+    )
+    gate.modelSnapshotProvider = { try models.snapshot(for: $0) }
+    XCTAssertNil(gate.cloudTextConfirmation(for: workflow))
+    models.update(OpenAISettings(apiKey: "test-key", model: "gpt-5.6-luna"))
+    XCTAssertNil(gate.cloudTextConfirmation(for: makeRunWorkflow(recognizerID: "sherpa-onnx.local")))
+    XCTAssertNil(gate.cloudTextConfirmation(for: makeRunWorkflow(recognizerID: "unknown")))
+    XCTAssertNil(
+      gate.cloudTextConfirmation(
+        for: makeRunWorkflow(
+          recognizerID: "remote.speech", actionIDs: [ExternalOutputActionID.webhookPost])))
+    let request = try XCTUnwrap(gate.cloudTextConfirmation(for: workflow))
+    XCTAssertEqual(request.serviceHost, "api.openai.com")
+    XCTAssertEqual(request.workflow, workflow.presentation)
+    let before = await probe.snapshot()
+    XCTAssertEqual(before, 0)
+    var allowed = policy
+    allowed.cloudProcessingAuthorizations = [request.authorization]
+    privacy.update(allowed)
+
+    func run(_ bundleID: String) async throws {
+      let context = makeRunContext(bundleIdentifier: bundleID)
+      _ = try await gate.captureAuthorizedWorkflowRunContext(
+        privacyContextProvider: { context }, contextProvider: { _ in context },
+        recognitionOptionsProvider: { _, _ in .empty }, workflow: workflow)
+    }
+    try await run("com.example.editor")
+    do {
+      try await run("com.example.vault")
+      XCTFail("A remembered grant must not override the sensitive app rule.")
+    } catch let error as PrivacyRunGate.GateError {
+      XCTAssertEqual(error, .cloudProcessingBlocked)
+    }
+    let after = await probe.snapshot()
+    XCTAssertEqual(after, 1)
+  }
+
   func testAdmissionAndCloudConfirmationShareTheFrozenModelBinding() async throws {
     let models = LanguageModelSettingsSource()
     let original = OpenAISettings(apiKey: "test-key", model: "gpt-5.6-luna")

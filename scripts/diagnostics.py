@@ -20,8 +20,9 @@ from pathlib import Path
 import plistlib
 import sqlite3
 import statistics
-import tempfile
 import time
+
+from file_io import atomic_write, write_json
 
 ROOT = Path.home() / "Library/Application Support/Rill/Diagnostics"
 DATABASE = ROOT.parent / "rill.sqlite"
@@ -51,18 +52,6 @@ LABELS = {
     "injection_action": "存储动作结束 → 文字注入动作结束",
     "release_to_injection": "松键 → 注入动作结束（含恢复等待）",
 }
-
-
-def atomic_write(name, content):
-    fd, temporary = tempfile.mkstemp(prefix=".export-", dir=ROOT)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            output.write(content)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, ROOT / name)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 def utc(timestamp):
@@ -130,10 +119,10 @@ def export_snapshot():
         }
         summary["version_note"] = "Installed artifact at export time; historical events have no per-run build identity."
     header = {"type": "export", **summary}
-    atomic_write("diagnostics.jsonl", "\n".join(
+    atomic_write(ROOT / "diagnostics.jsonl", "\n".join(
         json.dumps(value, ensure_ascii=False) for value in [header, *events]
     ) + "\n")
-    atomic_write("summary.json", json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+    write_json(ROOT / "summary.json", summary, sort_keys=False)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
@@ -267,7 +256,7 @@ def analyze_snapshot(*, refresh=False):
     if header["event_count"] != len(events):
         raise ValueError("Incomplete export")
     report = scan(header, events)
-    atomic_write("performance-scan.json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    write_json(ROOT / "performance-scan.json", report, sort_keys=False)
     lines = ["# Rill 第一轮性能扫描", "", f"数据导出时间：{header['exported_at_utc']}",
              "", "单位为毫秒；下表统计完整语音运行。缺少端点的指标不计入，n 是有效样本数。", ""]
     for name, cohort in report["cohorts"].items():
@@ -277,7 +266,7 @@ def analyze_snapshot(*, refresh=False):
             lines.append(f"| {LABELS[metric]} | {item['n']} | {item['p50_ms']} | {item['p95_ms']} |")
         lines.append("")
     lines += ["## 解释边界", ""] + [f"- {item}" for item in report["limitations"]]
-    atomic_write("performance-scan.md", "\n".join(lines) + "\n")
+    atomic_write(ROOT / "performance-scan.md", "\n".join(lines) + "\n")
     print(json.dumps({k: v for k, v in report.items() if k not in ("runs", "limitations")}, ensure_ascii=False, indent=2))
 
 

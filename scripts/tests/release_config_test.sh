@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # These tests must not inherit release CI signing configuration.
-unset NOTARY_KEYCHAIN
+unset NOTARY_KEYCHAIN RILL_NIGHTLY_TAG
 
 # Git exports repository-local variables to hooks. This suite creates and
 # executes independent fixture repositories, so inherited paths such as
@@ -657,6 +657,30 @@ run_release_index_flags_case() {
   echo "PASS: release index validation follows Git flags in each locale"
 }
 
+run_nightly_identity_case() {
+  local repository="$TEST_ROOT/nightly-identity"
+  create_release_source_fixture "$repository"
+  (
+    set --
+    # shellcheck source=/dev/null
+    source "$RELEASE_SCRIPT"
+    PROJECT_DIR="$repository"
+    DO_NOTARIZE=true
+    RILL_NIGHTLY_TAG="v1.2.3-nightly.20261212.42"
+    git -C "$repository" tag "$RILL_NIGHTLY_TAG"
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_APP_VERSION" == 1.2.3 && "$RESOLVED_VERSION_LABEL" == "${RILL_NIGHTLY_TAG#v}" ]]
+    nightly_build="$(get_build_number)"
+    unset RILL_NIGHTLY_TAG
+    validate_notarized_release_source
+    resolve_build_identity
+    [[ "$RESOLVED_VERSION_LABEL" == 1.2.3 && "$(get_build_number)" -gt "$nightly_build" ]]
+  )
+  PASSED=$((PASSED + 1))
+  echo "PASS: a stable tag supersedes a Nightly on the same commit"
+}
+
 run_release_source_revalidation_case() {
   local repository="$TEST_ROOT/source-revalidation-repository"
   local output=""
@@ -743,6 +767,7 @@ run_process_enumeration_failure_case
 run_first_install_concurrent_target_case
 run_existing_install_concurrent_identity_case
 run_release_index_flags_case
+run_nightly_identity_case
 run_release_source_revalidation_case
 run_local_icloud_profile_case
 

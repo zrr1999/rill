@@ -2,11 +2,15 @@ import XCTest
 @testable import RillCore
 
 final class SettingsModelsTests: XCTestCase {
-  func testWhisperKitDefaultsAllowExplicitDownloadWithoutBackgroundPrewarm() {
+  func testLocalSpeechDefaultsAllowOnDemandUseWithoutResidency() throws {
     let settings = LocalSpeechSettings()
 
     XCTAssertTrue(settings.downloadIfNeeded)
     XCTAssertFalse(settings.prewarm)
+    XCTAssertEqual(settings.enabledModelIDs, ["qwen3-asr-0.6b-mlx-8bit"])
+    XCTAssertTrue(settings.residentModelIDs.isEmpty)
+    let legacy = try JSONDecoder().decode(LocalSpeechSettings.self, from: Data("{}".utf8))
+    XCTAssertTrue(legacy.residentModelIDs.isEmpty)
   }
 
   func testSpeechModelBudgetCountsUniqueModelsAndUsesConservativeFallbacks() {

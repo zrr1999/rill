@@ -114,22 +114,24 @@ extension SettingsView {
             .disabled(privacySettingsControlsDisabled)
           }
 
-          ForEach(
-            model.settings.privacyPolicySettings.cloudProcessingAuthorizations.sorted {
-              $0.grantedAt > $1.grantedAt
-            }
-          ) { authorization in
-            HStack {
-              Label(authorization.workflowName, systemImage: RillSystemSymbol.cloud.rawValue)
-                .lineLimit(1)
-              Spacer()
-              Button(
-                L10n.privacyText(.revokeAuthorization, language: model.settings.language)
-              ) {
-                model.revokeCloudProcessingAuthorization(authorization.id)
+          LazyVStack(spacing: 8) {
+            ForEach(
+              model.settings.privacyPolicySettings.cloudProcessingAuthorizations.sorted {
+                $0.grantedAt > $1.grantedAt
               }
-              .buttonStyle(.borderless)
-              .disabled(privacySettingsControlsDisabled)
+            ) { authorization in
+              HStack {
+                Label(authorization.workflowName, systemImage: RillSystemSymbol.cloud.rawValue)
+                  .lineLimit(1)
+                Spacer()
+                Button(
+                  L10n.privacyText(.revokeAuthorization, language: model.settings.language)
+                ) {
+                  model.revokeCloudProcessingAuthorization(authorization.id)
+                }
+                .buttonStyle(.borderless)
+                .disabled(privacySettingsControlsDisabled)
+              }
             }
           }
 
@@ -145,6 +147,20 @@ extension SettingsView {
           .quaternary.opacity(RillCardProminence.prominent.fillOpacity),
           in: RoundedRectangle(cornerRadius: RillRadius.badge, style: .continuous)
         )
+      }
+
+      SystemClipboardSecretSettingsView(
+        language: model.settings.language,
+        selection: Binding(
+          get: { model.settings.privacyPolicySettings.clipboardSecretHandling },
+          set: { model.setClipboardSecretHandling($0) }
+        ),
+        disabled: privacySettingsControlsDisabled,
+        vaultAvailable: model.recordInteractions.makeVaultSession != nil
+      ) {
+        if let session = model.recordInteractions.makeVaultSession?() {
+          presentedSheet = .clipboardVault(session)
+        }
       }
 
       Toggle(
@@ -211,9 +227,11 @@ extension SettingsView {
           .font(.caption)
           .foregroundStyle(.secondary)
       } else {
-        ForEach(model.settings.privacyPolicySettings.sensitiveAppRules) { rule in
-          sensitiveAppRuleRow(rule)
-            .disabled(privacySettingsControlsDisabled)
+        LazyVStack(alignment: .leading, spacing: RillSpacing.row) {
+          ForEach(model.settings.privacyPolicySettings.sensitiveAppRules) { rule in
+            sensitiveAppRuleRow(rule)
+              .disabled(privacySettingsControlsDisabled)
+          }
         }
       }
     }

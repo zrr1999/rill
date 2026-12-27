@@ -104,7 +104,12 @@ final class SmartCleanupRenderTests: XCTestCase {
         model.vocabulary.addVocabularyEntry(to: VocabularyCollection.personalID, kind: .mapping, pattern: "地普西克", replacement: "DeepSeek")
         let surfaces: [(String, AnyView, NSSize)] = [
           (
-            "vocabulary-manager", AnyView(VocabularyCollectionCard(model: model, collection: model.vocabulary.vocabularyCollections[0]).padding(24)),
+            "vocabulary-manager",
+            AnyView(
+              VocabularyCollectionCard(
+                model: model, collection: model.vocabulary.vocabularyCollections[0],
+                bindings: model.vocabulary.vocabularyCollectionBindings.filter { $0.collectionID == model.vocabulary.vocabularyCollections[0].id }
+              ).padding(24)),
             NSSize(width: 560, height: 360)
           ),
           (

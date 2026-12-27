@@ -86,6 +86,31 @@ final class RecordPanelCollectionTests: XCTestCase {
     XCTAssertFalse(controller.isVisible)
   }
 
+  func testLauncherCannotTakeOverTheWindowDuringDraftCommit() async throws {
+    let store = RecordStore()
+    let id = try await store.createBufferDraft(text: "Pending delivery")
+    let (model, output) = makeHarness(store)
+    let controller = makeController(model: model, output: output, editingActivity: { _ in })
+    show(controller, model: model)
+    let editor = model.recordWorkspace.buffers.editor
+    await editor.refresh()
+    editor.select(id)
+    await editor.waitForPendingWrites()
+    editor.send()
+    XCTAssertTrue(editor.isBusy)
+    controller.showLauncher(model: model)
+    XCTAssertNotNil(controller.quickPanelModel)
+    XCTAssertTrue(editor.isVisible)
+    await editor.waitForPendingWrites()
+    try await waitUntil { !controller.isVisible && !model.recordWorkspace.buffers.isSending }
+    controller.showLauncher(model: model)
+    XCTAssertNil(controller.quickPanelModel)
+    XCTAssertTrue(controller.isVisible)
+    await controller.shutdown()
+    await editor.shutdown()
+    await output.shutdown()
+  }
+
   func testDesktopSendingDismissesPanelAndDoesNotRecaptureAChangedTarget() async throws {
     guard try await requireInteractiveDesktop() else { return }
     for reduceMotion in [false, true] {

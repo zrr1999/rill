@@ -125,6 +125,22 @@ public final class LocalInputMethodChannel {
     return false
   }
 
+  /// Only the authenticated input method instance selected by the installer may receive this request.
+  public func requestExitIfIdle(processID: pid_t) -> Bool {
+    guard host, processID > 0 else { return false }
+    for (peer, connection) in connections where connection.authenticated {
+      var pid: pid_t = 0
+      var length = socklen_t(MemoryLayout.size(ofValue: pid))
+      var uid: uid_t = 0
+      var gid: gid_t = 0
+      guard getpeereid(connection.descriptor, &uid, &gid) == 0, uid == geteuid(),
+        getsockopt(connection.descriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0, pid == processID
+      else { continue }
+      return send(InputMethodMessage(.quitIfIdle(expires: Date().addingTimeInterval(2))), to: peer)
+    }
+    return false
+  }
+
   public func shutdown() {
     guard !stopped else { return }
     stopped = true

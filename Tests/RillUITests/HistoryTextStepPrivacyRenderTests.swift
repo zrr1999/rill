@@ -8,10 +8,8 @@ import XCTest
 
 @MainActor
 final class HistoryTextStepPrivacyRenderTests: NativeAccessibilityTestCase {
-  func testTextStepUsesTheSamePrivacyPolicyForRenderedAndAccessibleText() async throws {
-    _ = NSApplication.shared
-    if !NSApp.isRunning { NSApp.finishLaunching() }
-    guard try await requireInteractiveDesktop() else { return }
+  func testDesktopTextStepUsesTheSamePrivacyPolicyForRenderedAndAccessibleText() async throws {
+    guard try await requireAccessibilityDesktop() else { return }
 
     let privateBody = String(repeating: "recognized words ", count: 45) + "PRIVATE-TAIL-SENTINEL"
     let step = WorkflowTextStep(
@@ -23,18 +21,13 @@ final class HistoryTextStepPrivacyRenderTests: NativeAccessibilityTestCase {
 
     for language in AppLanguage.allCases {
       for mode in PrivacyHistoryPreviewMode.allCases {
-        let window = NSWindow(
-          contentRect: NSRect(x: 0, y: 0, width: 620, height: 480),
-          styleMask: [.titled], backing: .buffered, defer: false
-        )
+        let window = desktopTestPanel(size: NSSize(width: 620, height: 480))
         window.title = "History text privacy " + UUID().uuidString
-        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
           rootView: HistoryTextStepsView(steps: [step], previewMode: mode, language: language)
             .padding(20)
         )
-        window.makeKeyAndOrderFront(nil)
-        await settle(window)
+        await present(window)
         let accessible = accessibilityText(window)
         switch mode {
         case .disabled:

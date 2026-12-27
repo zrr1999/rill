@@ -27,7 +27,7 @@ verify_uv_toolchain() {
   if ! output="$(uv --version 2>&1)"; then
     error "Cannot determine the uv version"
   fi
-  if ! python_version="$(uv run --quiet --no-project --python '>=3.11' python --version 2>&1)"; then
+  if ! python_version="$(uv run --quiet --isolated --python '>=3.11' python --version 2>&1)"; then
     error "Cannot start the uv-managed Python runtime: $python_version"
   fi
   info "uv toolchain: $output; Python runtime: $python_version"

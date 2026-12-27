@@ -37,24 +37,27 @@ enum RillInputMethodMain {
     let lifecycle = InputMethodLifecycle()
     application.delegate = lifecycle
     application.setActivationPolicy(.accessory)
-    do {
-      RillInputController.engine = try RimeEngine.startInputMethod(
-        library: library, directory: InputMethodPaths.dataDirectory)
-      RillInputController.engine?.observeSyncRequests()
-    } catch {
-      NSLog("Rill input method cannot open its imported profile.")
-      return
+    let startup = Task {
+      do {
+        let engine = try await RimeEngine.startInputMethod(library: library, directory: InputMethodPaths.dataDirectory)
+        RillInputController.engine = engine
+        engine.observeSyncRequests()
+        RillInputController.learning = try? InputMethodLearningClient()
+        lifecycle.server = IMKServer(name: InputMethodPaths.connectionName, bundleIdentifier: InputMethodPaths.bundleIdentifier)
+      } catch {
+        NSLog("Rill input method cannot open its imported profile.")
+        application.terminate(nil)
+      }
     }
-    RillInputController.learning = try? InputMethodLearningClient()
-    let server = IMKServer(
-      name: InputMethodPaths.connectionName, bundleIdentifier: InputMethodPaths.bundleIdentifier)
-    withExtendedLifetime((server, lifecycle)) { application.run() }
+    withExtendedLifetime(lifecycle) { application.run() }
+    startup.cancel()
     lifecycle.shutdown()
   }
 }
 
 @MainActor
 private final class InputMethodLifecycle: NSObject, NSApplicationDelegate {
+  var server: IMKServer?
   private var stopped = false
   func applicationWillTerminate(_ notification: Notification) { shutdown() }
   func shutdown() {

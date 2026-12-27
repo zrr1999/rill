@@ -96,4 +96,14 @@ if run_secret_scan \
   fail "shallow Git history was accepted"
 fi
 
+(
+  mktemp() {
+    echo "$TEMP_ROOT/unavailable"
+    return 47
+  }
+  status=0
+  run_secret_scan "$TEST_REPO" "$PROJECT_DIR/.gitleaks.toml" true || status=$?
+  [[ "$status" == 47 ]] || fail "snapshot allocation failure was swallowed"
+)
+
 echo "Secret scan policy tests passed"

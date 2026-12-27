@@ -216,6 +216,35 @@ extension AppModel {
     enabledWorkflows(for: trigger).compactMap { resolvedWorkflowForExecution($0, trigger: trigger) }
   }
 
+  /// Keep passive workflow queries silent. Only a recording request needs
+  /// the reason the configured shortcut could not yield an execution plan.
+  public func recordingWorkflows(microphone: PermissionState) throws(RecordingStartFailure) -> [WorkflowDefinition] {
+    let resolved = executionWorkflows(for: .hotkey)
+    if !resolved.isEmpty {
+      guard microphone == .granted else { throw .microphonePermissionRequired }
+      return resolved
+    }
+
+    let bindings = workflowLibrary.workflows.filter { $0.trigger == .hotkey }
+    guard let workflow = bindings.first(where: { isWorkflowEnabled($0) }) else {
+      if bindings.contains(where: { workflowLibrary.invalidWorkflowFileIDs.contains($0.id) }) {
+        throw .workflowUnavailable
+      }
+      throw .noWorkflow
+    }
+    guard conflictingWorkflows(for: workflow).isEmpty else { throw .conflictingWorkflows }
+    switch workflowExecutionSupportIssue(for: workflow, includeRuntimeAvailability: true) {
+    case .openAIUnavailable(.missing): throw .missingAPIKey
+    case .openAIUnavailable(.loading), .openAIUnavailable(.saving): throw .pendingAPIKey
+    case .openAIUnavailable(.inaccessible): throw .inaccessibleAPIKey
+    case .openAIUnavailable(.available), .openAIConfigurationInvalid: throw .invalidLanguageModel
+    case .openAIVerificationFailed: throw .verificationFailed
+    case .privacySettingsUnavailable: throw .privacySettingsUnavailable
+    case .localSpeechUnavailable: throw .localSpeechUnavailable
+    default: throw .workflowUnavailable
+    }
+  }
+
   public func conflictingWorkflows(for workflow: WorkflowDefinition) -> [WorkflowDefinition] {
     guard
       triggerRequiresExclusiveBinding(workflow.trigger),
@@ -649,16 +678,8 @@ extension AppModel {
       return L10n.text(.runSelectedWorkflow, language: self.settings.language)
     }
 
-    if isPreparingWorkflowAudioRun(for: workflow) {
-      return L10n.text(.workflowPreparingAudio, language: self.settings.language)
-    }
-
-    if isRecordingWorkflowAudioRun(for: workflow) {
-      return L10n.text(.workflowStopAndTranscribe, language: self.settings.language)
-    }
-
-    if isTranscribingWorkflowAudioRun(for: workflow) {
-      return L10n.text(.workflowTranscribing, language: self.settings.language)
+    if let audioRunTitle = workflowAudioRunTitle(for: workflow) {
+      return audioRunTitle
     }
 
     if self.voice.isRunning {
@@ -675,19 +696,27 @@ extension AppModel {
   func workflowMenuButtonTitle(for workflow: WorkflowDefinition) -> String {
     let name = localizedWorkflowName(for: workflow)
 
-    if isPreparingWorkflowAudioRun(for: workflow) {
-      return "\(name) · \(L10n.text(.workflowPreparingAudio, language: self.settings.language))"
-    }
-
-    if isRecordingWorkflowAudioRun(for: workflow) {
-      return "\(name) · \(L10n.text(.workflowStopAndTranscribe, language: self.settings.language))"
-    }
-
-    if isTranscribingWorkflowAudioRun(for: workflow) {
-      return "\(name) · \(L10n.text(.workflowTranscribing, language: self.settings.language))"
+    if let audioRunTitle = workflowAudioRunTitle(for: workflow) {
+      return "\(name) · \(audioRunTitle)"
     }
 
     return name
+  }
+
+  private func workflowAudioRunTitle(for workflow: WorkflowDefinition) -> String? {
+    if isPreparingWorkflowAudioRun(for: workflow) {
+      return L10n.text(.workflowPreparingAudio, language: self.settings.language)
+    }
+
+    if isRecordingWorkflowAudioRun(for: workflow) {
+      return L10n.text(.workflowStopAndTranscribe, language: self.settings.language)
+    }
+
+    if isTranscribingWorkflowAudioRun(for: workflow) {
+      return L10n.text(.workflowTranscribing, language: self.settings.language)
+    }
+
+    return nil
   }
 
   func launchWorkflowRun(_ workflow: WorkflowDefinition, initiatedBy binding: TriggerBinding) {
@@ -1212,11 +1241,16 @@ extension AppModel {
   public func deleteCustomWorkflow(_ workflow: WorkflowDefinition) async {
     guard workflowLibraryIsReadyForMutation(reportingToEditor: false) else { return }
     guard !isBuiltInWorkflow(workflow) else { return }
-    guard let index = self.workflowLibrary.customWorkflows.firstIndex(where: { $0.id == workflow.id }) else { return }
+    guard self.workflowLibrary.customWorkflows.contains(where: { $0.id == workflow.id }) else { return }
     if let workflowFileStore, let fileURL = self.workflowLibrary.workflowFileURLsByID[workflow.id] {
       do {
         guard let source = self.workflowLibrary.workflowFileSourcesByID[workflow.id] else { throw WorkflowFileConflict.changed }
         try await workflowFileStore.delete(fileURL: fileURL, expected: .source(source))
+        if let currentURL = self.workflowLibrary.workflowFileURLsByID[workflow.id],
+          currentURL != fileURL || self.workflowLibrary.workflowFileSourcesByID[workflow.id] != source
+        {
+          return
+        }
       } catch {
         self.workflowLibrary.workflowLibraryErrorPresentation = { language in
           return String(
@@ -1228,7 +1262,7 @@ extension AppModel {
       }
     }
     self.workflowLibrary.hasModifiedWorkflowLibrary = true
-    self.workflowLibrary.customWorkflows.remove(at: index)
+    self.workflowLibrary.customWorkflows.removeAll { $0.id == workflow.id }
     self.workflowLibrary.workflowFileURLsByID.removeValue(forKey: workflow.id)
     self.workflowLibrary.workflowFileSourcesByID.removeValue(forKey: workflow.id)
     self.workflowLibrary.outputStatesByID.removeValue(forKey: workflow.id)

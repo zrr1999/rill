@@ -1,10 +1,7 @@
-@testable import RillWorkflows
-@testable import RillRecords
 import Foundation
+import RillCore
+import RillRecords
 import XCTest
-
-@testable import RillCore
-@testable import RillPersistence
 
 final class RecordCatalogStressTests: XCTestCase {
   func testTenThousandMixedRecordsNearByteCapacity() async throws {
@@ -15,69 +12,17 @@ final class RecordCatalogStressTests: XCTestCase {
       "rill-record-stress-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let protector = try AESGCMDataProtector(
-      key: Data(repeating: 0x4E, count: AESGCMDataProtector.keyByteCount))
-    let persistence = try SQLitePersistenceStore(
-      databaseURL: directory.appendingPathComponent("stress.sqlite"), localDataProtector: protector)
-    let seed = try await RecordStore().catalogSnapshot()
-    let encoder = JSONEncoder()
-    var nodes: [RecordCatalogNode] = []
-    func node<T: Encodable>(_ kind: RecordCatalogNode.Kind, id: String, value: T) throws {
-      nodes.append(.init(kind: kind, id: id, value: try encoder.encode(value)))
-    }
-    for collection in seed.collections {
-      try node(.collection, id: collection.id.description, value: collection)
-    }
-    for rule in seed.captureRules { try node(.captureRule, id: rule.id.description, value: rule) }
-    for rule in seed.deliveryRules { try node(.deliveryRule, id: rule.id.description, value: rule) }
-    for buffer in RecordBuffer.defaults {
-      nodes.append(.init(kind: .buffer, id: buffer.id.description, value: try encoder.encode(buffer)))
-    }
-    nodes.append(.init(kind: .bufferClock, id: "input-sequence", value: try encoder.encode(UInt64(1))))
-    var order: [RecordID] = []
-    var blobs: [RecordGraphPersistenceBlob] = []
-    var totalBytes = 0
-    for index in 0..<10_000 {
-      let payload: RecordPayload
-      let data: Data
+    let (persistence, totalBytes) = try await seedScaleCatalog(
+      at: directory.appendingPathComponent("stress.sqlite"), count: 10_000, sourceApplicationName: "Editor"
+    ) { index in
       if index < 16 {
-        data = Data(repeating: UInt8(index), count: 31 * 1_024 * 1_024)
-        payload = .image(data)
-      } else if index.isMultiple(of: 10) {
-        let urls = [URL(fileURLWithPath: "/tmp/报告-\(index).pdf")]
-        payload = .files(urls)
-        data = try encoder.encode(urls)
-      } else {
-        let text = "中文 clipboard record \(index): mixed content used to measure bounded search."
-        payload = .text(text)
-        data = Data(text.utf8)
+        return .image(Data(repeating: UInt8(index), count: 31 * 1_024 * 1_024))
       }
-      let record = Record(
-        payload: payload,
-        provenance: .init(source: .init(kind: .systemClipboard), sourceApplicationName: "Editor"),
-        createdAt: Date(timeIntervalSince1970: Double(index)))
-      order.append(record.id)
-      totalBytes += data.count
-      try node(
-        .record, id: record.id.description,
-        value: RecordHeader(record: record, byteCount: data.count))
-      try node(.metadata, id: record.id.description, value: RecordMetadata(recordID: record.id))
-      try node(.activity, id: record.id.description, value: RecordActivity(recordID: record.id))
-      blobs.append(
-        .init(
-          reference: .init(
-            blobID: UUID(), recordID: record.id, kind: payload.kind, byteCount: data.count),
-          payload: data))
+      if index.isMultiple(of: 10) {
+        return .files([URL(fileURLWithPath: "/tmp/报告-\(index).pdf")])
+      }
+      return .text("中文 clipboard record \(index): mixed content used to measure bounded search.")
     }
-    _ = try await persistence.commitRecordCatalog(
-      .init(
-        expectedRevision: nil,
-        manifest: .init(
-          nextMembershipOrdinal: 1, recordOrder: order.reversed(),
-          collectionOrder: seed.collections.map(\.id)),
-        upserts: nodes, removedKeys: [], newPayloadBlobs: blobs, removedPayloadBlobIDs: []))
-    blobs.removeAll()
-    nodes.removeAll()
     let store = RecordStore(persistence: persistence)
     let coldStart = ContinuousClock.now
     let initial = try await store.catalogSnapshot()

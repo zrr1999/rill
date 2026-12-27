@@ -64,7 +64,7 @@ public func makeTestRecordingSessionManager(
   eventBus: EventBus,
   diagnostics: DiagnosticsRecorder? = nil,
   privacyRunGate: PrivacyRunGate? = nil,
-  workflowProvider: @escaping @Sendable () async -> [WorkflowDefinition],
+  workflowProvider: @escaping @Sendable () async throws(RecordingStartFailure) -> [WorkflowDefinition],
   privacyContextProvider: (@Sendable () async -> ContextSnapshot)? = nil,
   authorizedContextProvider: (@Sendable (PrivacyPolicyDecision) async -> ContextSnapshot)? = nil,
   focusIdentitySampleProvider: @escaping @Sendable () async -> FocusPrivacyIdentitySample = {
@@ -87,6 +87,7 @@ public func makeTestRecordingSessionManager(
   runPreflight: @escaping RecognitionRunPreflight = { _ in },
   liveAuthorizationMonitorInterval: Duration = .milliseconds(50),
   longRecordingModeProvider: @escaping @Sendable () async -> Bool = { false },
+  practiceWorkflowProvider: @escaping @Sendable (FocusPrivacyIdentitySample, UUID) async -> WorkflowDefinition? = { _, _ in nil },
   recordingDurationLimitProvider: @escaping @Sendable () async -> RecordingDurationLimit = {
     .fiveMinutes
   },
@@ -113,6 +114,7 @@ public func makeTestRecordingSessionManager(
     runPreflight: runPreflight,
     liveAuthorizationMonitorInterval: liveAuthorizationMonitorInterval,
     longRecordingModeProvider: longRecordingModeProvider,
+    practiceWorkflowProvider: practiceWorkflowProvider,
     recordingDurationLimitProvider: recordingDurationLimitProvider,
     recognizerDurationProvider: recognizerDurationProvider,
     pushToTalkGestureStateProvider: pushToTalkGestureStateProvider,

@@ -1,17 +1,29 @@
 import CryptoKit
 import Foundation
+import RillCore
+import RillProviders
+import RillRecords
+@testable import RillSpeech
 import XCTest
 
-@testable import RillCore
-@testable import RillPersistence
-@testable import RillProviders
-@testable import RillSpeech
-@testable import RillWorkflows
-@testable import RillRecords
-@testable import RillKnowledge
-
-/// Opt-in measurement through encrypted storage and the real supervised MLX helper.
 final class RecordNativeSemanticScaleTests: XCTestCase {
+  func testPublicCorpusFixtureLoadsAndSearchesWithoutAWorker() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rill-scale-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let rows = [PublicRow(text: "重复"), PublicRow(text: "marker")]
+    let (store, bytes) = try await seed(
+      rows: rows, longCount: 1, database: directory.appendingPathComponent("fixture.sqlite"))
+
+    let snapshot = try await store.catalogSnapshot()
+    XCTAssertEqual(snapshot.records.count, 2)
+    XCTAssertEqual(bytes, "重复\n".utf8.count * 100 + "marker".utf8.count)
+    XCTAssertEqual(snapshot.capacity.byteCount, bytes)
+    let result = try await store.query(.init(text: "marker"))
+    XCTAssertEqual(result.records.map(\.id), [try XCTUnwrap(snapshot.records.first?.id)])
+  }
+
+  /// Opt-in measurement through encrypted storage and the real supervised MLX helper.
   func testPublicCorpusColdWarmAndIdleResume() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let corpusPath = env["RILL_NATIVE_SEMANTIC_CORPUS"],
@@ -204,56 +216,13 @@ final class RecordNativeSemanticScaleTests: XCTestCase {
   private func seed(rows: [PublicRow], longCount: Int, database: URL) async throws -> (
     RecordStore, Int
   ) {
-    let protector = try AESGCMDataProtector(
-      key: Data(repeating: 0x4E, count: AESGCMDataProtector.keyByteCount))
-    let persistence = try SQLitePersistenceStore(
-      databaseURL: database, localDataProtector: protector)
-    let initial = try await RecordStore().catalogSnapshot()
-    let encoder = JSONEncoder()
-    var nodes: [RecordCatalogNode] = []
-    var blobs: [RecordGraphPersistenceBlob] = []
-    var order: [RecordID] = []
-    func node<T: Encodable>(_ kind: RecordCatalogNode.Kind, id: String, value: T) throws {
-      nodes.append(.init(kind: kind, id: id, value: try encoder.encode(value)))
+    let (persistence, bytes) = try await seedScaleCatalog(
+      at: database, count: rows.count, sourceApplicationName: "PublicCorpus"
+    ) { index in
+      let text = rows[index].text
+      return .text(index < longCount ? String(repeating: text + "\n", count: 100) : text)
     }
-    for value in initial.collections {
-      try node(.collection, id: value.id.description, value: value)
-    }
-    for value in initial.captureRules {
-      try node(.captureRule, id: value.id.description, value: value)
-    }
-    for value in initial.deliveryRules {
-      try node(.deliveryRule, id: value.id.description, value: value)
-    }
-    var total = 0
-    for (index, row) in rows.enumerated() {
-      let text = index < longCount ? String(repeating: row.text + "\n", count: 100) : row.text
-      let data = Data(text.utf8)
-      let record = Record(
-        payload: .text(text),
-        provenance: .init(
-          source: .init(kind: .systemClipboard), sourceApplicationName: "PublicCorpus"),
-        createdAt: Date(timeIntervalSince1970: Double(index)))
-      order.append(record.id)
-      total += data.count
-      try node(
-        .record, id: record.id.description,
-        value: RecordHeader(record: record, byteCount: data.count))
-      try node(.metadata, id: record.id.description, value: RecordMetadata(recordID: record.id))
-      try node(.activity, id: record.id.description, value: RecordActivity(recordID: record.id))
-      blobs.append(
-        .init(
-          reference: .init(blobID: UUID(), recordID: record.id, kind: .text, byteCount: data.count),
-          payload: data))
-    }
-    _ = try await persistence.commitRecordCatalog(
-      .init(
-        expectedRevision: nil,
-        manifest: .init(
-          nextMembershipOrdinal: 1, recordOrder: order.reversed(),
-          collectionOrder: initial.collections.map(\.id)), upserts: nodes, removedKeys: [],
-        newPayloadBlobs: blobs, removedPayloadBlobIDs: []))
-    return (RecordStore(persistence: persistence), total)
+    return (RecordStore(persistence: persistence), bytes)
   }
 
   private func milliseconds(since start: ContinuousClock.Instant) -> Double {

@@ -1,6 +1,6 @@
-import Dispatch
 import Foundation
 import SQLite3
+import Synchronization
 import XCTest
 
 @testable import RillCore
@@ -282,16 +282,46 @@ private struct RunModel: Sendable {
   var termination: WorkflowRunTermination?
 }
 
-private final class RunLedger: @unchecked Sendable {
-  var models: [RunModel]
+private actor RunLedger {
+  private(set) var models: [RunModel]
 
   init(runIDs: [UUID]) {
     models = runIDs.map { RunModel(runID: $0) }
   }
-}
 
-private final class FreshEventLog: @unchecked Sendable {
-  var events: [DiagnosticEvent] = []
+  func perform(
+    _ step: ReceiptStep,
+    recorder: WorkflowRunReceiptRecorder,
+    context: String
+  ) async throws {
+    let model = models[step.slot]
+    let expected = predictedFailure(step, model: model)
+    do {
+      switch step {
+      case .begin:
+        try await recorder.begin(runID: model.runID, workflowID: nil, trigger: .manual)
+      case .beginAction(_, let index):
+        try await recorder.beginAction(runID: model.runID, actionIndex: index)
+      case .finishAction(_, let index, let result):
+        try await recorder.finishAction(runID: model.runID, actionIndex: index, result: result)
+      case .finish(_, let termination):
+        _ = try await recorder.finish(runID: model.runID, termination: termination)
+      case .discard:
+        try await recorder.discardEmptyInput(runID: model.runID)
+      }
+    } catch let error as WorkflowRunReceiptRecorderError {
+      if error != expected {
+        try broken("\(context) got \(error), expected \(String(describing: expected))")
+      }
+      return
+    } catch {
+      try broken("\(context) unexpected error \(error)")
+    }
+    if let expected {
+      try broken("\(context) succeeded, expected \(expected)")
+    }
+    models[step.slot] = applying(step, to: model)
+  }
 }
 
 private func predictedFailure(_ step: ReceiptStep, model: RunModel) -> WorkflowRunReceiptRecorderError? {
@@ -369,41 +399,6 @@ private func applying(_ step: ReceiptStep, to model: RunModel) -> RunModel {
     model.phase = .terminal(persisted: false)
   }
   return model
-}
-
-private func perform(
-  _ step: ReceiptStep,
-  recorder: WorkflowRunReceiptRecorder,
-  ledger: RunLedger,
-  context: String
-) async throws {
-  let model = ledger.models[step.slot]
-  let expected = predictedFailure(step, model: model)
-  do {
-    switch step {
-    case .begin:
-      try await recorder.begin(runID: model.runID, workflowID: nil, trigger: .manual)
-    case .beginAction(_, let index):
-      try await recorder.beginAction(runID: model.runID, actionIndex: index)
-    case .finishAction(_, let index, let result):
-      try await recorder.finishAction(runID: model.runID, actionIndex: index, result: result)
-    case .finish(_, let termination):
-      _ = try await recorder.finish(runID: model.runID, termination: termination)
-    case .discard:
-      try await recorder.discardEmptyInput(runID: model.runID)
-    }
-  } catch let error as WorkflowRunReceiptRecorderError {
-    if error != expected {
-      try broken("\(context) got \(error), expected \(String(describing: expected))")
-    }
-    return
-  } catch {
-    try broken("\(context) unexpected error \(error)")
-  }
-  if let expected {
-    try broken("\(context) succeeded, expected \(expected)")
-  }
-  ledger.models[step.slot] = applying(step, to: model)
 }
 
 private actor ReentrantClearRepository: DiagnosticRepository, DiagnosticHistoryMaintaining {
@@ -494,18 +489,6 @@ private actor ReentrantClearRepository: DiagnosticRepository, DiagnosticHistoryM
   }
 }
 
-private final class MonotonicClock: @unchecked Sendable {
-  private let lock = NSLock()
-  private var nanoseconds: UInt64 = 0
-
-  func advance() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    nanoseconds &+= 1_000_000
-    return nanoseconds
-  }
-}
-
 private func runLifecycleFaultTrial(
   _ schedule: FaultSchedule,
   fixture: PartialWriteFixture
@@ -514,18 +497,22 @@ private func runLifecycleFaultTrial(
     try broken(schedule.context("generator missed a fault class"))
   }
   let repository = InMemoryWorkflowRunReceiptRepository()
-  let clock = MonotonicClock()
+  let nanoseconds = Mutex<UInt64>(0)
   let recorder = WorkflowRunReceiptRecorder(
     repository: repository,
     wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
-    monotonicClock: { clock.advance() },
+    monotonicClock: {
+      nanoseconds.withLock { value in
+        value &+= 1_000_000
+        return value
+      }
+    },
     maximumPersistenceAttempts: 1,
     persistenceRetryDelay: { (_: Int) async -> Void in }
   )
   let diagnosticsRepository = ReentrantClearRepository()
   let diagnostics = DiagnosticsRecorder(repository: diagnosticsRepository)
   let ledger = RunLedger(runIDs: schedule.runIDs)
-  let freshLog = FreshEventLog()
   await diagnostics.record(schedule.seedEvent)
   let generation = try await diagnosticsRepository.captureRunHistoryWriteGeneration()
   let transition = try RunHistoryClearTransition(advancing: generation)
@@ -534,16 +521,14 @@ private func runLifecycleFaultTrial(
       let context = schedule.context("\(step)")
       switch step {
       case .receipt(let receipt):
-        try await perform(receipt, recorder: recorder, ledger: ledger, context: context)
+        try await ledger.perform(receipt, recorder: recorder, context: context)
       case .partialWrite:
         try await fixture.rejectCancelledScreenSummary(
           term: "t\(schedule.trial)",
           context: context
         )
       case .recordFresh(let index):
-        let event = schedule.freshEvents[index]
-        await diagnostics.record(event)
-        freshLog.events.append(event)
+        await diagnostics.record(schedule.freshEvents[index])
       case .recordStale(let index):
         await diagnostics.record(schedule.staleEvents[index], generation: previous)
       }
@@ -554,7 +539,10 @@ private func runLifecycleFaultTrial(
     obsoletedBy: transition,
     preservingLegacyRowsAfter: nil
   )
-  let expectedFresh = freshLog.events.map(DiagnosticEventSanitizer.sanitize)
+  let expectedFresh = schedule.steps.compactMap { step -> DiagnosticEvent? in
+    guard case .recordFresh(let index) = step else { return nil }
+    return DiagnosticEventSanitizer.sanitize(schedule.freshEvents[index])
+  }
   let snapshot = await diagnostics.snapshot()
   if snapshot != expectedFresh {
     try broken(schedule.context("reentrant diagnostics changed"))
@@ -596,7 +584,7 @@ private func runLifecycleFaultTrial(
     try broken(schedule.context("rejected clear changed the new generation"))
   }
 
-  for model in ledger.models {
+  for model in await ledger.models {
     let receipts = try await repository.receipts(
       matching: WorkflowRunReceiptQuery(runID: model.runID)
     )
@@ -623,81 +611,33 @@ private func runLifecycleFaultTrial(
   }
 }
 
-private final class ArmableHistorySealProtector: LocalDataProtector, @unchecked Sendable {
+private final class CancellingHistoryProtector: LocalDataProtector {
   private let base: any LocalDataProtector
-  private let lock = NSLock()
-  private var armed = false
-  private var blocked = false
-  private var signaled = false
-  private var gate = DispatchSemaphore(value: 0)
-  private var activeGate: DispatchSemaphore?
-  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private let pending = Mutex<Task<Void, Error>?>(nil)
 
   init(base: any LocalDataProtector) {
     self.base = base
   }
 
+  func cancelOnNextHistorySeal(_ write: Task<Void, Error>) {
+    pending.withLock { $0 = write }
+  }
+
   func seal(_ plaintext: Data, context: LocalDataProtectionContext) throws -> String {
-    let semaphore: DispatchSemaphore?
-    let pending: [CheckedContinuation<Void, Never>]
-    lock.lock()
-    if armed && context.namespace == "history_records" {
-      armed = false
-      blocked = true
-      semaphore = gate
-      activeGate = gate
-      pending = waiters
-      waiters.removeAll()
-    } else {
-      semaphore = nil
-      pending = []
+    if context.namespace == "history_records" {
+      // Sealing runs on the database queue. Cancel the caller, outside the lock,
+      // before the transaction can commit. A failed write never has to unblock a waiter.
+      let write = pending.withLock { task in
+        defer { task = nil }
+        return task
+      }
+      write?.cancel()
     }
-    lock.unlock()
-    for waiter in pending {
-      waiter.resume()
-    }
-    semaphore?.wait()
     return try base.seal(plaintext, context: context)
   }
 
   func open(_ envelope: String, context: LocalDataProtectionContext) throws -> Data {
     try base.open(envelope, context: context)
-  }
-
-  func arm() {
-    lock.lock()
-    armed = true
-    blocked = false
-    signaled = false
-    gate = DispatchSemaphore(value: 0)
-    activeGate = nil
-    lock.unlock()
-  }
-
-  func waitUntilBlocked() async {
-    await withCheckedContinuation { continuation in
-      lock.lock()
-      if blocked {
-        lock.unlock()
-        continuation.resume()
-        return
-      }
-      waiters.append(continuation)
-      lock.unlock()
-    }
-  }
-
-  func unblock() {
-    lock.lock()
-    let semaphore = activeGate
-    let shouldSignal = semaphore != nil && !signaled
-    if shouldSignal {
-      signaled = true
-    }
-    lock.unlock()
-    if shouldSignal {
-      semaphore?.signal()
-    }
   }
 }
 
@@ -705,10 +645,10 @@ private struct SQLiteProbeError: Error, CustomStringConvertible {
   var description: String
 }
 
-private final class PartialWriteFixture: @unchecked Sendable {
+private actor PartialWriteFixture {
   let directory: URL
   let databaseURL: URL
-  let protector: ArmableHistorySealProtector
+  let protector: CancellingHistoryProtector
   let store: SQLitePersistenceStore
   let authorization: ContextReferenceAuthorization
   let generation: RunHistoryWriteGeneration
@@ -719,7 +659,7 @@ private final class PartialWriteFixture: @unchecked Sendable {
   private init(
     directory: URL,
     databaseURL: URL,
-    protector: ArmableHistorySealProtector,
+    protector: CancellingHistoryProtector,
     store: SQLitePersistenceStore,
     authorization: ContextReferenceAuthorization,
     generation: RunHistoryWriteGeneration,
@@ -746,7 +686,7 @@ private final class PartialWriteFixture: @unchecked Sendable {
     let base = try AESGCMDataProtector(
       key: Data(repeating: 0x5A, count: AESGCMDataProtector.keyByteCount)
     )
-    let protector = ArmableHistorySealProtector(base: base)
+    let protector = CancellingHistoryProtector(base: base)
     let store = try SQLitePersistenceStore(
       databaseURL: databaseURL,
       localDataProtector: protector
@@ -786,7 +726,7 @@ private final class PartialWriteFixture: @unchecked Sendable {
     )
   }
 
-  func remove() {
+  nonisolated func remove() {
     try? FileManager.default.removeItem(at: directory)
   }
 
@@ -796,18 +736,10 @@ private final class PartialWriteFixture: @unchecked Sendable {
       try broken("\(context) screen summary was not a distinct valid write")
     }
     let before = try correctionCiphertext()
-    protector.arm()
-    let write = Task {
-      try await store.appendScreenSummary(
-        summary,
-        runID: runID,
-        generation: generation,
-        authorization: authorization
-      )
-    }
-    await protector.waitUntilBlocked()
-    write.cancel()
-    protector.unblock()
+    // The child must enter this actor to append, so it cannot start until
+    // the cancellation hook is installed and we suspend on its result.
+    let write = Task { try await self.append(summary) }
+    protector.cancelOnNextHistorySeal(write)
     do {
       try await write.value
       try broken("\(context) cancellation committed the screen summary")
@@ -826,12 +758,7 @@ private final class PartialWriteFixture: @unchecked Sendable {
       try broken("\(context) cancelled write changed the visible history row")
     }
 
-    try await store.appendScreenSummary(
-      summary,
-      runID: runID,
-      generation: generation,
-      authorization: authorization
-    )
+    try await append(summary)
     let committed = try await store.records(matching: .all)
     guard
       committed.count == 1,
@@ -847,19 +774,21 @@ private final class PartialWriteFixture: @unchecked Sendable {
     expected = committed[0]
   }
 
+  private func append(_ summary: ScreenReferenceSummary) async throws {
+    try await store.appendScreenSummary(
+      summary,
+      runID: runID,
+      generation: generation,
+      authorization: authorization
+    )
+  }
+
   private func correctionCiphertext() throws -> String {
     var database: OpaquePointer?
-    guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK, let database else {
-      throw SQLiteProbeError(description: "Failed to open the lifecycle history database.")
-    }
+    let result = sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READONLY, nil)
     defer { sqlite3_close(database) }
-    guard
-      sqlite3_exec(database, "PRAGMA busy_timeout = 2000;", nil, nil, nil) == SQLITE_OK,
-      sqlite3_exec(database, "PRAGMA wal_checkpoint(FULL);", nil, nil, nil) == SQLITE_OK
-    else {
-      throw SQLiteProbeError(
-        description: "Failed to checkpoint lifecycle history: \(sqliteMessage(database))"
-      )
+    guard result == SQLITE_OK, let database else {
+      throw SQLiteProbeError(description: "Failed to open the lifecycle history database.")
     }
     var statement: OpaquePointer?
     guard
@@ -884,8 +813,4 @@ private final class PartialWriteFixture: @unchecked Sendable {
     }
     return String(cString: raw)
   }
-}
-
-private func sqliteMessage(_ database: OpaquePointer) -> String {
-  String(cString: sqlite3_errmsg(database))
 }

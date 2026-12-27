@@ -428,7 +428,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -516,7 +516,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: { _ in },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -590,7 +590,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: { _ in },
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -660,7 +660,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: liveUpdateHandler,
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()
@@ -725,7 +725,7 @@ final class RealtimeAudioCaptureServiceTests: XCTestCase {
       liveUpdateHandler: liveUpdateHandler,
       localSpeechCaptureRuntimeFactory: { unexpectedTerminationHandler in
         LocalSpeechVoiceCaptureRuntime(
-          permissionRequester: { true },
+          permissionCheck: { true },
           sourceFactory: { source },
           voiceActivityDetectorFactory: { _ in
             ServiceTestLocalSpeechVoiceActivityDetector()

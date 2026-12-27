@@ -7,22 +7,20 @@ import XCTest
 
 final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testPermissionDenialFailsBeforeStartingAudioSource() async {
-    let source = TestLocalSpeechAudioCaptureSource()
-    let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { false },
-      sourceFactory: { source }
-    )
-
-    do {
-      try await runtime.startCapture(request: makeLocalSpeechRequest())
-      XCTFail("Expected microphone permission denial.")
-    } catch {
-      XCTAssertEqual(
-        error as? RealtimeAudioCaptureService.CaptureError,
-        .microphonePermissionDenied
+    for status in [AVAuthorizationStatus.notDetermined, .restricted, .denied] {
+      let source = TestLocalSpeechAudioCaptureSource()
+      let runtime = LocalSpeechVoiceCaptureRuntime(
+        permissionCheck: { PermissionGate.microphonePermission(for: status) == .granted },
+        sourceFactory: { source }
       )
+      do {
+        try await runtime.startCapture(request: makeLocalSpeechRequest())
+        XCTFail("Expected microphone permission denial.")
+      } catch {
+        XCTAssertEqual(error as? RealtimeAudioCaptureService.CaptureError, .microphonePermissionDenied)
+      }
+      XCTAssertEqual(source.startCount, 0)
     }
-    XCTAssertEqual(source.startCount, 0)
   }
 
   func testCancellationDuringPermissionAwaitCannotStartOrReplaceNewCapture() async throws {
@@ -30,7 +28,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let snapshots = LocalSpeechSnapshotProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { await permissionGate.requestPermission() },
+      permissionCheck: { await permissionGate.requestPermission() },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) }
     )
@@ -96,7 +94,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let runID = UUID()
     let outputURL = makeLocalSpeechOutputURL(runID: runID)
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { fileURL, _ in
         try Data("partial".utf8).write(to: fileURL)
@@ -125,7 +123,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let snapshots = LocalSpeechSnapshotProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) }
     )
@@ -189,7 +187,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .none
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -240,7 +238,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       finishResult: .success("你好 world final")
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in preview },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -277,17 +275,35 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     }
   }
 
-  func testCaptureFinalizationWaitsForPreviewRetirementBeforeFinalizingWAV() async throws {
+  func testCompleteWAVIsSealedWhilePartialPreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: false)
+  }
+
+  func testCancellationReclaimsSealedWAVWhilePreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: true)
+  }
+
+  private func assertSealedCaptureDuringRetirement(cancel: Bool) async throws {
     let source = TestLocalSpeechAudioCaptureSource()
-    let gate = PreviewRetirementGate()
+    let retirementStarted = DispatchSemaphore(value: 0)
+    let gate = PreviewRetirementGate { retirementStarted.signal() }
     let runID = UUID()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.success("preview")], retirementGate: gate)
+    let sealed = expectation(description: "All accepted samples sealed")
     let writer = try TestLocalSpeechRecordingWriter(
       fileURL: makeLocalSpeechOutputURL(runID: runID),
-      failure: .none
-    )
+      failure: .none,
+      beforeFinalize: {
+        XCTAssertEqual(
+          retirementStarted.wait(timeout: .now() + 3), .success,
+          "Preview retirement must start before WAV sealing"
+        )
+      },
+      onFinalize: {
+        sealed.fulfill()
+      })
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true }, sourceFactory: { source },
+      permissionCheck: { true }, sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       streamingPreviewSessionFactory: { _ in preview }
     )
@@ -299,9 +315,21 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     try await preview.waitUntilAcceptedSampleCount(1)
     let finish = Task { try await runtime.finishCaptureDeferred(for: request).value() }
     await gate.waitUntilEntered()
-    XCTAssertEqual(writer.finalizeCount, 0, "Capture must retain the writer while the preview retires.")
+    await fulfillment(of: [sealed], timeout: 2)
+    XCTAssertEqual(writer.finalizeCount, 1)
     XCTAssertEqual(preview.finishCount, 1)
+    if cancel { await runtime.cancelCapture(for: request) }
     await gate.release()
+    if cancel {
+      do {
+        _ = try await finish.value
+        XCTFail("A revoked capture must not transfer its sealed file")
+      } catch let error as RealtimeAudioCaptureService.CaptureError {
+        XCTAssertEqual(error, .notCapturing)
+      }
+      XCTAssertFalse(FileManager.default.fileExists(atPath: writer.fileURL.path))
+      return
+    }
     let audio = try await finish.value
     defer { _ = try? audio.removeManagedTemporaryFile() }
     XCTAssertEqual(writer.finalizeCount, 1)
@@ -316,7 +344,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       results: [.success("实时预览")]
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in
         await previewFactoryGate.waitForSession()
@@ -435,7 +463,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let snapshots = LocalSpeechSnapshotProbe()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.failure])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in preview },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -463,7 +491,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testLegacyStreamingAliasStillRecordsWhenPreviewIsUnavailable() async throws {
     let source = TestLocalSpeechAudioCaptureSource()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       streamingPreviewSessionFactory: { _ in nil }
     )
@@ -493,7 +521,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       .failure,
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       streamingPreviewSessionFactory: { _ in preview },
@@ -547,7 +575,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let factoryProbe = LocalSpeechWriterFactoryProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { fileURL, frameLimit in
         factoryProbe.record(frameLimit: frameLimit)
@@ -582,7 +610,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       ),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { threshold in
         thresholdProbe.record(threshold)
@@ -640,7 +668,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       ),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       liveUpdateHandler: { await snapshots.append($0) }
@@ -699,7 +727,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let speechStarted = LocalSpeechCallbackCounter()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
@@ -741,7 +769,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
   func testStreamFailureBeforeFirstBufferFailsTypedAndStopsSource() async throws {
     let source = TestLocalSpeechAudioCaptureSource()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source }
     )
     let request = makeLocalSpeechRequest()
@@ -775,7 +803,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .append
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       cleanupOwner: cleanupOwner
@@ -811,7 +839,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let raceGate = LocalSpeechStartupRaceGate()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       liveUpdateHandler: { await snapshots.append($0) },
       unexpectedTerminationHandler: {
@@ -874,7 +902,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       liveUpdateHandler: { await snapshots.append($0) },
@@ -932,7 +960,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       unexpectedTerminationHandler: {
@@ -985,7 +1013,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let sleeper = ManualLocalSpeechPCMInactivitySleeper()
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       pcmInactivityTimeout: .seconds(2),
       pcmInactivitySleep: { _ in await sleeper.sleep() },
@@ -1029,7 +1057,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       failure: .finalize
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
       cleanupOwner: cleanupOwner
@@ -1062,7 +1090,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let source = TestLocalSpeechAudioCaptureSource()
     let unexpectedTermination = LocalSpeechUnexpectedTerminationProbe()
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       unexpectedTerminationHandler: {
         await unexpectedTermination.record()
@@ -1119,7 +1147,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       .observations(Self.silenceObservations(count: 117)),
     ])
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector }
     )
@@ -1161,7 +1189,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     let runID = UUID()
     let outputURL = makeLocalSpeechOutputURL(runID: runID)
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       readinessSleep: { _ in await timeoutGate.wait() }
     )
@@ -1195,7 +1223,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
       policy: .shortDictation
     )
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in
         throw TestLocalSpeechFailure.voiceActivity
@@ -1232,7 +1260,7 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     )
     let terminalStream = try XCTUnwrap(endpointControl.claimStream())
     let runtime = LocalSpeechVoiceCaptureRuntime(
-      permissionRequester: { true },
+      permissionCheck: { true },
       sourceFactory: { source },
       voiceActivityDetectorFactory: { _ in voiceActivityDetector },
       unexpectedTerminationHandler: {
@@ -1423,6 +1451,8 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   let fileURL: URL
 
   private let failure: Failure
+  private let beforeFinalize: @Sendable () -> Void
+  private let onFinalize: @Sendable () -> Void
   private let lock = NSLock()
   private var storedFrameCount = 0
   private var isClosed = false
@@ -1431,7 +1461,14 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   var finalizeCount: Int { lock.withLock { storedFinalizeCount } }
   private var storedRemoveFrameLimitCount = 0
 
-  init(fileURL: URL, failure: Failure) throws {
+  init(
+    fileURL: URL,
+    failure: Failure,
+    beforeFinalize: @escaping @Sendable () -> Void = {},
+    onFinalize: @escaping @Sendable () -> Void = {}
+  ) throws {
+    self.beforeFinalize = beforeFinalize
+    self.onFinalize = onFinalize
     self.fileURL = fileURL
     self.failure = failure
     try Data().write(to: fileURL)
@@ -1484,8 +1521,10 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
       if failure == .finalize {
         throw TestLocalSpeechFailure.writerFinalize
       }
+      beforeFinalize()
       isClosed = true
       storedFinalizeCount += 1
+      onFinalize()
       return LocalSpeechRecordingArtifact(fileURL: fileURL, frameCount: storedFrameCount)
     }
   }
@@ -1928,11 +1967,15 @@ private func readLocalSpeechWaveSamples(from url: URL) throws -> [Float] {
 }
 
 private actor PreviewRetirementGate {
+  private let onEnter: @Sendable () -> Void
   private var entered = false
   private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiter: CheckedContinuation<Void, Never>?
 
+  init(onEnter: @escaping @Sendable () -> Void = {}) { self.onEnter = onEnter }
+
   func enter() async {
+    onEnter()
     entered = true
     enteredWaiters.forEach { $0.resume() }
     enteredWaiters.removeAll()

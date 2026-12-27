@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import tempfile
 
+from file_io import read_json, sha256, write_json
+
 
 def check_bundle(bundle: Path) -> None:
     bundle = bundle.resolve()
@@ -101,7 +103,7 @@ menu:
             inputs.write_text(json.dumps(readings))
             subprocess.run([executable, "--probe-profile", str(directory), str(inputs), str(output)],
                            check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return json.loads(output.read_text())
+            return read_json(output)
 
         installation = profile / "installation.yaml"
         previous = "installation_id: rill-upgrade-test\nrime_version: '1.16.0'\n"
@@ -137,6 +139,7 @@ menu:
         (copied / dictionary.name).unlink()
         assert probe(copied, readings) == first
         check_dictionary_exchange(executable, profile, reverse)
+        check_spelling_candidates(root / "spelling", probe)
         # Fresh daily-use profile, entirely from the app; Squirrel and ~/Library/Rime are never read.
         default = root / "default"
         shutil.copytree(contents / "Resources/SharedData", default)
@@ -150,7 +153,88 @@ menu:
         fresh = probe(default, ["nihao", "shurufa", "zhongwen"], timeout=60)
         assert [item["committed"] for item in fresh] == ["你好", "输入法", "中文"], fresh
         assert all(len(item["candidates"]) == 6 for item in fresh), fresh
-    print("Packaged input method: pinyin, Rime plugins, candidates, commits, userdb and OpenCC in both directions passed.")
+    print("Packaged input method: pinyin, spelling candidates, Rime plugins, commits, userdb and OpenCC in both directions passed.")
+
+
+def check_spelling_candidates(profile: Path, probe) -> None:
+    """Exercise the real Lua plugin and script translator without a personal profile."""
+    data = profile / "lua/data"
+    data.mkdir(parents=True)
+    (profile / "default.yaml").write_text("config_version: '1'\nschema_list:\n  - schema: wanxiang\n")
+    schema = profile / "wanxiang.schema.yaml"
+    schema.write_text("""schema:
+  schema_id: wanxiang
+  name: Spelling fixture
+  version: '1'
+  dependencies: [wanxiang_en]
+switches:
+  - {name: corrector, reset: 1}
+engine:
+  processors: [key_binder, "lua_processor@*typo_corrector", speller, selector, navigator, express_editor]
+  segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
+  translators: [script_translator, table_translator@wanxiang_en]
+  filters: [uniquifier]
+key_binder:
+  bindings:
+    - {when: composing, accept: slash, toggle: corrector}
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
+translator:
+  dictionary: wanxiang
+  enable_user_dict: false
+  initial_quality: 3
+wanxiang_en:
+  dictionary: wanxiang_en
+  enable_user_dict: false
+""")
+    for name, entries in (
+        ("wanxiang", "苹果\tping guo\n冷了\tleng le\n风景\tfeng jing\n你好\tni hao\n变冷淡\tb len d\n"),
+        ("wanxiang_en", "blend\tblend\nblender\tblender\n.gitignore\tgitignore\t100\ngitignore\tgitignore\t10\n"),
+    ):
+        (profile / f"{name}.dict.yaml").write_text(
+            f"---\nname: {name}\nversion: '1'\nsort: by_weight\nuse_preset_vocabulary: false\n...\n{entries}"
+        )
+    (profile / "wanxiang_en.schema.yaml").write_text(
+        "schema: {schema_id: wanxiang_en, name: English, version: '1'}\ntranslator: {dictionary: wanxiang_en}\n"
+    )
+    table = data / "typo_pinyin.txt"
+    table.write_text("lengd\tlend\nlengl\tlenl\nping\tpign\nfeng\tfegn\njing\tjign\nting\ttign\n")
+    # Model a suffix rewrite that corrupts both the English lookup and Return.
+    processor = profile / "lua/typo_corrector.lua"
+    processor.write_text("""return {
+    init = function(env)
+        env.watch = env.engine.context.update_notifier:connect(function(ctx)
+            if ctx:get_option("corrector") and ctx.input:match("lend$") then ctx.input = ctx.input:sub(1, -2) .. "gd" end
+        end)
+    end,
+    func = function() return 2 end
+}
+""")
+    originals = {path: path.read_bytes() for path in (schema, processor, table)}
+    raw = ["blend", "Blend", "blender", "blendMode", "calendar", "gitignore", "pignguo", "lenle"]
+    editing = {"blend\b\r": "blen", "blend\bder\r": "blender", "blend\x1bnihao1": "你好"}
+    expected = {**{word + "\r": word for word in raw}, **editing}
+    candidates = {"blend": "blend", "gitignore": "gitignore", "pignguo": "苹果", "lenle": "冷了", "fegnjign": "风景"}
+    expected.update({word + "1": value for word, value in candidates.items()})
+    results = probe(profile, [*candidates, *expected])
+    assert len(results) == len(candidates) + len(expected)
+    for row in results:
+        code = row["input"]
+        if code in candidates:
+            assert row["preedit"] == code and row["candidates"][:1] == [candidates[code]], row
+        else:
+            assert row.get("committed") == expected[code], row
+    assert all(path.read_bytes() == contents for path, contents in originals.items())
+    compiled = profile / "build/wanxiang.schema.yaml"
+    saved = compiled.read_bytes()
+    assert b"lua_processor@*typo_corrector" in saved and b"rill_correction" not in saved
+    disabled, partial = probe(profile, ["pign/guo", "pignguoz"])
+    assert disabled["preedit"] == "pignguo" and "苹果" not in disabled["candidates"], disabled
+    assert "苹果" not in partial["candidates"], partial
+    table.unlink()
+    missing = probe(profile, ["blend\r", "pignguo"])
+    assert missing[0]["committed"] == "blend" and "苹果" not in missing[1]["candidates"], missing
+    assert compiled.read_bytes() == saved
 
 
 def check_dictionary_exchange(executable: Path, first: Path, second: Path) -> None:
@@ -189,7 +273,7 @@ def check_dictionary_exchange(executable: Path, first: Path, second: Path) -> No
 
 
 def database_hashes(profile: Path) -> dict[str, str]:
-    return {str(path.relative_to(profile)): hashlib.sha256(path.read_bytes()).hexdigest()
+    return {str(path.relative_to(profile)): sha256(path)
             for path in sorted(profile.glob("*.userdb/*")) if path.is_file()}
 
 
@@ -239,7 +323,7 @@ def check_migration(args: argparse.Namespace) -> None:
             subprocess.run([str(contents / "MacOS/RillInputMethod"), "--probe-profile", str(copy),
                             str(input_file), str(output)], check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=60)
-            outputs.append(json.loads(output.read_text()))
+            outputs.append(read_json(output))
         matches = sum(old == new for old, new in zip(*outputs, strict=True))
         assert matches == len(inputs), f"Candidate/commit replay matched only {matches}/{len(inputs)} inputs"
     assert database_hashes(original) == before == database_hashes(migrated), "Frozen snapshots changed"
@@ -251,10 +335,10 @@ def check_migration(args: argparse.Namespace) -> None:
         "fixed_inputs": inputs,
         "identical_candidate_and_commit_replays": matches,
         "engine": "packaged Rime for both copies",
-        "engine_sha256": hashlib.sha256((contents / "Frameworks/librime.1.dylib").read_bytes()).hexdigest(),
+        "engine_sha256": sha256(contents / "Frameworks/librime.1.dylib"),
         "source_profiles_unchanged": True,
     }
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    write_json(args.report, report, sort_keys=False)
     print(json.dumps(report, ensure_ascii=False))
 
 
@@ -270,6 +354,8 @@ if __name__ == "__main__":
     migration.add_argument("--shared", type=Path, help="Defaults to the packaged Rill SharedData")
     migration.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("Input method validation requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
     if args.command == "bundle":
         check_bundle(args.bundle)
     else:

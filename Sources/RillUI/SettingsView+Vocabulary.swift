@@ -12,12 +12,13 @@ extension SettingsView {
         )
       }
 
-      VStack(alignment: .leading, spacing: RillSpacing.dense) {
+      LazyVStack(alignment: .leading, spacing: RillSpacing.dense) {
         Text(L10n.string(.vocabularyDescription, language: model.settings.language))
           .font(.callout)
           .foregroundStyle(.secondary)
+        let bindings = Dictionary(grouping: model.vocabulary.vocabularyCollectionBindings, by: \.collectionID)
         ForEach(model.vocabulary.vocabularyCollections) { collection in
-          VocabularyCollectionCard(model: model, collection: collection)
+          VocabularyCollectionCard(model: model, collection: collection, bindings: bindings[collection.id] ?? [])
         }
       }
       .disabled(!model.areVocabularyRulesAvailable)

@@ -8,6 +8,7 @@ public struct RecordCaptureEnvelope: Sendable, Equatable {
   public var bufferEntryID: BufferEntryID?
   public var recognitionText: String?
   public var draftInput: BufferDraftInputIntent?
+  public var voiceCapture: VoiceUtteranceCapture?
 
   public init(
     draft: RecordDraft,
@@ -15,12 +16,14 @@ public struct RecordCaptureEnvelope: Sendable, Equatable {
     optionalCollectionID: RecordCollectionID? = nil,
     bufferEntryID: BufferEntryID? = nil,
     recognitionText: String? = nil,
-    draftInput: BufferDraftInputIntent? = nil
+    draftInput: BufferDraftInputIntent? = nil,
+    voiceCapture: VoiceUtteranceCapture? = nil
   ) {
     precondition(requestedCollectionIDs.count <= RecordGraphLimits.maximumRouteCollections)
     self.bufferEntryID = bufferEntryID
     self.recognitionText = recognitionText
     self.draftInput = draftInput
+    self.voiceCapture = voiceCapture
     self.draft = draft
     self.requestedCollectionIDs = requestedCollectionIDs
     self.optionalCollectionID = optionalCollectionID

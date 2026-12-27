@@ -25,32 +25,11 @@ public actor SpeechWorkerStreamingPreviewService {
   ) async -> (any LocalSpeechStreamingPreviewSession)? {
     do {
       let settings = try await settingsProvider()
-      let configuration = request.configuration
-      guard let modelID = request.options.modelID,
-        MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID),
-        settings.enabledModelIDs.contains(modelID)
-      else { return nil }
-      let language = request.options.language
-      let profile =
-        SpeechWorkerStreamingProfile(
-          rawValue: configuration.streamingProfile ?? ""
-        ) ?? Self.defaultProfile(for: request)
-      let livePreview = configuration.livePreviewEnabled
-      guard livePreview || request.endpointControl != nil else { return nil }
-      let workerSession = try await supervisor.startStreaming(
-        SpeechWorkerStreamStart(
-          modelID: modelID,
-          language: language,
-          keyterms: [],
-          mode: livePreview ? .vadAndTranscription : .vadOnly,
-          profile: profile,
-          priority: .interactive,
-          downloadIfNeeded: settings.downloadIfNeeded
-        )
-      )
+      guard let start = Self.streamStart(for: request, settings: settings) else { return nil }
+      let workerSession = try await supervisor.startStreaming(start)
       return SpeechWorkerStreamingPreviewSession(
         workerSession: workerSession,
-        modelID: modelID,
+        modelID: start.modelID,
         keytermStatus: request.options.hints.keyterms.isEmpty ? .notRequested : .unsupported,
         measuredPeakObserver: measuredPeakObserver
       )
@@ -96,13 +75,27 @@ public actor SpeechWorkerStreamingPreviewService {
     try await supervisor.releaseLoadedModel()
   }
 
-  private static func defaultProfile(
-    for request: AudioCaptureRequest
-  ) -> SpeechWorkerStreamingProfile {
-    if request.triggerEvent?.binding == .wakeWord {
-      return .agent
-    }
-    return .realtime
+  static func streamStart(for request: AudioCaptureRequest, settings: LocalSpeechSettings) -> SpeechWorkerStreamStart? {
+    let livePreview = request.configuration.livePreviewEnabled
+    guard livePreview || request.endpointControl != nil, let modelID = request.options.modelID,
+      MLXAudioModelCatalog.distributableModelIdentifiers.contains(modelID), settings.enabledModelIDs.contains(modelID)
+    else { return nil }
+    let wakeWord = request.triggerEvent?.binding == .wakeWord
+    let profile =
+      request.configuration.streamingProfile.flatMap(SpeechWorkerStreamingProfile.init(rawValue:))
+      ?? (wakeWord ? .agent : .realtime)
+    // Pass the final decoder's hints only for a matching, admitted dictation.
+    // The streaming decoder itself has no prompt support.
+    let segment =
+      profile == .realtime && livePreview && !wakeWord && request.options.allowsPauseSegmentation
+      && request.audioLifetime?.runID == request.runID && request.audioLifetime?.isActive == true
+    return SpeechWorkerStreamStart(
+      modelID: modelID, language: request.options.language,
+      keyterms: segment ? LocalSpeechRecognitionPolicy.sanitizedQwenHotwords(request.options.hints.keyterms) : [],
+      mode: livePreview ? .vadAndTranscription : .vadOnly,
+      profile: profile,
+      priority: .interactive, downloadIfNeeded: settings.downloadIfNeeded,
+      recognitionRunID: segment ? request.runID : nil)
   }
 
 }

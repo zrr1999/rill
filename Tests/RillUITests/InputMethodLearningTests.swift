@@ -104,6 +104,44 @@ struct InputMethodLearningTests {
     await model.shutdown()
   }
 
+  @Test func bulkClearKeepsConfirmedAndFailedRevocationsInStorage() async throws {
+    let directory = "/tmp/rill-clear-\(UUID().uuidString.prefix(8))"
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    var state = pendingState()
+    for phrase in ["Kept", "Failed", "Ignored", "Removed"] {
+      state.observe(phrase, application: "test.editor", now: Date())
+    }
+    try #require(state.suggestions.count == 5)
+    state.suggestions[1].status = .confirmed
+    let failed = UUID()
+    let removed = UUID()
+    for (index, rule) in [(2, failed), (3, nil), (4, removed)] {
+      state.suggestions[index].status = .ignored
+      state.suggestions[index].ownsConfirmedRule = rule != nil
+      state.suggestions[index].confirmedRuleID = rule
+    }
+    let settings = UITestSettingsStore(storage: [
+      .inputMethodLearning: String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+    ])
+    var revoked: [UUID] = []
+    let model = InputMethodFeatureModel(
+      settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, false) },
+      revokeRule: { rule in
+        revoked.append(rule)
+        if rule == failed { throw CocoaError(.fileWriteUnknown) }
+      }, install: { _ in }, bridgeDirectory: directory)
+    model.start()
+    try await waitUntilReady(model)
+    await model.clearPending()
+    await model.shutdown()
+    #expect(model.error != nil)
+    #expect(revoked == [failed, removed])
+    let text = try #require(try await settings.string(forKey: .inputMethodLearning))
+    let saved = try JSONDecoder().decode(TypingVocabularyState.self, from: Data(text.utf8))
+    #expect(saved.suggestions.map(\.phrase) == ["Kept", "Failed"])
+    #expect(saved == model.state)
+  }
+
   @Test func clearingAndShutdownWaitForAnAcceptedConfirmation() async throws {
     let directory = "/tmp/rill-drain-\(UUID().uuidString.prefix(8))"
     defer { try? FileManager.default.removeItem(atPath: directory) }

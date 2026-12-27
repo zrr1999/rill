@@ -34,6 +34,11 @@ with the release candidate.
 
 ## Exercise the affected interaction
 
+Prefer an isolated desktop or capture without activating the test app. Before
+each foreground probe, including menu screenshots, check the daily Rill app's
+recording state using recent diagnostic events or open recording files.
+Defer the probe during dictation. Leave the user's recording running.
+
 Use harmless, identifiable sample content and describe the expected result
 before performing the action. Choose the relevant cases from the current
 checklist, for example:

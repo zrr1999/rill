@@ -13,7 +13,7 @@ final class FocusedApplicationInsertActionTests: XCTestCase {
         )
       )
     }
-    _ = await pasteboard.writePlainText("original clipboard")
+    try await pasteboard.writePlainText("original clipboard")
     let pasteProbe = FocusedApplicationPasteProbe()
     let focusIdentity = TextInjectionEngine.FocusIdentity(
       bundleIdentifier: "com.example.Editor",

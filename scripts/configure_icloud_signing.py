@@ -44,20 +44,26 @@ def configure(profile: dict, existing: dict, bundle: str, certificate: bytes, en
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", action="store_true", help="check the signed entitlements without changing them")
     parser.add_argument("profile", type=Path)
     parser.add_argument("entitlements", type=Path)
     parser.add_argument("bundle")
     parser.add_argument("certificate", type=Path, help="DER leaf certificate of the selected signing identity")
     parser.add_argument("environment", choices=["Development", "Production"])
     args = parser.parse_args()
+    entitlements = plistlib.loads(args.entitlements.read_bytes())
     values = configure(
         plistlib.loads(args.profile.read_bytes()),
-        plistlib.loads(args.entitlements.read_bytes()),
+        entitlements,
         args.bundle,
         args.certificate.read_bytes(),
         args.environment,
     )
-    args.entitlements.write_bytes(plistlib.dumps(values))
+    if args.verify:
+        if values != entitlements:
+            parser.exit(1, "Signed app is missing its authorized CloudKit entitlements\n")
+    else:
+        args.entitlements.write_bytes(plistlib.dumps(values))
 
 
 if __name__ == "__main__":

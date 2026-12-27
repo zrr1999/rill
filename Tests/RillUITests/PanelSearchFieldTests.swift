@@ -5,11 +5,11 @@ import XCTest
 @testable import RillUI
 
 @MainActor
-final class RecordSearchFieldTests: XCTestCase {
+final class PanelSearchFieldTests: XCTestCase {
   func testEnterWithMarkedTextCommitsOnlyTheInputMethod() {
     var submissions = 0
     var movement = 0
-    let field = RecordSearchField(
+    let field = PanelSearchField(
       text: .constant(""), placeholder: "Search", onMove: { movement += $0 },
       onSubmit: { submissions += 1 }, onDigit: { _ in }, onCancel: {})
     let coordinator = field.makeCoordinator()
@@ -34,7 +34,7 @@ final class RecordSearchFieldTests: XCTestCase {
   }
 
   func testOnlyCommandDigitsInvokeDirectPaste() throws {
-    let field = RecordSearchField.SearchField()
+    let field = PanelSearchField.SearchField()
     var selected: [Int] = []
     field.onDigit = { selected.append($0) }
     for modifiers: NSEvent.ModifierFlags in [[], .command, [.command, .shift], .option] {

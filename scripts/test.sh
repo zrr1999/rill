@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=scripts/stage_report.sh
+# shellcheck source=scripts/stage_report.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/stage_report.sh"
 
 NATIVE_TESTS='RillPlatformTests|RillUITests|RillAppTests'
@@ -11,63 +11,58 @@ STORAGE_STRESS_TESTS='RillRuntimeTests.RecordCatalogStressTests'
 PANEL_STRESS_TESTS='RillAppTests.RecordPanelControllerTests/testWarmPanelReadyToSearchWithTenThousandRecords'
 REPORT_LANE=tests
 REPORT_TITLE='macOS tests'
+TEST_SUBCOMMAND='test'
+NO_MLX=false
 
 run_domain_swift_tests() {
   echo 'Running domain tests in parallel...'
-  locked_swift test --parallel --num-workers 4 --skip "$NATIVE_TESTS|$DESKTOP_TESTS|$BENCHMARK_TESTS|RillQualityEvaluations|$STORAGE_STRESS_TESTS"
+  locked_swift "$TEST_SUBCOMMAND" --parallel --num-workers 4 --skip "$NATIVE_TESTS|$DESKTOP_TESTS|$BENCHMARK_TESTS|RillQualityEvaluations|$STORAGE_STRESS_TESTS"
 }
 
 run_native_swift_tests() {
   echo 'Running native platform, UI, and app tests without desktop interaction...'
-  locked_swift test --skip-build --filter "$NATIVE_TESTS" --skip "$DESKTOP_TESTS|$BENCHMARK_TESTS|$PANEL_STRESS_TESTS"
+  locked_swift "$TEST_SUBCOMMAND" --skip-build --filter "$NATIVE_TESTS" --skip "$DESKTOP_TESTS|$BENCHMARK_TESTS|$PANEL_STRESS_TESTS"
 }
 
 run_performance_swift_tests() {
   local discovered_tests stress_filter
-  discovered_tests="$(locked_swift test list --skip-build)"
+  discovered_tests="$(locked_swift "$TEST_SUBCOMMAND" list --skip-build)"
   for stress_filter in "$STORAGE_STRESS_TESTS" "$PANEL_STRESS_TESTS"; do
     if ! grep -E "$stress_filter" <<<"$discovered_tests" >/dev/null; then
       error "Required performance tests were not discovered: $stress_filter"
     fi
   done
   echo 'Running 10,000-record storage performance tests in a fresh serial process...'
-  locked_swift test --skip-build --filter "$STORAGE_STRESS_TESTS"
+  locked_swift "$TEST_SUBCOMMAND" --skip-build --filter "$STORAGE_STRESS_TESTS"
   echo 'Validating 10,000-record native panel presentation in a fresh serial process...'
-  locked_swift test --skip-build --filter "$PANEL_STRESS_TESTS"
+  locked_swift "$TEST_SUBCOMMAND" --skip-build --filter "$PANEL_STRESS_TESTS"
 }
 
 # --skip-build arrives through run_stage; the direct call passes none.
 # shellcheck disable=SC2120
 run_desktop_swift_tests() {
   echo 'Running desktop tests; an unlocked interactive macOS session is required...'
-  locked_swift test "$@" --filter "$DESKTOP_TESTS" --skip "$BENCHMARK_TESTS|RillQualityEvaluations"
+  locked_swift "$TEST_SUBCOMMAND" "$@" --filter "$DESKTOP_TESTS" --skip "$BENCHMARK_TESTS|RillQualityEvaluations"
 }
 
-run_script_tests() {
-  local test_dir="$SCRIPT_DIR/tests"
-  echo 'Testing diagnostic export...'
-  uv run --script "$test_dir/diagnostic_export_test.py"
-  echo 'Testing secret scanning...'
-  bash "$test_dir/secret_scan_test.sh"
-  echo 'Testing repository verification contracts...'
-  uv run --no-build --script "$test_dir/repository_contracts_test.py"
-  echo 'Testing build ownership and receipts...'
-  uv run --no-build --script "$test_dir/build_driver_test.py"
-  echo 'Testing worker artifact caching...'
-  uv run --no-build --script "$test_dir/worker_cache_test.py"
-  echo 'Testing release configuration...'
-  bash "$test_dir/release_config_test.sh"
-  uv run --script "$test_dir/icloud_signing_test.py"
-  echo 'Testing packaging failure reporting...'
-  bash "$test_dir/package_smoke_report_test.sh"
-  echo 'Testing GitHub Release drafts...'
-  bash "$test_dir/github_release_test.sh"
-  echo 'Testing input method cache integrity...'
-  uv run --no-build --script "$test_dir/input_method_test.py"
-}
+run_script_tests() (
+  local suites suite
+  suites="$(mktemp)"
+  trap 'rm -f -- "$suites"' EXIT
+  git -C "$SCRIPT_DIR" ls-files -z -- 'tests/*_test.py' 'tests/*_test.sh' >"$suites"
+  [[ -s "$suites" ]] || error "No script tests found"
+  while IFS= read -r -d '' suite <&3; do
+    echo "Testing $suite"
+    [[ -f "$SCRIPT_DIR/$suite" && ! -L "$SCRIPT_DIR/$suite" ]] || error "Invalid test file: $suite"
+    case "$suite" in
+    *.py) uv run --no-build --script "$SCRIPT_DIR/$suite" ;;
+    *.sh) bash "$SCRIPT_DIR/$suite" ;;
+    esac
+  done 3<"$suites"
+)
 
 usage() {
-  echo "Usage: $0 [--clean] [--desktop] [--evidence] | --desktop-only | --scripts"
+  echo "Usage: $0 [--clean] [--desktop] [--evidence] [--no-mlx] | --desktop-only | --scripts"
 }
 
 case "${1-}" in
@@ -95,6 +90,15 @@ while (($#)); do
     export RILL_RECORD_STRESS=1
     export RILL_UI_SNAPSHOT_DIR="$PROJECT_DIR/.artifacts/ui-renders"
     ;;
+  --no-mlx)
+    NO_MLX=true
+    TEST_SUBCOMMAND='test-no-mlx'
+    # Read by sourced scripts/stage_report.sh when writing summary.md.
+    # shellcheck disable=SC2034
+    REPORT_LANE=tests-no-mlx
+    # shellcheck disable=SC2034
+    REPORT_TITLE='macOS tests (no-mlx)'
+    ;;
   --help | -h)
     usage
     exit
@@ -114,7 +118,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 run_stage toolchain check_toolchain
 if $CLEAN_BUILD; then
-  run_stage clean locked_swift clean
+  if $NO_MLX; then
+    run_stage clean locked_swift clean-no-mlx
+  else
+    run_stage clean locked_swift clean
+  fi
 fi
 run_stage domain-tests run_domain_swift_tests
 run_stage native-tests run_native_swift_tests

@@ -384,6 +384,148 @@ final class RecordStoreTests: XCTestCase {
     XCTAssertEqual(updated.memberships.first?.state, .active)
   }
 
+  func testColdDeliveryReselectsWithinTheFirstCollectionAfterAConcurrentLease() async throws {
+    for preset in [RecordCollectionPreset.stack, .queue] {
+      let persistence = BufferCatalogFake()
+      let writer = RecordStore(persistence: persistence)
+      let primary = try await writer.createCollection(named: "Primary", preset: preset)
+      let fallback = try await writer.createCollection(named: "Fallback")
+      let first = try await writer.ingest(draft("first"), into: [primary.id])
+      let second = try await writer.ingest(draft("second"), into: [primary.id])
+      let last = try await writer.ingest(draft("fallback"), into: [fallback.id])
+      let store = RecordStore(persistence: persistence)
+      let sources = [primary.id, fallback.id]
+      await persistence.beforeNextPayloadRead {
+        let winner = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+        XCTAssertEqual(winner.record.id, preset == .stack ? second.id : first.id)
+      }
+      let slow = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+      XCTAssertEqual(slow.record.id, preset == .stack ? first.id : second.id)
+      XCTAssertEqual(slow.membership.collectionID, primary.id)
+      let remaining = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+      XCTAssertEqual(remaining.record.id, last.id)
+    }
+  }
+
+  func testColdDeliveryCancelledDuringReadLeavesTheMembershipAvailable() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let stack = try await writer.createCollection(named: "Stack")
+    let item = try await writer.ingest(draft("pick"), into: [stack.id])
+    let store = RecordStore(persistence: persistence)
+    await persistence.beforeNextPayloadRead {
+      withUnsafeCurrentTask { $0?.cancel() }
+    }
+    let cancelled = Task {
+      try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+    }
+    do {
+      _ = try await cancelled.value
+      XCTFail("Cancelled delivery must not acquire a lease")
+    } catch is CancellationError {}
+    let retry = try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+    XCTAssertEqual(retry.record.id, item.id)
+  }
+
+  func testColdDeliveryUsesConsumptionPolicyAtLeaseAcquisition() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let stack = try await writer.createCollection(named: "Stack")
+    let item = try await writer.ingest(draft("keep"), into: [stack.id])
+    let store = RecordStore(persistence: persistence)
+    await persistence.beforeNextPayloadRead {
+      _ = try await store.updateCollection(stack.id, consumptionPolicy: .retain)
+    }
+    let lease = try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+    XCTAssertEqual(lease.consumptionPolicy, .retain)
+    _ = try await store.completeDelivery(leaseID: lease.id)
+    let restored = RecordStore(persistence: persistence)
+    let loaded = try await restored.record(id: item.id)
+    XCTAssertEqual(loaded?.memberships.first?.state, .active)
+  }
+
+  func testColdDeliveryRechecksManualSelectionBeforeLeasing() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let stack = try await writer.createCollection(named: "Stack")
+    let item = try await writer.ingest(draft("pick"), into: [stack.id])
+    let store = RecordStore(persistence: persistence)
+    await persistence.beforeNextPayloadRead {
+      _ = try await store.updateCollection(stack.id, preset: .list)
+    }
+    do {
+      _ = try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+      XCTFail("Manual delivery must require a selection")
+    } catch RecordStoreError.manualSelectionRequired {}
+    let manual = try await store.beginDelivery(
+      sourceCollectionIDs: [stack.id],
+      sink: .focusedApplication,
+      manualMembershipID: try XCTUnwrap(item.memberships.first?.id)
+    )
+    XCTAssertEqual(manual.record.id, item.id)
+  }
+
+  func testColdDeliveryOfExactSubjectNeverSubstitutesAnotherRecord() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let stack = try await writer.createCollection(named: "Stack")
+    let first = try await writer.ingest(draft("older"), into: [stack.id])
+    let second = try await writer.ingest(draft("selected"), into: [stack.id])
+    let membership = try XCTUnwrap(second.memberships.first)
+    let subject = RecordDeliverySubject(
+      recordID: second.id,
+      membershipID: membership.id,
+      membershipRevision: membership.revision,
+      collectionID: stack.id,
+      payloadKind: second.record.payload.kind,
+      captureTags: second.record.provenance.captureTags
+    )
+    let store = RecordStore(persistence: persistence)
+    await persistence.beforeNextPayloadRead {
+      let winner = try await store.beginDelivery(matching: subject, sink: .focusedApplication)
+      XCTAssertEqual(winner.record.id, second.id)
+    }
+    do {
+      _ = try await store.beginDelivery(matching: subject, sink: .focusedApplication)
+      XCTFail("An exact request must fail when its membership is leased")
+    } catch RecordStoreError.membershipAlreadyInUse {}
+    let available = try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+    XCTAssertEqual(available.record.id, first.id)
+  }
+
+  func testColdDeliveryRechecksSelectionOrderAfterAPresetChange() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let stack = try await writer.createCollection(named: "Stack")
+    let first = try await writer.ingest(draft("first"), into: [stack.id])
+    _ = try await writer.ingest(draft("last"), into: [stack.id])
+    let store = RecordStore(persistence: persistence)
+    await persistence.beforeNextPayloadRead {
+      _ = try await store.updateCollection(stack.id, preset: .queue)
+    }
+    let lease = try await store.beginDelivery(sourceCollectionIDs: [stack.id], sink: .focusedApplication)
+    XCTAssertEqual(lease.record.id, first.id)
+  }
+
+  func testColdDeliveryRespectsHigherPriorityLeaseReleasedDuringFallbackRead() async throws {
+    let persistence = BufferCatalogFake()
+    let writer = RecordStore(persistence: persistence)
+    let primary = try await writer.createCollection(named: "Primary")
+    let fallback = try await writer.createCollection(named: "Fallback")
+    let preferred = try await writer.ingest(draft("preferred"), into: [primary.id])
+    let backup = try await writer.ingest(draft("backup"), into: [fallback.id])
+    let store = RecordStore(persistence: persistence)
+    let sources = [primary.id, fallback.id]
+    let busy = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+    await persistence.beforeNextPayloadRead {
+      try await store.cancelDelivery(leaseID: busy.id)
+    }
+    let lease = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+    XCTAssertEqual(lease.record.id, preferred.id)
+    let remaining = try await store.beginDelivery(sourceCollectionIDs: sources, sink: .focusedApplication)
+    XCTAssertEqual(remaining.record.id, backup.id)
+  }
+
   func testSuccessfulDeliveryConsumesOnlyOriginatingMembership() async throws {
     let store = RecordStore()
     let second = try await store.createCollection(named: "Second", preset: .stack)
@@ -953,7 +1095,7 @@ private actor MissingDigestCatalog: RecordCatalogPersistenceStore {
 
 }
 
-private actor RecordCollectionEventProbe: RecordCollectionEventSink {
+actor RecordCollectionEventProbe: RecordCollectionEventSink {
   private var submitted: [RecordCollectionEventDescriptor] = []
 
   func submit(

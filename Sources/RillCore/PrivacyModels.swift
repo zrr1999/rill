@@ -92,6 +92,39 @@ public struct CloudProcessingAuthorization: Identifiable, Codable, Sendable, Equ
     )
   }
 
+  /// Use the same provider identities for a proposed grant and a running workflow.
+  /// Only the resulting fingerprint may be retained by the UI or persisted.
+  public init?(
+    workflow: WorkflowDefinition,
+    processingDestinations: [PrivacyProcessingDestination],
+    modelSnapshot: WorkflowModelSnapshot?
+  ) {
+    func identity(_ components: [String]) -> String {
+      components.map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    }
+    var providers: [String] = []
+    if processingDestinations.contains(.cloudText) {
+      guard let settings = modelSnapshot?.languageModel else { return nil }
+      providers.append(
+        identity([
+          LLMTextProcessing.providerID, settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+          settings.model.trimmingCharacters(in: .whitespacesAndNewlines), settings.apiKey,
+        ]))
+    }
+    if processingDestinations.contains(.cloudSpeech) {
+      providers.append(identity(["cloud-speech", workflow.plan.setup.speechRoute?.recognizerID ?? "unavailable"]))
+    }
+    guard !providers.isEmpty,
+      let authorization = try? Self(
+        workflow: workflow, processingDestinations: processingDestinations, providerIdentities: providers)
+    else { return nil }
+    self = authorization
+  }
+
+  public func hasSameScope(as other: Self) -> Bool {
+    workflowID == other.workflowID && scopeFingerprint == other.scopeFingerprint
+  }
+
   public func authorizes(
     workflow: WorkflowDefinition,
     processingDestinations: [PrivacyProcessingDestination],
@@ -338,25 +371,34 @@ public extension SensitiveAppRule {
   }
 }
 
+public enum SystemClipboardSecretHandling: String, Codable, CaseIterable, Sendable {
+  case normal
+  case vault
+  case ignore
+}
+
 public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
   public var sensitiveAppRules: [SensitiveAppRule]
   public var cloudConfirmationRequired: Bool
   public var cloudProcessingAuthorizations: [CloudProcessingAuthorization]
   public var historyPreviewMode: PrivacyHistoryPreviewMode
   public var secureInputConservativeMode: Bool
+  public var clipboardSecretHandling: SystemClipboardSecretHandling
 
   public init(
     sensitiveAppRules: [SensitiveAppRule] = SensitiveAppRule.recommendedDefaults,
     cloudConfirmationRequired: Bool = true,
     cloudProcessingAuthorizations: [CloudProcessingAuthorization] = [],
     historyPreviewMode: PrivacyHistoryPreviewMode = .restricted,
-    secureInputConservativeMode: Bool = true
+    secureInputConservativeMode: Bool = true,
+    clipboardSecretHandling: SystemClipboardSecretHandling = .vault
   ) {
     self.sensitiveAppRules = sensitiveAppRules
     self.cloudConfirmationRequired = cloudConfirmationRequired
     self.cloudProcessingAuthorizations = cloudProcessingAuthorizations
     self.historyPreviewMode = historyPreviewMode
     self.secureInputConservativeMode = secureInputConservativeMode
+    self.clipboardSecretHandling = clipboardSecretHandling
   }
 
   public static let defaults = PrivacyPolicySettings()
@@ -367,6 +409,7 @@ public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
     case cloudProcessingAuthorizations
     case historyPreviewMode
     case secureInputConservativeMode
+    case clipboardSecretHandling
   }
 
   public init(from decoder: any Decoder) throws {
@@ -389,6 +432,10 @@ public struct PrivacyPolicySettings: Codable, Sendable, Equatable {
       Bool.self,
       forKey: .secureInputConservativeMode
     )
+    clipboardSecretHandling =
+      try container.decodeIfPresent(
+        SystemClipboardSecretHandling.self, forKey: .clipboardSecretHandling
+      ) ?? .vault
   }
 }
 

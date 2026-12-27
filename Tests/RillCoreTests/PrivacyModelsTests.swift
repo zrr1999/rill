@@ -2,6 +2,38 @@ import XCTest
 @testable import RillCore
 
 final class PrivacyModelsTests: XCTestCase {
+  func testModelBoundAuthorizationMatchesSavedScopeWithoutRetainingCredentials() throws {
+    let workflow = makeWorkflow(recognizerID: "sherpa-onnx.local")
+    let destinations: [PrivacyProcessingDestination] = [.localSpeech, .cloudText]
+    let settings = OpenAISettings(apiKey: "test|key", baseURL: " https://example.com/v1 ", model: " test-model ")
+    let identity = [LLMTextProcessing.providerID, "https://example.com/v1", "test-model", "test|key"]
+      .map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    let saved = try CloudProcessingAuthorization(
+      workflow: workflow, processingDestinations: destinations, providerIdentities: [identity])
+    func proposal(_ model: OpenAISettings) throws -> CloudProcessingAuthorization {
+      try XCTUnwrap(
+        CloudProcessingAuthorization(
+          workflow: workflow, processingDestinations: destinations, modelSnapshot: .init(languageModel: model)))
+    }
+
+    let candidate = try proposal(settings)
+    XCTAssertTrue(saved.hasSameScope(as: candidate))
+    XCTAssertFalse(String(decoding: try JSONEncoder().encode(candidate), as: UTF8.self).contains(settings.apiKey))
+    for key in [\OpenAISettings.apiKey, \.baseURL, \.model] {
+      var changed = settings
+      changed[keyPath: key] += "2"
+      XCTAssertFalse(saved.hasSameScope(as: try proposal(changed)))
+    }
+    XCTAssertNil(CloudProcessingAuthorization(workflow: workflow, processingDestinations: destinations, modelSnapshot: nil))
+    XCTAssertNil(CloudProcessingAuthorization(workflow: workflow, processingDestinations: [.localSpeech], modelSnapshot: nil))
+    let speech = try XCTUnwrap(
+      CloudProcessingAuthorization(
+        workflow: workflow, processingDestinations: [.cloudSpeech], modelSnapshot: nil))
+    XCTAssertTrue(
+      speech.authorizes(
+        workflow: workflow, processingDestinations: [.cloudSpeech], providerIdentities: ["12:cloud-speech|17:sherpa-onnx.local"]))
+  }
+
   func testRememberedCloudAuthorizationSurvivesVocabularySetReconstruction() throws {
     var workflow = makeWorkflow(recognizerID: "sherpa-onnx.local")
     workflow.plan.process.steps.append(

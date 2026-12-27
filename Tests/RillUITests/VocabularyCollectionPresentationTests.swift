@@ -12,7 +12,8 @@ private struct VocabularyPresentationHost: View {
   var body: some View {
     VStack {
       ForEach(model.vocabulary.vocabularyCollections) { collection in
-        VocabularyCollectionCard(model: model, collection: collection)
+        VocabularyCollectionCard(
+          model: model, collection: collection, bindings: model.vocabulary.vocabularyCollectionBindings.filter { $0.collectionID == collection.id })
       }
     }.padding(20).environment(\.colorScheme, .light)
   }

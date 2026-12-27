@@ -46,6 +46,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertFalse(harness.model.settings.privacyPolicySettings.cloudConfirmationRequired)
     XCTAssertEqual(harness.model.settings.privacyPolicySettings.historyPreviewMode, .disabled)
     XCTAssertFalse(harness.model.settings.privacyPolicySettings.secureInputConservativeMode)
+    XCTAssertEqual(harness.model.settings.privacyPolicySettings.clipboardSecretHandling, .vault)
     XCTAssertEqual(try privacySettingsSource.currentSettings(), harness.model.settings.privacyPolicySettings)
 
     harness.model.setSensitiveAppRuleEnabled(ruleID, isEnabled: true)
@@ -53,6 +54,8 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     harness.model.setPrivacyCloudConfirmationRequired(true)
     harness.model.setPrivacyHistoryPreviewMode(.restricted)
     harness.model.setPrivacySecureInputConservativeMode(true)
+    harness.model.setClipboardSecretHandling(.ignore)
+    XCTAssertEqual(try privacySettingsSource.currentSettings().clipboardSecretHandling, .ignore)
     await harness.model.settings.writes.flush()
 
     let snapshot = await settingsStore.activitySnapshot()
@@ -66,7 +69,22 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "true")
     XCTAssertEqual(snapshot.storage[.privacyHistoryPreviewMode], PrivacyHistoryPreviewMode.restricted.rawValue)
     XCTAssertEqual(snapshot.storage[.privacySecureInputConservativeMode], "true")
+    XCTAssertEqual(snapshot.storage[.privacyClipboardSecretHandling], "ignore")
     XCTAssertEqual(snapshot.atomicWriteCount, 1)
+  }
+
+  func testClipboardVaultPolicyRoundTripsAndRejectsMalformedValues() throws {
+    for mode in SystemClipboardSecretHandling.allCases {
+      let values = try AppSettingsCodec.privacySettingsStorageValues(for: .init(clipboardSecretHandling: mode))
+      XCTAssertEqual(try AppSettingsCodec.decodePrivacyPolicySettings(from: values).clipboardSecretHandling, mode)
+    }
+    XCTAssertThrowsError(
+      try AppSettingsCodec.decodePrivacyPolicySettings(from: [.privacyClipboardSecretHandling: "invalid"]))
+    let json = try JSONEncoder().encode(PrivacyPolicySettings(clipboardSecretHandling: .normal))
+    var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+    legacy.removeValue(forKey: "clipboardSecretHandling")
+    let policy = try JSONDecoder().decode(PrivacyPolicySettings.self, from: JSONSerialization.data(withJSONObject: legacy))
+    XCTAssertEqual(policy.clipboardSecretHandling, .vault)
   }
 
   func testCustomSensitiveAppRuleCRUDValidationAndRecommendedRestore() async throws {
@@ -194,7 +212,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
     XCTAssertEqual(snapshot.atomicSnapshots.count, 2)
     XCTAssertEqual(snapshot.atomicSnapshots[0][.privacyCloudConfirmationRequired], "false")
     XCTAssertEqual(snapshot.atomicSnapshots[1][.privacyCloudConfirmationRequired], "true")
-    XCTAssertTrue(snapshot.atomicSnapshots.allSatisfy { $0.count == 5 })
+    XCTAssertTrue(snapshot.atomicSnapshots.allSatisfy { Set($0.keys) == AppSettingsCodec.privacySettingKeys })
     XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "true")
   }
 
@@ -294,7 +312,7 @@ final class PrivacySettingsPresentationTests: XCTestCase {
 
       let snapshot = await store.snapshot()
       XCTAssertEqual(snapshot.atomicSnapshots.count, 1)
-      XCTAssertEqual(snapshot.atomicSnapshots[0].count, 5)
+      XCTAssertEqual(Set(snapshot.atomicSnapshots[0].keys), AppSettingsCodec.privacySettingKeys)
       XCTAssertEqual(snapshot.storage[.privacyCloudConfirmationRequired], "false")
       XCTAssertEqual(snapshot.storage[.privacyHistoryPreviewMode], PrivacyHistoryPreviewMode.disabled.rawValue)
       XCTAssertFalse(try source.currentSettings().cloudConfirmationRequired)

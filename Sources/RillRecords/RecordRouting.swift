@@ -35,10 +35,19 @@ public actor RecordIngestionCoordinator: RecordIngestionSink {
     if let intent = envelope.draftInput {
       return try await store.ingestBufferDictation(
         envelope.draft,
-        recognitionText: envelope.recognitionText ?? "", for: intent)
+        recognitionText: envelope.recognitionText ?? "",
+        for: intent,
+        voiceCapture: envelope.voiceCapture
+      )
     }
     let destinations = try await router.captureDestinations(for: envelope)
-    return try await store.ingest(envelope.draft, into: destinations, fulfilling: envelope.bufferEntryID, recognitionText: envelope.recognitionText)
+    return try await store.ingest(
+      envelope.draft,
+      into: destinations,
+      fulfilling: envelope.bufferEntryID,
+      recognitionText: envelope.recognitionText,
+      voiceCapture: envelope.voiceCapture
+    )
   }
 
 }

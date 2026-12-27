@@ -23,20 +23,17 @@ import subprocess
 import sys
 import tempfile
 
-from file_input import read_regular_file
+from file_io import atomic_write, read_json, sha256, write_json
 
 PROJECT = Path(__file__).resolve().parent.parent
-RELEASE_ARGUMENTS = [
-    "--build-system",
-    "swiftbuild",
-    "--arch",
-    "arm64",
-]
+# Target the same macOS floor as Package.swift, including dependency resources.
+# Otherwise SwiftBuild compiles MLX's Metal sources for macOS 14 with an older dialect.
+APP_TARGET = ["--triple", "arm64-apple-macosx26.0"]
+RELEASE_ARGUMENTS = ["--build-system", "swiftbuild", *APP_TARGET]
 STALE_CACHE = re.compile(
     r"clang dependency scanning failure|unable to resolve module dependency|Failed to clone"
 )
 TEST_IDLE_SAMPLE_SECONDS = 300
-MAX_RECEIPT_BYTES = 32 * 1024 * 1024
 
 
 class BuildError(Exception):
@@ -57,11 +54,6 @@ def digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def capture(command: list[str], cwd: Path = PROJECT) -> str:
@@ -98,15 +90,6 @@ def sample_test_processes(root_pid: int) -> str:
                 path.read_text() if path.exists() else result.stdout + result.stderr
             )
     return "\n".join(samples)
-
-
-def write_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-        json.dump(value, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
-    os.replace(temporary, path)
 
 
 @contextmanager
@@ -155,6 +138,8 @@ def parse_build_arguments(arguments: list[str]) -> tuple[dict[str, str], list[st
                 if value is None:
                     raise BuildError(f"Missing value for {argument}")
                 forwarded.append(value)
+            elif name in {"--arch", "--triple", "--swift-sdk"}:
+                options["destination"] = name
             elif argument in {"--show-bin-path", "--help", "-h", "--help-hidden"}:
                 options[argument] = ""
     return options, forwarded
@@ -333,7 +318,7 @@ def preflight_source(arguments: list[str]) -> None:
     expected = (
         preflight_source_state(root)
         if options.operation == "snapshot"
-        else json.loads(snapshot.read_text())
+        else read_json(snapshot)
     )
     if state != expected:
         raise BuildError("Source changed during preflight; retry from stable inputs")
@@ -346,7 +331,19 @@ def file_manifest(root: Path) -> dict[str, dict[str, object]]:
     result = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
-            raise BuildError(f"Symlink in build artifact: {path}")
+            # A versioned macOS framework uses relative links. Record their exact
+            # targets and accept only links that stay inside this framework.
+            framework = root / "Sparkle.framework"
+            target = path.readlink()
+            if (
+                not path.is_relative_to(framework)
+                or path == framework
+                or target.is_absolute()
+                or not path.resolve(strict=True).is_relative_to(framework.resolve())
+            ):
+                raise BuildError(f"Symlink in build artifact: {path}")
+            result[path.relative_to(root).as_posix()] = {"link": str(target)}
+            continue
         if path.is_file():
             result[path.relative_to(root).as_posix()] = {
                 "sha256": sha256(path),
@@ -432,7 +429,7 @@ class BuildContext:
         if (cached or has_products) and digest(environment) != cached:
             self.clean()
         self.scratch.mkdir(parents=True, exist_ok=True)
-        self.fingerprint_path.write_text(digest(environment) + "\n")
+        atomic_write(self.fingerprint_path, digest(environment) + "\n")
 
     def swift(
         self, subcommand: str, arguments: list[str], *, quiet: bool = False
@@ -512,15 +509,22 @@ class BuildContext:
         self, subcommand: str, arguments: list[str], environment: dict[str, object]
     ) -> None:
         self.prepare(environment)
+        lock_path = self.root / "Package.resolved"
+        reduced_profile = environment.get("profile", "full") != "full"
+        lock_snapshot = lock_path.read_bytes() if reduced_profile and lock_path.is_file() else None
         try:
-            self.swift(subcommand, arguments)
-        except BuildFailure as error:
-            if not STALE_CACHE.search(error.output):
-                raise
-            info("Detected a stale cache; cleaning this arena and retrying once")
-            self.clean(corrupt_checkout="Failed to clone" in error.output)
-            self.prepare(environment)
-            self.swift(subcommand, arguments)
+            try:
+                self.swift(subcommand, arguments)
+            except BuildFailure as error:
+                if not STALE_CACHE.search(error.output):
+                    raise
+                info("Detected a stale cache; cleaning this arena and retrying once")
+                self.clean(corrupt_checkout="Failed to clone" in error.output)
+                self.prepare(environment)
+                self.swift(subcommand, arguments)
+        finally:
+            if lock_snapshot is not None and (not lock_path.is_file() or lock_path.read_bytes() != lock_snapshot):
+                atomic_write(lock_path, lock_snapshot, mode=0o644)
 
 
 def make_receipt(
@@ -557,6 +561,7 @@ def make_receipt(
         if products is not None and not set(products).issubset(sources):
             raise BuildError("A runtime product is missing from the release build")
         if "RillApp" in sources:
+            sources["Sparkle.framework"] = bin_path / "Sparkle.framework"
             # Keep compiler metadata in the same immutable snapshot as the app.
             candidates = list(
                 (bin_path.parents[1] / "Intermediates.noindex").glob(
@@ -601,9 +606,7 @@ def make_receipt(
 
 
 def receipt_products(path: Path, root: Path) -> dict[str, object]:
-    receipt = json.loads(
-        read_regular_file(path, max_bytes=MAX_RECEIPT_BYTES, follow_symlinks=True).decode("utf-8")
-    )
+    receipt = read_json(path, follow_symlinks=True)
     if (
         not isinstance(receipt, dict)
         or receipt.get("schemaVersion") != 1
@@ -690,11 +693,9 @@ def release(arguments: list[str]) -> None:
                 except (Uncacheable, OSError) as error:
                     info(f"Worker cache bypass: {error}")
                     if cached_products:
-                        context.build(
-                            "build",
-                            swift_args + ["--product", WORKER],
-                            environment,
-                        )
+                        # A worker-only build would remove the app's Sparkle.framework.
+                        context.build("build", swift_args, environment)
+                        verify_inputs()
                     cached_products = None
                     state["status"] = "bypass"
                 else:
@@ -743,11 +744,12 @@ def main(arguments: list[str] | None = None) -> None:
     arguments = sys.argv[1:] if arguments is None else arguments
     if not arguments:
         raise BuildError(
-            "usage: uv run --no-build --script scripts/build_driver.py <build|test|clean|release|receipt|cache> [arguments...]"
+            "usage: uv run --no-build --script scripts/build_driver.py "
+            "<build|build-no-mlx|test|test-domain|test-no-mlx|clean|clean-no-mlx|release|receipt|cache> [arguments...]"
         )
     subcommand, *arguments = arguments
     if os.environ.get("RILL_BUILD_PROFILE"):
-        raise BuildError("Select test-domain through the build driver; full builds cannot inherit a reduced graph")
+        raise BuildError("Select reduced build profiles through the build driver; full builds cannot inherit a reduced graph")
     if subcommand == "preflight-source":
         preflight_source(arguments)
         return
@@ -800,7 +802,7 @@ def main(arguments: list[str] | None = None) -> None:
         receipt = receipt_products(options.path, PROJECT)
         print(json.dumps(receipt) if options.json else receipt[options.field])
         return
-    if subcommand not in ("build", "test", "test-domain", "clean"):
+    if subcommand not in ("build", "build-no-mlx", "test", "test-domain", "test-no-mlx", "clean", "clean-no-mlx"):
         raise BuildError(f"unsupported SwiftPM subcommand: {subcommand}")
     original_arguments = arguments
     options, arguments = parse_build_arguments(arguments)
@@ -810,18 +812,29 @@ def main(arguments: list[str] | None = None) -> None:
         raise BuildError(f"Unsupported configuration: {configuration}")
     scratch_path = options.get("--scratch-path")
     domain_tests = subcommand == "test-domain"
+    no_mlx = subcommand in ("build-no-mlx", "test-no-mlx", "clean-no-mlx")
     if domain_tests:
         if scratch_path is not None:
             raise BuildError("Domain tests own their isolated build directory")
         scratch_path = f".artifacts/build/domain-tests/{configuration}"
         os.environ["RILL_BUILD_PROFILE"] = "domain-tests"
         subcommand = "test"
+    elif no_mlx:
+        if scratch_path is not None:
+            raise BuildError("Non-MLX builds own their isolated build directory")
+        scratch_path = f".artifacts/build/no-mlx/{configuration}"
+        os.environ["RILL_BUILD_PROFILE"] = "no-mlx"
+        subcommand = subcommand.removesuffix("-no-mlx")
     # The native engine copies .xcstrings without compiling localized resources.
     # Builds and tests share the arena and must use the same resource compiler.
-    if "--build-system" in options:
-        arguments = ["--build-system", options["--build-system"], *arguments]
-    elif subcommand in ("build", "test") and not domain_tests:
-        arguments = ["--build-system", "swiftbuild", "--manifest-cache", "none", *arguments]
+    engine = options.get("--build-system")
+    if engine is None and subcommand in ("build", "test") and not domain_tests:
+        engine = "swiftbuild"
+        arguments = ["--manifest-cache", "none", *arguments]
+    if engine == "swiftbuild" and "destination" not in options:
+        arguments = [*APP_TARGET, *arguments]
+    if engine:
+        arguments = ["--build-system", engine, *arguments]
     context = BuildContext(root, configuration, arguments, scratch_path=scratch_path)
     with context.lock():
         if subcommand == "clean":
@@ -839,7 +852,14 @@ def main(arguments: list[str] | None = None) -> None:
         ):
             context.swift(subcommand, arguments)
         else:
-            context.build(subcommand, arguments, context.environment())
+            environment = context.environment()
+            if engine == "swiftbuild" and subcommand == "test":
+                # swiftlang/swift-package-manager#10394 ships with Xcode 27.1.
+                xcode = environment["toolchain"]["xcode"]
+                version = re.match(r"Xcode (\d+)(?:\.(\d+))?", xcode)
+                provides_rpath = version is not None and tuple(map(int, version.groups("0"))) >= (27, 1)
+                os.environ["RILL_SWIFTPM_PROVIDES_TEST_RPATH"] = "1" if provides_rpath else "0"
+            context.build(subcommand, arguments, environment)
 
 
 WORKER = "RillSpeechWorker"
@@ -860,7 +880,10 @@ def package_graph(root: Path, scratch: Path) -> dict:
 
 
 def runtime_products(graph: dict) -> list[str]:
-    return sorted(p["name"] for p in graph["products"] if "executable" in p["type"])
+    # SwiftBuild removes processed XCFrameworks unused by the current product.
+    # Build RillApp last on worker cache hits so Sparkle survives until the receipt.
+    names = (p["name"] for p in graph["products"] if "executable" in p["type"])
+    return sorted(names, key=lambda name: (name == "RillApp", name))
 
 
 def worker_targets(graph: dict) -> set[str]:
@@ -942,7 +965,7 @@ def input_identity(root: Path, graph: dict, environment: dict) -> dict:
         "configuration": environment["configuration"],
         "settings": list(environment["settings"]),
         "driver": sha256(Path(__file__)),
-        "cacheImplementation": sha256(Path(__file__)),
+        "fileIO": sha256(Path(__file__).with_name("file_io.py")),
     }
 
 
@@ -1002,7 +1025,7 @@ class WorkerCache:
         try:
             if entry.is_symlink():
                 return None
-            manifest = json.loads((entry / "manifest.json").read_text())
+            manifest = read_json(entry / "manifest.json")
             payload = entry / "products"
             if (
                 not isinstance(manifest, dict)

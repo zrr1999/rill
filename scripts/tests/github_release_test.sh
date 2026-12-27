@@ -5,6 +5,16 @@ TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin"
 cp "$PROJECT_DIR/scripts/release.sh" "$TEST_ROOT/scripts/release.sh"
+cat >"$TEST_ROOT/scripts/cloudkit_schema.py" <<'MOCK'
+import os
+import sys
+assert sys.argv[1:] == ["check-production"]
+assert "CLOUDKIT_MANAGEMENT_TOKEN" not in os.environ
+with open(os.environ["EVENTS"], "a") as events:
+    events.write("schema\n")
+if os.getenv("BAD_SCHEMA"):
+    sys.exit("Missing RillSyncItem fields")
+MOCK
 printf 'Candidate notes\n' >"$TEST_ROOT/notes.md"
 export EVENTS="$TEST_ROOT/events"
 export PATH="$TEST_ROOT/bin:$PATH"
@@ -15,7 +25,8 @@ case "$*" in
   'rev-parse HEAD') echo commit ;;
   'rev-parse refs/tags/v1.2.3^{commit}') echo "commit" ;;
   'rev-parse refs/tags/v1.2.3') echo tag-object ;;
-  'status --porcelain --untracked-files=all') : ;;
+  'status --porcelain --untracked-files=all')
+    if [[ "${BAD_STATUS:-}" == yes ]]; then exit 91; fi ;;
   *) exit 90 ;;
 esac
 MOCK
@@ -57,17 +68,21 @@ expect_no_upload() {
     exit 1
   fi
   grep -F -- "$expected" "$TEST_ROOT/output" >/dev/null
-  if grep -qx create "$EVENTS"; then
+  if [[ -f "$EVENTS" ]] && grep -qx create "$EVENTS"; then
     echo "Unexpected upload: $*" >&2
     exit 1
   fi
   echo "PASS: $* prevents upload"
 }
 
+expect_no_upload 'Cannot inspect the working tree' BAD_STATUS=yes
+CLOUDKIT_MANAGEMENT_TOKEN=fixture expect_no_upload 'Missing RillSyncItem fields' BAD_SCHEMA=yes
+test "$(cat "$EVENTS")" = schema
 expect_no_upload 'Rill.dmg: FAILED' BAD_HASH=yes
 expect_no_upload 'Remote tag does not match local tag' DRIFT=yes
 rm -f "$EVENTS"
 run
+test "$(head -n 2 "$EVENTS")" = "$(printf 'schema\nbuild')"
 grep -Fx -- --draft "$EVENTS" >/dev/null
 test "$(grep -cE '/Rill.dmg(\.sha256)?$' "$EVENTS")" = 2
 echo 'PASS: notarized build uploads both assets as a draft'

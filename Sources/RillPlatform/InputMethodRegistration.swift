@@ -4,6 +4,13 @@ import RillInputMethodContracts
 
 @MainActor
 enum InputMethodRegistration {
+  static var isSwitchedAway: Bool {
+    guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
+    return InputMethodUpdate.isSwitchedAway(
+      sourceID: property(current, kTISPropertyInputSourceID) as? String,
+      bundleID: property(current, kTISPropertyBundleID) as? String)
+  }
+
   static func state() -> InputMethodInstallationState {
     let sources = sources()
     guard
@@ -38,7 +45,7 @@ enum InputMethodRegistration {
     guard result == noErr else { throw InputMethodRegistrationError.registrationFailed(result) }
     switch queryState() {
     case .registered, .enabled, .selected: break
-    case .notInstalled, .needsRepair, .registrationPending:
+    case .notInstalled, .needsRepair, .updateAvailable, .registrationPending:
       throw InputMethodRegistrationError.unavailable
     }
   }

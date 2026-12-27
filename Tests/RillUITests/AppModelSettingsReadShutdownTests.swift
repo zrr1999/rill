@@ -470,6 +470,7 @@ final class AppModelSettingsReadShutdownTests: XCTestCase {
       .privacyCloudConfirmationRequired,
       .privacyHistoryPreviewMode,
       .privacySecureInputConservativeMode,
+      .privacyClipboardSecretHandling,
     ]
     let settingsStore = PlannedSettingsReadStore(
       storage: try AppSettingsCodec.privacySettingsStorageValues(for: .defaults),
