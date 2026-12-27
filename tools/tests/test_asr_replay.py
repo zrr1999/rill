@@ -3,37 +3,48 @@ import sys
 import tempfile
 import unittest
 import wave
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from rill_dev.evaluation import asr_replay as replay
 
 
 class ReplayTests(unittest.TestCase):
+    @contextmanager
+    def worker(self, directory, program):
+        executable = Path(directory) / "worker"
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "import base64, json, sys\n"
+            'print(json.dumps("ready"), flush=True)\n' + program
+        )
+        executable.chmod(0o700)
+        with closing(replay.Worker(executable, 2)) as worker:
+            # The protocol deadline starts after the fixture interpreter is ready.
+            self.assertEqual(worker.read_frame(5), "ready")
+            yield worker
+        self.assertEqual(worker.process.returncode, 0)
+
     def test_worker_protocol_roundtrip_rejects_wrong_identity(self):
         with tempfile.TemporaryDirectory() as directory:
-            executable = Path(directory) / "worker"
             for wrong in (False, True):
-                executable.write_text(f"""#!{sys.executable}
-import json, sys
+                program = f"""
 for line in sys.stdin:
  f=json.loads(line)
  f.update(kind="event", sequence=0, body={{"response":{{"_0":{{"modelPrepared":{{"_0":"model"}}}}}}}})
  if {wrong}: f["generation"]=2
  print(json.dumps(f), flush=True)
-""")
-                executable.chmod(0o700)
-                worker = replay.Worker(executable, 2)
-                try:
+"""
+                with self.worker(directory, program) as worker:
                     if wrong:
-                        with self.assertRaises(replay.WorkerError):
+                        with self.assertRaisesRegex(
+                            replay.WorkerError, "^response_identity_mismatch$"
+                        ):
                             worker.request("prepareModel", {})
                     else:
                         value, elapsed = worker.request("prepareModel", {})
                         self.assertEqual(value, "model")
                         self.assertGreater(elapsed, 0)
-                finally:
-                    worker.close()
-                self.assertIsNotNone(worker.process.returncode)
 
     def test_preview_preserves_partial_tail_and_rejects_early_completion(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -41,42 +52,32 @@ for line in sys.stdin:
             with wave.open(str(path), "wb") as audio:
                 audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
                 audio.writeframes(b"\0\0" * 1601)
-            executable = Path(directory) / "worker"
-            executable.write_text(f"""#!{sys.executable}
-import json, sys, base64
+            program = """
 sequence = total = 0
 for line in sys.stdin:
  f=json.loads(line); c=f["body"]["command"]["_0"]
  event=None
- if "start" in c: event={{"started":{{"modelID":"model"}}}}
+ if "start" in c: event={"started":{"modelID":"model"}}
  elif "appendAudio" in c:
   total+=len(base64.b64decode(c["appendAudio"]["_0"]["pcmFloat32LittleEndian"]))//4
  elif "finish" in c:
-  event={{"completed":{{"previewText":""}}}} if total==1601 else {{"failure":{{"_0":"invalidAudio"}}}}
+  event={"completed":{"previewText":""}} if total==1601 else {"failure":{"_0":"invalidAudio"}}
  if event is not None:
-  f.update(kind="event", sequence=sequence, body={{"event":{{"_0":event}}}})
+  f.update(kind="event", sequence=sequence, body={"event":{"_0":event}})
   sequence+=1; print(json.dumps(f), flush=True)
-""")
-            executable.chmod(0o700)
-            worker = replay.Worker(executable, 2)
-            try:
+"""
+            with self.worker(directory, program) as worker:
                 metrics, _ = worker.preview(path, "model", None, "realtime")
                 self.assertIn("preview_retire_ms", metrics)
                 self.assertNotIn("worker_first_hypothesis_ms", metrics)
-            finally:
-                worker.close()
-            executable.write_text(
-                executable.read_text().replace(
-                    'event={"started":{"modelID":"model"}}',
-                    'event={"completed":{"previewText":""}}',
-                )
-            )
-            worker = replay.Worker(executable, 2)
-            try:
+            early = """
+f=json.loads(input())
+f.update(kind="event", sequence=0, body={"event":{"_0":{"completed":{"previewText":""}}}})
+print(json.dumps(f), flush=True)
+"""
+            with self.worker(directory, early) as worker:
                 with self.assertRaisesRegex(replay.WorkerError, "before_all_samples"):
                     worker.preview(path, "model", None, "realtime")
-            finally:
-                worker.close()
 
     def test_replay_binds_only_pause_aware_preview_to_the_verified_recording(self):
         class Probe(replay.Worker):

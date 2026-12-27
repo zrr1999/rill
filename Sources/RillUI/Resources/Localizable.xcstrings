@@ -24203,23 +24203,6 @@
         }
       }
     },
-    "settings.settingsModelPoolTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available model pool"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可用模型池"
-          }
-        }
-      }
-    },
     "settings.settingsOpenAIModelIDFormat": {
       "extractionState": "manual",
       "localizations": {
@@ -24696,53 +24679,19 @@
         }
       }
     },
-    "settings.settingsSpeechModelCapabilitySTT": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "STT"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语音识别"
-          }
-        }
-      }
-    },
-    "settings.settingsSpeechModelCapabilityTTS": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TTS"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "语音合成"
-          }
-        }
-      }
-    },
     "settings.settingsSpeechModelEnablementDetail": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Models are enabled here; each workflow chooses its STT model, TTS model, voice, language, prompt, and streaming style."
+            "value": "Enable a model to download it and make it available for selection."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在这里启用模型；每个 workflow 独立选择 STT 模型、TTS 模型、音色、语言、提示词和流式风格。"
+            "value": "启用模型后会自动下载，随后可在上方选择。"
           }
         }
       }
@@ -24794,23 +24743,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "系统语音回退已就绪"
-          }
-        }
-      }
-    },
-    "settings.settingsStreamingPreviewModelDetail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live preview uses the workflow's Qwen model; the sealed WAV is always recognized offline for the authoritative final text."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "实时预览使用 workflow 选择的 Qwen 模型；录音封口后始终以 WAV 离线识别生成唯一正式文本。"
           }
         }
       }
@@ -24998,23 +24930,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "验证使用当前地址、API Key 和上方显示的准确模型 ID。请选择该服务实际提供的模型。"
-          }
-        }
-      }
-    },
-    "settings.settingsUseHardwareRecommendation": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use hardware recommendation"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用硬件推荐"
           }
         }
       }

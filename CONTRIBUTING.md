@@ -26,7 +26,7 @@ mise run test
 | `mise run test` | 不依赖真实桌面焦点的领域和原生测试；不启用压力与渲染证据 |
 | `mise run test --desktop --evidence` | 在已解锁桌面运行交互测试、记录压力测试和 UI 渲染检查 |
 | `mise run package:smoke` | 验证 arm64 Release 构建、App 装配和临时签名 |
-| `mise run coverage` | Python 与 Swift 领域测试覆盖率 |
+| `mise run coverage` | Python 与 Swift 领域、平台测试覆盖率 |
 | `mise run audit:dependencies` | 联网审计 Swift 与 Python 锁定依赖 |
 
 提交前运行 `mise run check`、`mise run test` 和 `git diff --check`。更改构建、装配或交付时，另运行 `mise run package:smoke`；桌面测试需要已解锁的交互式桌面。

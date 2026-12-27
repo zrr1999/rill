@@ -6,6 +6,7 @@ import RillCore
 public final class VoiceRunModel {
   let settings: SettingsPersistenceModel
   let resources: VoiceResourceServices
+  let supportedTTSModelIDs: Set<String>
   let resourceAvailabilityChanged: @MainActor () -> Void
   let wakeWordPreparationTaskOwner = LocalSpeechPreparationTaskOwner()
 
@@ -54,9 +55,9 @@ public final class VoiceRunModel {
     self.prepareLocalSpeech = prepareLocalSpeech
     self.releaseLocalSpeech = releaseLocalSpeech
     self.stopLocalSpeech = stopLocalSpeech
-    downloadedTTSModelIdentifiers = resources.downloadedTTSModelIdentifiers.intersection(
-      supportedTTSModelIDs)
-    synchronizeTTSSelection()
+    self.supportedTTSModelIDs = supportedTTSModelIDs
+    refreshTTSInventory(afterPreparing: supportedTTSModelIDs)
+    resources.selectTTSModel(settings.ttsModelIdentifier)
   }
 
   public internal(set) var measuredSpeechModelPeakByteCounts: [String: UInt64] = [:]
@@ -76,7 +77,10 @@ public final class VoiceRunModel {
   public internal(set) var wakeWordResourceState: VoiceAssistantResourceState = .notInstalled
   public internal(set) var wakeWordRuntimeState: WakeWordRuntimePresentationState = .disabled
   public internal(set) var downloadedTTSModelIdentifiers: Set<String> = []
-  public internal(set) var ttsResourceState: VoiceAssistantResourceState = .notInstalled
+  public var ttsResourceState: VoiceAssistantResourceState {
+    let id = settings.ttsModelIdentifier
+    return settings.enabledSpeechModelIDs.contains(id) && downloadedTTSModelIdentifiers.contains(id) ? .ready : .notInstalled
+  }
   public internal(set) var isSpeechPlaybackActive = false
   public var pendingResolution: CandidateResolutionCase?
   public internal(set) var failedAudioRecoveryReceipts: [FailedAudioRecoveryReceipt] = []
@@ -203,18 +207,18 @@ public enum VoiceAssistantResourceUnavailableReason: Error, Sendable, Equatable 
 
 public struct TTSModelOption: Identifiable, Equatable, Sendable {
   public let id: String
-  public let precision: String
+  public let displayName: String
   public let approximateDownloadByteCount: UInt64
   public let isDefault: Bool
 
   public init(
     id: String,
-    precision: String,
+    displayName: String,
     approximateDownloadByteCount: UInt64,
     isDefault: Bool
   ) {
     self.id = id
-    self.precision = precision
+    self.displayName = displayName
     self.approximateDownloadByteCount = approximateDownloadByteCount
     self.isDefault = isDefault
   }

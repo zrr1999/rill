@@ -349,6 +349,11 @@ extension AppModel {
     synchronizeResidentSpeechModels(from: [])
     if settings.vocabularyLibraryNeedsMigration { vocabulary.commit() }
     var localSpeechMigrationValues = settings.legacyLocalSpeechMigrationValues
+    if let storedTTSModel = available[.ttsModel], !ttsModelOptions.isEmpty,
+      storedTTSModel != self.settings.ttsModelIdentifier
+    {
+      localSpeechMigrationValues[.ttsModel] = self.settings.ttsModelIdentifier
+    }
     if let trustedLocalSpeechModelMigration,
       self.settings.localSpeechModel == trustedLocalSpeechModelMigration
     {
@@ -570,12 +575,13 @@ extension AppModel {
     }
 
     if shouldApplyStoredSetting(.ttsModel) {
-      let storedModel = settings.values[.ttsModel]?.trimmingCharacters(in: .whitespacesAndNewlines)
-      applyTTSModelIdentifier(
-        ttsModelOptions.contains(where: { $0.id == storedModel })
-          ? (storedModel ?? defaultTTSModelIdentifier)
-          : defaultTTSModelIdentifier)
+      applyStoredTTSModel(settings.values[.ttsModel])
     }
+  }
+
+  private func applyStoredTTSModel(_ value: String?) {
+    let id = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+    applyTTSModelIdentifier(ttsModelOptions.first { $0.id == id }?.id ?? defaultTTSModelIdentifier)
   }
 
   func applyStoredLocalSpeechSettings(_ settings: StoredAppSettingsSnapshot) -> String? {
@@ -898,11 +904,7 @@ extension AppModel {
       {
         applyPreferredSpeechEngine(engine)
       }
-      if let modelIdentifier = values[.ttsModel],
-        ttsModelOptions.contains(where: { $0.id == modelIdentifier })
-      {
-        applyTTSModelIdentifier(modelIdentifier)
-      }
+      applyStoredTTSModel(values[.ttsModel])
     case .localSpeech:
       if !preservingLocalSpeechModel, let model = values[.localSpeechModel] {
         applyLocalSpeechModel(model)
@@ -1253,7 +1255,8 @@ extension AppModel {
   ) {
     for key in [
       AppSettingKey.preferredSpeechEngine,
-      AppSettingKey.localSpeechModel,
+      .ttsModel,
+      .localSpeechModel,
       .localSpeechDownloadedModels,
       .localSpeechPrewarm,
     ] {
@@ -1353,11 +1356,17 @@ extension AppModel {
     await persistenceWrites.flush()
   }
 
-  /// The global hotkey producer must not become available until the initial
-  /// durable settings snapshot has atomically selected its workflow, speech
-  /// engine, and hold/toggle mode. Manual UI remains usable while this waits.
-  public func waitForInitialVoiceConfiguration() async {
+  /// Context authorization depends on the provider and credential in this snapshot.
+  public func waitForInitialSettings() async {
     await self.settings.settingsReadTaskOwner.waitForActiveTask(in: .initialSettingsLoad)
+  }
+
+  /// The first hotkey or wake word needs both the restored voice settings and the
+  /// context decision. Manual UI and the memory list can load independently.
+  public func waitForInitialVoiceConfiguration() async {
+    await waitForInitialSettings()
+    guard !Task.isCancelled, !hasBegunApplicationShutdown else { return }
+    await contextMemory?.waitForInitialAuthorization()
   }
 
   public func stopSettingsReadTasksForApplicationShutdown() async {

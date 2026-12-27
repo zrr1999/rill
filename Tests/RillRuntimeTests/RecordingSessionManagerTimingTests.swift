@@ -648,7 +648,7 @@ private func makeManager(
   )
 }
 
-private struct RecordingReleaseSleepGate: Sendable {
+struct RecordingReleaseSleepGate: Sendable {
   struct PendingSleep: Sendable {
     let duration: Duration
     let continuation: CheckedContinuation<Void, Never>

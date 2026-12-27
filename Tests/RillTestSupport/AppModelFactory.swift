@@ -230,7 +230,7 @@ public func makeVoiceResourceServicesForTesting(
     throw VoiceResourceTestError.unavailable
   },
   selectTTSModel: @escaping @Sendable (String) -> Void = { _ in },
-  downloadedTTSModelIdentifiers: Set<String> = [],
+  downloadedTTSModelIdentifiers: @escaping @Sendable () -> Set<String> = { [] },
   validateWakeWordConfiguration: @escaping @Sendable (WakeWordConfiguration) async throws -> Void = { _ in
     throw VoiceResourceTestError.unavailable
   },

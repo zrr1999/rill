@@ -21,7 +21,8 @@ run_domain_swift_tests() {
 
 run_native_swift_tests() {
   echo 'Running native platform, UI, and app tests without desktop interaction...'
-  locked_swift "$TEST_SUBCOMMAND" --skip-build --filter "$NATIVE_TESTS" --skip "$DESKTOP_TESTS|$BENCHMARK_TESTS|$PANEL_STRESS_TESTS"
+  # Swift Testing otherwise schedules independent suites concurrently on the same main actor.
+  locked_swift "$TEST_SUBCOMMAND" --skip-build --no-parallel --filter "$NATIVE_TESTS" --skip "$DESKTOP_TESTS|$BENCHMARK_TESTS|$PANEL_STRESS_TESTS"
 }
 
 run_performance_swift_tests() {

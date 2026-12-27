@@ -122,7 +122,7 @@ struct DeepSeekTextProcessingTests {
     )
     let result = try await transformer.transformWithTrace(text: "upstream text", step: rewriteStep, context: context)
     let data = try body(#require(probe.request))
-    #expect(data["instructions"] as? String == ContextCorrectionPrompts.correction(longForm: false))
+    #expect(data["instructions"] as? String == ContextCorrectionPrompts.correction(longForm: false) + "\n\n" + OpenAITextRewriteTransformer.cleanupFidelity)
     let message = try #require((data["input"] as? [[String: Any]])?.first)
     let contents = try #require(message["content"] as? [[String: Any]])
     #expect(contents[0]["text"] as? String == "先接接口 文档暂时不改")

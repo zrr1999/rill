@@ -569,10 +569,13 @@ extension SettingsView {
       return L10n.text(.microphone, language: model.settings.language) + " · "
         + L10n.permissionState(model.permissionSnapshot.microphone, language: model.settings.language)
     case .speech:
-      let name = model.selectedTrustedLocalSpeechModelIdentifier
+      let name = model.localSpeechModelDisplayName(model.selectedTrustedLocalSpeechModelIdentifier)
       return name.isEmpty
         ? L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language)
         : L10n.speechEngine(model.settings.preferredSpeechEngine, language: model.settings.language) + " · " + name
+    case .tts:
+      return model.ttsModelOptions.first { $0.id == model.settings.ttsModelIdentifier }?.displayName
+        ?? L10n.settingsSectionSummary(section, language: model.settings.language)
     case .input:
       return L10n.workflowExplanationCopy(.outputs, language: model.settings.language)
     case .language:

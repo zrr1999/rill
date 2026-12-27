@@ -1,9 +1,9 @@
 name: Coverage
-description: Collect and publish Python and Swift domain coverage.
+description: Collect and publish coverage for Python tools and Swift domain and platform tests.
 runs:
   using: composite
   steps:
-    - name: Collect Python and Swift domain coverage
+    - name: Collect coverage for Python tools and Swift domain and platform tests
       shell: bash
       run: mise run coverage
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
