@@ -56,6 +56,7 @@ public actor WorkflowAudioRunController {
 
   private let audioCaptureService: any AudioCaptureService
   private let capturedAudioProcessingQueue: CapturedAudioProcessingQueue
+  private let timeline: LocalTimeline?
   private let diagnostics: DiagnosticsRecorder?
   private let eventBus: EventBus?
   private let privacyContextProvider: @Sendable () async -> ContextSnapshot
@@ -87,6 +88,7 @@ public actor WorkflowAudioRunController {
   public init(
     audioCaptureService: any AudioCaptureService,
     capturedAudioProcessingQueue: CapturedAudioProcessingQueue,
+    timeline: LocalTimeline? = nil,
     diagnostics: DiagnosticsRecorder? = nil,
     eventBus: EventBus? = nil,
     privacyContextProvider: (@Sendable () async -> ContextSnapshot)? = nil,
@@ -108,6 +110,7 @@ public actor WorkflowAudioRunController {
   ) {
     self.audioCaptureService = audioCaptureService
     self.capturedAudioProcessingQueue = capturedAudioProcessingQueue
+    self.timeline = timeline
     self.diagnostics = diagnostics
     self.eventBus = eventBus
     self.privacyContextProvider = privacyContextProvider ?? { .empty }
@@ -302,6 +305,7 @@ public actor WorkflowAudioRunController {
       message: "Started recording for \(workflow.name).",
       runID: runID
     )
+    timeline?.noteDictation(LocalTimeline.dictationStarted, runID: runID, workflow: workflow)
   }
 
   public func finishRun() async throws {
@@ -376,6 +380,7 @@ public actor WorkflowAudioRunController {
       )
     }
     finishingRuns[runID]?.task = task
+    timeline?.noteDictation(LocalTimeline.dictationSubmitted, runID: runID, workflow: workflow)
     return task
   }
 

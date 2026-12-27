@@ -744,6 +744,24 @@ final class AppBootstrapTests: XCTestCase {
     )
   }
 
+  func testSharedTimelineOnlyRecordsDailyAppRuns() throws {
+    let home = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: home) }
+    for bundle in [nil, "dev.zrr.Rill.Dev", "dev.zrr.Rill.Tests"] {
+      let profile = RillProfile(bundleIdentifier: bundle)
+      XCTAssertNil(AppBootstrap.makeLocalTimeline(profile: profile, isolated: false, home: home))
+    }
+    let daily = RillProfile(bundleIdentifier: "dev.zrr.Rill")
+    XCTAssertNil(AppBootstrap.makeLocalTimeline(profile: daily, isolated: true, home: home))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: LocalTimeline.fileURL(home: home).path))
+
+    let timeline = try XCTUnwrap(
+      AppBootstrap.makeLocalTimeline(profile: daily, isolated: false, home: home)
+    )
+    timeline.note(kind: LocalTimeline.dictationStarted)
+    XCTAssertEqual(try timeline.read().map(\.kind), [LocalTimeline.dictationStarted])
+  }
+
   func testSpeechWorkerAvailabilityRejectsSymlink() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

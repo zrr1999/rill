@@ -34,7 +34,10 @@ final class FocusedApplicationInsertActionTests: XCTestCase {
         .writeFailed(retryChangeCount: expectedChangeCount + 1)
       }
     )
-    let action = FocusedApplicationInsertAction(engine: engine)
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let timeline = LocalTimeline(home: home)
+    let action = FocusedApplicationInsertAction(engine: engine, timeline: timeline)
     let focus = FocusSnapshot(
       applicationName: "Editor",
       bundleIdentifier: "com.example.Editor",
@@ -88,6 +91,10 @@ final class FocusedApplicationInsertActionTests: XCTestCase {
 
     let pasteCount = await pasteProbe.count()
     XCTAssertEqual(pasteCount, 1)
+    let events = try timeline.read()
+    XCTAssertEqual(events.map(\.kind), ["dictation.inserted"])
+    XCTAssertEqual(events.first?.id, context.runID.uuidString)
+    XCTAssertEqual(events.first?.ok, true, "Restoring the clipboard failed after insertion was committed")
   }
 }
 

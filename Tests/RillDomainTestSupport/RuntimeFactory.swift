@@ -127,6 +127,7 @@ public func makeTestRecordingSessionManager(
 public func makeTestWorkflowAudioRunController(
   audioCaptureService: any AudioCaptureService,
   capturedAudioProcessingQueue: CapturedAudioProcessingQueue,
+  timeline: LocalTimeline? = nil,
   diagnostics: DiagnosticsRecorder? = nil,
   eventBus: EventBus? = nil,
   privacyContextProvider: (@Sendable () async -> ContextSnapshot)? = nil,
@@ -149,6 +150,7 @@ public func makeTestWorkflowAudioRunController(
   WorkflowAudioRunController(
     audioCaptureService: audioCaptureService,
     capturedAudioProcessingQueue: capturedAudioProcessingQueue,
+    timeline: timeline,
     diagnostics: diagnostics,
     eventBus: eventBus,
     privacyContextProvider: privacyContextProvider,

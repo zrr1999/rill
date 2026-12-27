@@ -118,6 +118,15 @@ enum AppBootstrap {
     AppContainerFactory.makeContainer(launchSmoke: launchSmoke)
   }
 
+  nonisolated static func makeLocalTimeline(
+    profile: RillProfile = .current,
+    isolated: Bool,
+    home: URL = FileManager.default.homeDirectoryForCurrentUser
+  ) -> LocalTimeline? {
+    guard !isolated, profile == .daily else { return nil }
+    return LocalTimeline(home: home)
+  }
+
   nonisolated static let speechWorkerExecutableName = "RillSpeechWorker"
 
   /// Resolves only the reviewed nested helper for an app bundle. SwiftPM
@@ -449,7 +458,8 @@ private enum AppContainerFactory {
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
       persistence: launchSmoke ?? AppPersistence.makeBackends(),
-      workflowSelectionBridge: workflowSelectionBridge
+      workflowSelectionBridge: workflowSelectionBridge,
+      timeline: AppBootstrap.makeLocalTimeline(isolated: launchSmoke != nil)
     )
     let platform = makePlatformServices(core: core)
     let providers = makeProviderServices(
@@ -565,7 +575,9 @@ private enum AppContainerFactory {
   }
 
   private static func makeCoreServices(
-    persistence: PersistenceBackends, workflowSelectionBridge: WorkflowSelectionBridge
+    persistence: PersistenceBackends,
+    workflowSelectionBridge: WorkflowSelectionBridge,
+    timeline: LocalTimeline?
   ) -> CoreServices {
     let eventBus = EventBus()
     let diagnostics = DiagnosticsRecorder(
@@ -610,6 +622,7 @@ private enum AppContainerFactory {
     }
     return CoreServices(
       eventBus: eventBus,
+      timeline: timeline,
       persistence: persistence,
       diagnostics: diagnostics,
       runReceiptRecorder: runReceiptRecorder,
@@ -939,6 +952,7 @@ private enum AppContainerFactory {
           SystemClipboardCopyAction(pasteboard: platform.pasteboard),
           FocusedApplicationInsertAction(
             engine: platform.injectionEngine,
+            timeline: core.timeline,
             cursorPreviewCoordinator: platform.cursorTextPreviewCoordinator
           ),
           providers.speechOutputAction,
@@ -1109,6 +1123,7 @@ private enum AppContainerFactory {
     let workflowAudioRunController = WorkflowAudioRunController(
       audioCaptureService: providers.workflowAudioCaptureService,
       capturedAudioProcessingQueue: assistantQueue,
+      timeline: core.timeline,
       diagnostics: core.diagnostics,
       eventBus: core.eventBus,
       privacyContextProvider: {
