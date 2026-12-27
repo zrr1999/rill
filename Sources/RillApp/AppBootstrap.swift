@@ -1600,8 +1600,10 @@ private enum AppContainerFactory {
         stopSettingsReads: {
           await model.iCloudSync?.stop()
           await model.inputMethod?.shutdown()
-          await runtime.contextMemoryController?.shutdown()
+          // Context restoration can be waiting on the initial settings read. Cancel both before draining.
+          async let contextShutdown = runtime.contextMemoryController?.shutdown()
           await model.stopSettingsReadTasksForApplicationShutdown()
+          _ = await contextShutdown
         },
         drainRecordMutations: {
           await model.drainRecordMutationsForApplicationShutdown()

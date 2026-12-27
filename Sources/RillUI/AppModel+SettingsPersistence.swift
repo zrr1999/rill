@@ -1350,11 +1350,17 @@ extension AppModel {
     await persistenceWrites.flush()
   }
 
-  /// The global hotkey producer must not become available until the initial
-  /// durable settings snapshot has atomically selected its workflow, speech
-  /// engine, and hold/toggle mode. Manual UI remains usable while this waits.
-  public func waitForInitialVoiceConfiguration() async {
+  /// Context authorization depends on the provider and credential in this snapshot.
+  public func waitForInitialSettings() async {
     await self.settings.settingsReadTaskOwner.waitForActiveTask(in: .initialSettingsLoad)
+  }
+
+  /// The first hotkey or wake word needs both the restored voice settings and the
+  /// context decision. Manual UI and the memory list can load independently.
+  public func waitForInitialVoiceConfiguration() async {
+    await waitForInitialSettings()
+    guard !Task.isCancelled, !hasBegunApplicationShutdown else { return }
+    await contextMemory?.waitForInitialAuthorization()
   }
 
   public func stopSettingsReadTasksForApplicationShutdown() async {
