@@ -154,7 +154,7 @@ enum CleanupContentGuard {
     pattern: #"""
       (?<![A-Za-z0-9_$])(?:
         --[A-Za-z][A-Za-z0-9_-]*(?:=\#(commandValue))?
-        | (?<![./]) / (?=[A-Za-z_~]) \#(commandValue)
+        | (?<![./]) (?: \.{1,2}/ | ~/ | /(?=[A-Za-z_~.]|[0-9]+/[A-Za-z_]) ) \#(commandValue)
         | \$\{[A-Za-z_][A-Za-z0-9_]*\}
         | [A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*\([^()\r\n]*\)
         | [A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+
@@ -172,13 +172,21 @@ enum CleanupContentGuard {
   private static let currencyCodes = "CNY|RMB|USD|EUR|GBP|JPY|HKD"
   private static let asciiUnitPattern = "ns|µs|μs|ms|kg|km|cm|mm|KiB|MiB|GiB|MB|GB|KB|Hz|s|g|m|L"
   private static let chineseDigits = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億"
+  // Only consume leading spaces after an explicit prefix. Masked URLs and
+  // code become long runs of spaces that must not start a number match.
+  // Keep the separators in fractions, times and dimensions. Splitting 1/2
+  // into two independent values would also accept a list of 1 and 2.
   private static let numbers = try! NSRegularExpression(
     pattern: #"""
-      (?:<=|>=|[<>=≤≥≈~～])? [+\-−±]? \s*
+      (?:(?:<=|>=|[<>=≤≥≈~～])\s*)?
+      (?:[+\-−±]\s*)?
       (?:(?:\#(currencyNames)|\#(currencyCodes)|(?:[A-Z]{1,2})?\$|[€£¥￥])\s*)?
-      (?:正负|[+\-−±负正])? \s*
+      (?:(?:正负|[+\-−±负正])\s*)?
       (?:
-        [0-9０-９]+(?:,[0-9０-９]{3})*(?:[.．][0-9０-９]+)*(?:[eE][+\-]?[0-9]+)?(?:\h*[十百千万亿])?
+        [0-9０-９]+(?:,[0-9０-９]{3})*
+          (?:(?:[.．]|\h*[/／⁄:：×÷]\h*)[0-9０-９]+)*
+          (?:[eE][+\-]?[0-9]+)?(?:\h*[十百千万亿])?
+        | [¼½¾⅐-⅞↉]
         | (?<chinese>
             [\#(chineseDigits)]+点(?:半|[零〇一二两三四五六七八九十壹贰叁肆伍陆柒捌玖拾]+分?)
             | (?:[\#(chineseDigits)]+分之)?[\#(chineseDigits)半]+(?:点[零〇一二两三四五六七八九半]+)?
