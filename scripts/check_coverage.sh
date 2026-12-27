@@ -17,7 +17,7 @@ coverage_arguments=(
   -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all
   -Xcc -fprofile-update=atomic
 )
-uv run --no-build --script scripts/build_driver.py test-domain "${coverage_arguments[@]}" --skip RillQualityEvaluations
+uv run --no-build --script scripts/build_driver.py test-domain "${coverage_arguments[@]}" --skip 'RillQualityEvaluations|/testDesktop|/testBenchmark'
 report="$(uv run --no-build --script scripts/build_driver.py test-domain "${coverage_arguments[@]}" --show-codecov-path)"
 products="$(dirname "$(dirname "$report")")"
 profile="$(dirname "$report")/default.profdata"

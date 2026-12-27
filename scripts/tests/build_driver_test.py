@@ -73,6 +73,8 @@ class BuildDriverTests(unittest.TestCase):
                 else:
                     self.assertTrue(native.isdisjoint(packages))
                     self.assertEqual(product_names, set())
+                    self.assertTrue({"RillPlatform", "RillPlatformTests"} <= target_names)
+                    self.assertTrue({"RillUITests", "RillAppTests", "RillMLXRuntimeTests"}.isdisjoint(target_names))
                 for identity, package in packages.items():
                     pin = pins[identity]
                     expected = (
@@ -197,6 +199,32 @@ class BuildDriverTests(unittest.TestCase):
             self.assertTrue(licenses, name)
             if name == "mlx-swift":
                 self.assertTrue({"LICENSE", "Source/Cmlx/json/LICENSE.MIT"} <= licenses, licenses)
+
+    def test_sdk_queries_agree_with_the_selected_macos_sdk(self):
+        for sdk in ("", "/SDKs/Mac OS.sdk"):
+            with (
+                self.subTest(sdk=sdk),
+                patch.dict(os.environ, SDKROOT=sdk),
+                patch.object(build.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)),
+                patch.object(build, "capture", side_effect=lambda args, root: args),
+            ):
+                identity = build.toolchain_identity(self.root, require_metal=False)
+            selector = ["xcrun", "--sdk", sdk or "macosx"]
+            self.assertEqual(identity["sdk"], [*selector, "--show-sdk-path"])
+            self.assertEqual(identity["sdkBuild"], [*selector, "--show-sdk-build-version"])
+            output = subprocess.check_output(
+                ["bash", "-ec", """
+                    source scripts/stage_report.sh
+                    verify_toolchain_versions() { :; }
+                    xcodebuild() { :; }
+                    sw_vers() { :; }
+                    xcrun() { printf '%s\n' "$@"; }
+                    check_toolchain
+                """], env={**os.environ, "SDKROOT": sdk}, cwd=build.PROJECT, text=True,
+            )
+            self.assertEqual(output.splitlines(), [
+                *selector[1:], "--show-sdk-version", *selector[1:], "--show-sdk-build-version",
+            ])
 
     def test_metal_remount_reuses_outputs_but_compiler_changes_invalidate_them(self):
         first_mount = self.root / "mount-one/metal"

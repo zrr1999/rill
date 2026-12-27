@@ -196,12 +196,13 @@ def toolchain_identity(root: Path, *, require_metal: bool) -> dict[str, str]:
             "component with 'xcodebuild -downloadComponent MetalToolchain' or select "
             f"a compatible Xcode using DEVELOPER_DIR. {result.stderr.strip()}"
         )
+    sdk = os.environ.get("SDKROOT") or "macosx"
     identity = {
         "swift": capture(["swift", "--version"], root),
         "swiftc": capture(["xcrun", "-f", "swiftc"], root),
         "xcode": capture(["xcodebuild", "-version"], root),
-        "sdk": capture(["xcrun", "--show-sdk-path"], root),
-        "sdkBuild": capture(["xcrun", "--show-sdk-build-version"], root),
+        "sdk": capture(["xcrun", "--sdk", sdk, "--show-sdk-path"], root),
+        "sdkBuild": capture(["xcrun", "--sdk", sdk, "--show-sdk-build-version"], root),
         # Metal toolchain mount paths are transient; hash the executable instead.
         "metal": "\n".join(
             line
