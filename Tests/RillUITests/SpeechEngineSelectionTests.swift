@@ -10,12 +10,12 @@ final class SpeechEngineSelectionTests: XCTestCase {
     let compact = localModel(
       id: "qwen3-asr-0.6b-mlx-8bit",
       engine: .mlxAudioSwift,
-      name: "Qwen3-ASR · 0.6B · INT8"
+      name: "Qwen3-ASR 0.6B"
     )
     let mlx = localModel(
       id: "qwen3-asr-1.7b-mlx-8bit",
       engine: .mlxAudioSwift,
-      name: "Qwen3-ASR · 1.7B · INT8"
+      name: "Qwen3-ASR 1.7B"
     )
     let harness = makeHarness(
       trustedLocalSpeechModels: [compact, mlx],
@@ -31,7 +31,7 @@ final class SpeechEngineSelectionTests: XCTestCase {
     let compact = localModel(
       id: "qwen3-asr-0.6b-mlx-8bit",
       engine: .mlxAudioSwift,
-      name: "Qwen3-ASR · 0.6B · INT8"
+      name: "Qwen3-ASR 0.6B"
     )
     let harness = makeHarness(
       trustedLocalSpeechModels: [compact],

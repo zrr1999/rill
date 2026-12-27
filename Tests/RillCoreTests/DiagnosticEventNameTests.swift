@@ -33,8 +33,8 @@ struct DiagnosticEventNameTests {
 
   @Test(arguments: [
     "qwen3-asr-0.6b-mlx-8bit", "qwen3-asr-1.7b-mlx-8bit",
-    "qwen3-tts-0.6b-customvoice-mlx-4bit", "qwen3-tts-0.6b-customvoice-mlx-8bit",
-    "qwen3-tts-0.6b-customvoice-mlx-bf16",
+    "qwen3-tts-0.6b-customvoice-mlx-8bit",
+    "qwen3-tts-1.7b-customvoice-mlx-8bit",
   ])
   func modelFailureMetadataRetainsOnlyRegisteredIdentity(modelID: String) {
     let event = DiagnosticEvent(

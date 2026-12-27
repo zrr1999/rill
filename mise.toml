@@ -30,7 +30,7 @@ run = [
 ]
 
 [tasks.coverage]
-description = "Collect Python and Swift domain coverage without provider evaluations"
+description = "Collect coverage for Python tools and Swift domain and platform tests without provider evaluations"
 extends = "no-args"
 run = [
   "uv run --project tools --frozen pytest --cov=tools/src/rill_dev --cov-config=tools/pyproject.toml --cov-report=xml:.artifacts/quality/python-coverage.xml --cov-report=term-missing tools/tests",

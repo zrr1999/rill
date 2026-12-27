@@ -43,9 +43,9 @@ extension AppModel {
       await previousTask?.value
       guard !Task.isCancelled else { return }
       await synchronizeResidentSpeechModelsAction(addedModelIDs, removedModelIDs)
-      _ = await MainActor.run {
-        self?.voice.residentSpeechModelSynchronizationTasks.removeValue(forKey: taskID)
-      }
+      guard !Task.isCancelled else { return }
+      self?.voice.refreshTTSInventory(afterPreparing: addedModelIDs)
+      self?.voice.residentSpeechModelSynchronizationTasks.removeValue(forKey: taskID)
     }
     self.voice.residentSpeechModelSynchronizationTasks[taskID] = task
     self.voice.residentSpeechModelSynchronizationTask = task
@@ -68,9 +68,9 @@ extension AppModel {
     self.voice.enabledSpeechModelPreparationTasks[modelID] = Task {
       [weak self, prepareEnabledSpeechModelAction] in
       await prepareEnabledSpeechModelAction(modelID)
-      _ = await MainActor.run {
-        self?.voice.enabledSpeechModelPreparationTasks.removeValue(forKey: modelID)
-      }
+      guard !Task.isCancelled else { return }
+      self?.voice.refreshTTSInventory(afterPreparing: [modelID])
+      self?.voice.enabledSpeechModelPreparationTasks.removeValue(forKey: modelID)
     }
   }
 

@@ -63,7 +63,9 @@ extension AppModel {
 
   @discardableResult
   public func setPreferredTTSModel(_ modelIdentifier: String) -> Bool {
-    guard ttsModelOptions.contains(where: { $0.id == modelIdentifier }) else {
+    guard settings.canMutateScalarSettings(in: .speechRoute),
+      ttsModelOptions.contains(where: { $0.id == modelIdentifier })
+    else {
       return false
     }
     applyTTSModelIdentifier(modelIdentifier)

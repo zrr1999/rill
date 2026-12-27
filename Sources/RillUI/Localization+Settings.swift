@@ -299,7 +299,6 @@ enum SettingsTextKey: String, CaseIterable, Sendable {
   case settingsMicrophoneUnknown
   case settingsModelPoolDegraded
   case settingsModelPoolDescription
-  case settingsModelPoolTitle
   case settingsOpenAIModelIDFormat
   case settingsOpenAIModelLuna
   case settingsOpenAIModelSol
@@ -328,13 +327,10 @@ enum SettingsTextKey: String, CaseIterable, Sendable {
   case settingsSensitiveAppRuleDeleteConfirmation
   case settingsSensitiveAppRuleDeleteConfirmationDetail
   case settingsSensitiveAppRulesEmpty
-  case settingsSpeechModelCapabilitySTT
-  case settingsSpeechModelCapabilityTTS
   case settingsSpeechModelEnablementDetail
   case settingsSpeechOutputLocalVoice
   case settingsSpeechOutputPreparingLocalVoice
   case settingsSpeechOutputSystemFallback
-  case settingsStreamingPreviewModelDetail
   case settingsSummaryInput
   case settingsSummaryLanguage
   case settingsSummaryPermissions
@@ -348,7 +344,6 @@ enum SettingsTextKey: String, CaseIterable, Sendable {
   case settingsSummaryVocabulary
   case settingsSummaryVoiceAssistant
   case settingsThirdPartyOpenAIHint
-  case settingsUseHardwareRecommendation
   case settingsVerificationFailureAuthenticationFailed
   case settingsVerificationFailureConfigurationInvalid
   case settingsVerificationFailureCredentialUnavailable

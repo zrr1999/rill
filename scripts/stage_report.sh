@@ -155,8 +155,8 @@ check_toolchain() {
   verify_toolchain_versions
 
   xcodebuild -version
-  xcrun --show-sdk-version
-  xcrun --show-sdk-build-version
+  xcrun --sdk "${SDKROOT:-macosx}" --show-sdk-version
+  xcrun --sdk "${SDKROOT:-macosx}" --show-sdk-build-version
   sw_vers
 }
 
