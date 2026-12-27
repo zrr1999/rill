@@ -13582,6 +13582,23 @@
         }
       }
     },
+    "interface.voiceSetupKeepResident": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the speech model in memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让语音识别模型常驻内存"
+          }
+        }
+      }
+    },
     "interface.voiceSetupLoading": {
       "extractionState": "manual",
       "localizations": {
@@ -13612,6 +13629,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "此构建未包含兼容的本地语音运行时。请使用受支持的 Rill 构建。"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupLocalDisabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local speech recognition is off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地语音识别已停用"
           }
         }
       }
@@ -13690,13 +13724,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The selected local model is loaded for this app session."
+            "value": "The selected local model is ready to use."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所选本地模型已在本次 App 会话中加载。"
+            "value": "所选本地模型已就绪。"
           }
         }
       }
@@ -13724,13 +13758,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not prepared yet. It can download on first use; prepare now to avoid that delay."
+            "value": "Download the model now or on first use. You can choose whether to keep it in memory after setup."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未准备。首次使用时可以自动下载；现在准备可避免首次运行等待。"
+            "value": "可现在下载，也可首次使用时自动下载。准备好后可选择是否常驻内存。"
           }
         }
       }
@@ -13928,13 +13962,30 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable and prepare model"
+            "value": "Prepare model"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用并准备模型"
+            "value": "准备模型"
+          }
+        }
+      }
+    },
+    "interface.voiceSetupResidencyDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, Rill loads the model when needed. Keeping it in memory speeds up dictation but uses more RAM."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认按需加载。常驻可加快听写启动，但会持续占用内存。"
           }
         }
       }
@@ -14874,6 +14925,23 @@
         }
       }
     },
+    "launcher.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
     "launcher.back": {
       "extractionState": "manual",
       "localizations": {
@@ -14931,13 +14999,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No matching applications"
+            "value": "No matches"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有匹配的应用"
+            "value": "没有匹配项"
+          }
+        }
+      }
+    },
+    "launcher.emptyProjects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的项目"
+          }
+        }
+      }
+    },
+    "launcher.expandedHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search applications and recent projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索应用和最近项目"
           }
         }
       }
@@ -14976,6 +15078,23 @@
         }
       }
     },
+    "launcher.noSources": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a project source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择最近项目来源"
+          }
+        }
+      }
+    },
     "launcher.open": {
       "extractionState": "manual",
       "localizations": {
@@ -14993,6 +15112,40 @@
         }
       }
     },
+    "launcher.openIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用 %@ 打开"
+          }
+        }
+      }
+    },
+    "launcher.options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable recent projects in Settings → Input → Launcher."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“设置 → 输入 → 启动器”中启用最近项目。"
+          }
+        }
+      }
+    },
     "launcher.placeholder": {
       "extractionState": "manual",
       "localizations": {
@@ -15006,6 +15159,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索应用"
+          }
+        }
+      }
+    },
+    "launcher.projectHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search by project name, path, or host"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索项目名称、路径或主机"
+          }
+        }
+      }
+    },
+    "launcher.projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目"
+          }
+        }
+      }
+    },
+    "launcher.projectsHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read project lists on this Mac. Codex opens local folders in a new thread. Remote connections start only when you open a project."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从本机读取项目列表。Codex 仅支持本地文件夹，打开时新建对话。只有打开远程项目时，编辑器才会发起连接。"
           }
         }
       }
@@ -15095,6 +15299,23 @@
         }
       }
     },
+    "launcher.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent projects from %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 最近项目"
+          }
+        }
+      }
+    },
     "launcher.title": {
       "extractionState": "manual",
       "localizations": {
@@ -15108,6 +15329,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动器"
+          }
+        }
+      }
+    },
+    "launcher.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent projects unavailable for %@. Check the editor and its history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 %@ 最近项目，请检查编辑器及其历史记录。"
+          }
+        }
+      }
+    },
+    "launcher.workspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区"
           }
         }
       }
@@ -24980,7 +25235,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新渠道"
+            "value": "更新通道"
           }
         }
       }
@@ -25014,7 +25269,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "稳定版只接收正式更新。每日版还会在代码有变化时接收预发布版本。切回稳定版不会自动降级。"
+            "value": "默认只接收正式版。选择每日版后，还会在代码有变化时收到预发布版本。切回正式版不会自动降级。"
           }
         }
       }
@@ -25065,7 +25320,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "稳定版"
+            "value": "正式版"
           }
         }
       }

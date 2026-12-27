@@ -24,6 +24,12 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   private nonisolated static let suffix = ".userdb.txt"
   private nonisolated static let limit = 64 * 1_024 * 1_024
   private var snapshots: [String: (URL, String)] = [:]
+  private var lastExport: ExportState?
+
+  private struct ExportState: Equatable, Sendable {
+    let installation: UUID
+    var files: [URL: Date] = [:]
+  }
 
   public init(profile: URL = InputMethodPaths.dataDirectory, helper: URL) {
     exchange = .init(profile: profile)
@@ -31,14 +37,22 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   }
 
   public func prepare() async throws {
-    let exchange = exchange
-    try await Self.perform { try exchange.requestRefresh() }
-    try await refresh()
+    guard !RimeProfileInstaller.isUpdatingComponent else { throw ICloudSyncError.notReady }
+    let needsRefresh = try await Self.perform { [exchange, lastExport] in
+      if let lastExport, Self.exportState(exchange) == lastExport { return false }
+      try exchange.requestRefresh()
+      return true
+    }
+    if needsRefresh { try await refresh() }
   }
 
   public func finish() async throws {
-    guard exchange.hasRequest else { return }
-    try await refresh()
+    if exchange.hasRequest {
+      try await refresh()
+    } else if lastExport == nil {
+      // The running input method may have handled the peer notification before finish().
+      try await rememberExport()
+    }
   }
 
   @concurrent
@@ -48,6 +62,7 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   }
 
   private func refresh() async throws {
+    lastExport = nil
     guard !RimeProfileInstaller.isUpdatingComponent else { throw ICloudSyncError.notReady }
     if !NSRunningApplication.runningApplications(withBundleIdentifier: InputMethodPaths.bundleIdentifier).isEmpty {
       DistributedNotificationCenter.default().postNotificationName(RimeDictionaryExchange.notification, object: nil, userInfo: nil, deliverImmediately: true)
@@ -56,6 +71,44 @@ public final class RimeSyncReplica: ICloudSyncReplica {
       else { throw ICloudSyncError.notReady }
     }
     try await Self.waitForRefresh(exchange, pause: waitForExport)
+    try await rememberExport()
+  }
+
+  private func rememberExport() async throws {
+    lastExport = try await Self.perform { [exchange] in Self.exportState(exchange) }
+  }
+
+  // Rime rewrites LevelDB during export. Compare the resulting files, not the
+  // inputs to that export. Unknown or changing state must never suppress a refresh.
+  private nonisolated static func exportState(_ exchange: RimeDictionaryExchange) -> ExportState? {
+    try? exchange.withLock {
+      guard !exchange.hasRequest,
+        let completed = try exchange.directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+      else { return nil }
+      var state = ExportState(installation: try exchange.installation())
+      let files = FileManager.default
+      let databases = try files.contentsOfDirectory(at: exchange.profile, includingPropertiesForKeys: nil).filter { $0.pathExtension == "userdb" }
+      let exports = try snapshotFiles(in: exchange, owner: state.installation)
+
+      // Removing the request changes sync/'s mtime. A later edit belongs to the
+      // next export, even when it arrives before the host sees the acknowledgement.
+      let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .attributeModificationDateKey]
+      for source in databases + exports {
+        let info = try source.resourceValues(forKeys: keys)
+        guard info.isSymbolicLink == false, let changed = info.attributeModificationDate, changed <= completed else { return nil }
+        state.files[source] = changed
+        if info.isRegularFile == true { continue }
+        guard info.isDirectory == true else { return nil }
+        for file in try files.contentsOfDirectory(at: source, includingPropertiesForKeys: Array(keys)) {
+          let values = try file.resourceValues(forKeys: keys)
+          guard values.isRegularFile == true, values.isSymbolicLink == false,
+            let changed = values.attributeModificationDate, changed <= completed
+          else { return nil }
+          state.files[file] = changed
+        }
+      }
+      return state
+    }
   }
 
   // Posting the notification does not finish the export. The input method removes
@@ -71,17 +124,20 @@ public final class RimeSyncReplica: ICloudSyncReplica {
     if exchange.hasRequest { throw ICloudSyncError.waitingForInputMethod }
   }
 
+  private nonisolated static func snapshotFiles(in exchange: RimeDictionaryExchange, owner: UUID) throws -> [URL] {
+    let directory = exchange.directory.appendingPathComponent("rill-" + owner.uuidString.lowercased(), isDirectory: true)
+    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+    try checkDirectory(directory)
+    return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasSuffix(suffix) }
+  }
+
   public func index() async throws -> [String: String] {
     let exchange = exchange
     snapshots = try await Self.perform {
       let own = try exchange.installation()
       return try exchange.withLock {
-        let directory = exchange.directory.appendingPathComponent("rill-" + own.uuidString.lowercased(), isDirectory: true)
-        guard FileManager.default.fileExists(atPath: directory.path) else { return [:] }
-        try Self.checkDirectory(directory)
         var result: [String: (URL, String)] = [:]
-        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        where url.lastPathComponent.hasSuffix(Self.suffix) {
+        for url in try Self.snapshotFiles(in: exchange, owner: own) {
           let snapshot = try Self.snapshot(at: url, owner: own)
           result[snapshot.id] = (url, ICloudSyncEncoding.fingerprint(snapshot.bytes))
         }
@@ -116,7 +172,7 @@ public final class RimeSyncReplica: ICloudSyncReplica {
     // inputs; deleting one device's export must not erase learned local words.
     guard let body else { return nil }
     let exchange = exchange
-    return try await Self.perform {
+    let local: (id: String, fingerprint: String)? = try await Self.perform {
       let snapshot = try JSONDecoder().decode(Snapshot.self, from: body)
       try Self.validate(snapshot)
       guard id == snapshot.id else { throw ICloudSyncError.invalidData }
@@ -137,6 +193,8 @@ public final class RimeSyncReplica: ICloudSyncReplica {
       DistributedNotificationCenter.default().postNotificationName(RimeDictionaryExchange.notification, object: nil, userInfo: nil, deliverImmediately: true)
       return nil
     }
+    if local == nil { lastExport = nil }
+    return local
   }
 
   private nonisolated static func checkDirectory(_ url: URL) throws {

@@ -1848,6 +1848,7 @@ private enum AppModelFactory {
               let preparedModel = try await providers.mlxAudioSwiftRecognizer.prepareModel(
                 modelIdentifier: modelIdentifier,
                 downloadIfNeeded: settings.downloadIfNeeded,
+                releaseWhenIdle: !settings.residentModelIDs.contains(modelIdentifier),
                 progress: { update in
                   progressCallback(AppBootstrap.localSpeechPreparationProgress(update))
                 }
@@ -2052,8 +2053,19 @@ private enum AppModelFactory {
           await platform.contextProvider.capturePrivacyContext()
         }
       ),
-      writeClipboardTextAction: { text in
-        _ = platform.pasteboard.writePlainText(text)
+      readClipboardTextAction: { await platform.pasteboard.readWorkflowText() },
+      writeClipboardTextAction: { [pasteboard = platform.pasteboard] text in
+        let generation = pasteboard.currentChangeCount()
+        Task {
+          guard pasteboard.currentChangeCount() == generation else { return }
+          do {
+            try await pasteboard.writePlainText(text)
+          } catch SystemClipboardPort.ConditionalWriteError.itemsUnavailable {
+            NSSound.beep()
+          } catch {
+            // Cancellation or a newer copy wins.
+          }
+        }
       },
       deliverNextRecordAction: {
         model?.recordWorkspace.buffers.outputAction(nil)
@@ -2096,6 +2108,10 @@ private enum AppModelFactory {
       voiceResourceServices: makeVoiceResourceServices(providers: providers),
       launcher: LauncherModel(
         applications: { isolated ? [] : try await ApplicationLauncher.applications() },
+        recentProjects: { editor in
+          guard !isolated, await ApplicationLauncher.editorURL(editor) != nil else { throw CocoaError(.fileNoSuchFile) }
+          return try await EditorProjectHistory.read(editor)
+        },
         perform: { command in
           guard !isolated else { throw CancellationError() }
           try await ApplicationLauncher.perform(command)

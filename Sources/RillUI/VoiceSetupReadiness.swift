@@ -5,6 +5,7 @@ public enum VoiceSetupProviderReadiness: Sendable, Equatable {
   case loading
   case localPreparing(progress: Double)
   case localReady
+  case localDisabled
   case localUnavailable(LocalSpeechAvailability)
   case localPreviouslyPrepared
   case localNeedsPreparation(downloadIfNeeded: Bool)
@@ -14,6 +15,7 @@ public enum VoiceSetupProviderReadiness: Sendable, Equatable {
     case .localReady:
       return true
     case .loading,
+      .localDisabled,
       .localPreparing,
       .localUnavailable,
       .localPreviouslyPrepared,
@@ -124,11 +126,13 @@ extension AppModel {
     }
   }
 
-  /// Trusted-model (model pool) readiness. Pool models are prepared by the
-  /// enable/resident synchronization rather than the legacy warm-up path, so
-  /// a recorded preparation plus pool membership is sufficient — the user
-  /// must not be asked to re-confirm after every relaunch.
+  /// A disabled selection opts out of setup and cannot be used for practice.
+  /// A downloaded, enabled model is ready even when it is not kept in memory.
   private var trustedModelPoolReadiness: VoiceSetupProviderReadiness {
+    let selected = selectedTrustedLocalSpeechModelIdentifier
+    if !selected.isEmpty, !settings.enabledSpeechModelIDs.contains(selected) {
+      return .localDisabled
+    }
     switch self.voice.localSpeechPreparationState {
     case .preparing:
       return .localPreparing(progress: self.voice.localSpeechPreparationProgress)
@@ -136,11 +140,7 @@ extension AppModel {
       if self.voice.localSpeechPreparationError != nil {
         return .localPreparationFailed
       }
-      let selected = selectedTrustedLocalSpeechModelIdentifier
-      guard !selected.isEmpty else {
-        return .localNeedsPreparation(downloadIfNeeded: true)
-      }
-      if self.settings.enabledSpeechModelIDs.contains(selected),
+      if !selected.isEmpty,
         self.voice.localSpeechPreparedModelIdentifier == selected || self.voice.downloadedLocalSpeechModels.contains(selected)
       {
         return .localReady
@@ -175,8 +175,18 @@ extension AppModel {
 public enum VoiceSetupPresentation { case waiting, presented, dismissed, complete }
 
 extension AppModel {
+  var shouldOfferVoiceSetup: Bool {
+    let readiness = voiceSetupReadiness
+    return voiceSetupPresentation != .waiting && readiness.provider != .localDisabled
+      && (!readiness.isComplete || !didFinishVoiceSetup)
+  }
+
   public func considerInitialVoiceSetup() {
     let readiness = voiceSetupReadiness
+    if readiness.provider == .localDisabled {
+      voiceSetupPresentation = .dismissed
+      return
+    }
     if !readiness.isComplete { voiceSetupPractice = VoiceSetupPractice() }
     guard voiceSetupPresentation == .waiting, readiness.globalInput != .checking,
       readiness.provider != .loading, readiness.privacy != .loading

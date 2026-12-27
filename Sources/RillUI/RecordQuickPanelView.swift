@@ -172,11 +172,11 @@ public struct RecordQuickPanelView: View {
           }.controlSize(.small).frame(height: 25).padding(.horizontal, 13).padding(.top, 10)
           PanelSearchField(
             text: Binding(get: { model.searchText }, set: { model.setSearchText($0) }),
-            placeholder: text(.search), onMove: model.moveSelection, onSubmit: pasteSelection,
+            placeholder: text(.search), onMove: model.moveSelection, onSubmit: submitSearch,
             onDigit: { if let subject = model.subject(at: $0) { onPaste(subject) } }, onCancel: onClose
           )
           .frame(minHeight: 30).padding(.horizontal, 15)
-          resultList
+          resultList.disabled(!model.resultsMatchQuery)
         }.rillScaledWidth(RecordPanelAppearance.sidebarWidth, minimum: 180, maximum: 240)
           .rillGlass(in: RecordPanelAppearance.paneShape)
         contentPreview
@@ -195,7 +195,7 @@ public struct RecordQuickPanelView: View {
         }.buttonStyle(.glass).buttonBorderShape(.capsule)
           .fixedSize(horizontal: true, vertical: false).disabled(model.selectedRecord == nil)
           .accessibilityIdentifier("quick-records.copy")
-        Button(text(.paste), action: pasteSelection)
+        Button(text(.paste) + "  ↩", action: pasteSelection)
           .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
           .fixedSize(horizontal: true, vertical: false).disabled(model.selectedRecord == nil)
           .help(deliveryTitle + " · ↩")
@@ -256,7 +256,7 @@ public struct RecordQuickPanelView: View {
     Menu {
       ForEach(model.buffers.snapshot?.buffers ?? []) { summary in
         Button(L10n.bufferName(summary.buffer, language: language)) {
-          if let id = model.selectedID { model.buffers.enqueue(id, bufferID: summary.id) }
+          if let id = model.selectedRecord?.id { model.buffers.enqueue(id, bufferID: summary.id) }
         }
       }
     } label: {
@@ -264,7 +264,7 @@ public struct RecordQuickPanelView: View {
     }
     .menuStyle(.borderlessButton).menuIndicator(.hidden)
     .font(.callout).foregroundStyle(Color.accentColor).frame(height: 32)
-    .disabled(model.selectedID == nil)
+    .disabled(model.selectedRecord == nil)
     .accessibilityIdentifier("quick-records.add-to-drafts")
   }
 
@@ -349,8 +349,14 @@ public struct RecordQuickPanelView: View {
       }
       .listStyle(.inset)
       .scrollContentBackground(.hidden)
+      // A click can move focus to the list. Keypad Enter is NSEnterCharacter.
+      .onKeyPress(keys: [.return, "\u{3}"], phases: .down) { press in
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
+        pasteSelection()
+        return .handled
+      }
       .overlay {
-        if model.selectableResults.isEmpty && !model.isSearching && model.semanticState != .working {
+        if model.results.isEmpty && model.semanticResults.isEmpty && !model.isSearching && model.semanticState != .working {
           ContentUnavailableView(
             model.searchText.isEmpty ? text(.noRecords) : text(.noResults),
             systemImage: RillSystemSymbol.tray.rawValue)
@@ -413,7 +419,8 @@ public struct RecordQuickPanelView: View {
   private func selectableRow(_ item: RecordSummary, index: Int) -> some View {
     row(item, index: index).tag(item.id).id(item.id)
       .listRowSeparator(.hidden)
-      .onTapGesture(count: 2) { onPaste(item.reuseSubject) }
+      // Let the native list select on the first click without waiting for a second.
+      .simultaneousGesture(TapGesture(count: 2).onEnded { onPaste(item.reuseSubject) })
       .contextMenu {
         Button(text(.preview)) {
           model.select(item.id)
@@ -430,6 +437,17 @@ public struct RecordQuickPanelView: View {
 
   private func panelText(_ key: RecordPanelText) -> String { L10n.recordPanel(key, language: language) }
   private func text(_ key: QuickRecordText) -> String { L10n.quickRecord(key, language: language) }
+
+  private func submitSearch() {
+    // The field editor also sends insertNewline for Shift-Return and key repeats.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      event.isARepeat || !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
+    {
+      return
+    }
+    pasteSelection()
+  }
+
   private func pasteSelection() {
     if let subject = model.selectedRecord?.reuseSubject { onPaste(subject) }
   }

@@ -509,15 +509,22 @@ class BuildContext:
         self, subcommand: str, arguments: list[str], environment: dict[str, object]
     ) -> None:
         self.prepare(environment)
+        lock_path = self.root / "Package.resolved"
+        reduced_profile = environment.get("profile", "full") != "full"
+        lock_snapshot = lock_path.read_bytes() if reduced_profile and lock_path.is_file() else None
         try:
-            self.swift(subcommand, arguments)
-        except BuildFailure as error:
-            if not STALE_CACHE.search(error.output):
-                raise
-            info("Detected a stale cache; cleaning this arena and retrying once")
-            self.clean(corrupt_checkout="Failed to clone" in error.output)
-            self.prepare(environment)
-            self.swift(subcommand, arguments)
+            try:
+                self.swift(subcommand, arguments)
+            except BuildFailure as error:
+                if not STALE_CACHE.search(error.output):
+                    raise
+                info("Detected a stale cache; cleaning this arena and retrying once")
+                self.clean(corrupt_checkout="Failed to clone" in error.output)
+                self.prepare(environment)
+                self.swift(subcommand, arguments)
+        finally:
+            if lock_snapshot is not None and (not lock_path.is_file() or lock_path.read_bytes() != lock_snapshot):
+                atomic_write(lock_path, lock_snapshot, mode=0o644)
 
 
 def make_receipt(
@@ -737,11 +744,12 @@ def main(arguments: list[str] | None = None) -> None:
     arguments = sys.argv[1:] if arguments is None else arguments
     if not arguments:
         raise BuildError(
-            "usage: uv run --no-build --script scripts/build_driver.py <build|test|clean|release|receipt|cache> [arguments...]"
+            "usage: uv run --no-build --script scripts/build_driver.py "
+            "<build|build-no-mlx|test|test-domain|test-no-mlx|clean|clean-no-mlx|release|receipt|cache> [arguments...]"
         )
     subcommand, *arguments = arguments
     if os.environ.get("RILL_BUILD_PROFILE"):
-        raise BuildError("Select test-domain through the build driver; full builds cannot inherit a reduced graph")
+        raise BuildError("Select reduced build profiles through the build driver; full builds cannot inherit a reduced graph")
     if subcommand == "preflight-source":
         preflight_source(arguments)
         return
@@ -794,7 +802,7 @@ def main(arguments: list[str] | None = None) -> None:
         receipt = receipt_products(options.path, PROJECT)
         print(json.dumps(receipt) if options.json else receipt[options.field])
         return
-    if subcommand not in ("build", "test", "test-domain", "clean"):
+    if subcommand not in ("build", "build-no-mlx", "test", "test-domain", "test-no-mlx", "clean", "clean-no-mlx"):
         raise BuildError(f"unsupported SwiftPM subcommand: {subcommand}")
     original_arguments = arguments
     options, arguments = parse_build_arguments(arguments)
@@ -804,12 +812,19 @@ def main(arguments: list[str] | None = None) -> None:
         raise BuildError(f"Unsupported configuration: {configuration}")
     scratch_path = options.get("--scratch-path")
     domain_tests = subcommand == "test-domain"
+    no_mlx = subcommand in ("build-no-mlx", "test-no-mlx", "clean-no-mlx")
     if domain_tests:
         if scratch_path is not None:
             raise BuildError("Domain tests own their isolated build directory")
         scratch_path = f".artifacts/build/domain-tests/{configuration}"
         os.environ["RILL_BUILD_PROFILE"] = "domain-tests"
         subcommand = "test"
+    elif no_mlx:
+        if scratch_path is not None:
+            raise BuildError("Non-MLX builds own their isolated build directory")
+        scratch_path = f".artifacts/build/no-mlx/{configuration}"
+        os.environ["RILL_BUILD_PROFILE"] = "no-mlx"
+        subcommand = subcommand.removesuffix("-no-mlx")
     # The native engine copies .xcstrings without compiling localized resources.
     # Builds and tests share the arena and must use the same resource compiler.
     engine = options.get("--build-system")

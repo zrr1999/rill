@@ -3,6 +3,7 @@ import Dispatch
 import Foundation
 import RillCore
 import XCTest
+import os
 
 @testable import RillPlatform
 
@@ -104,6 +105,46 @@ final class AppleVoiceProcessingAudioProcessorTests: XCTestCase {
     XCTAssertTrue((1_280...1_600).contains(conversion.samples.count))
     XCTAssertGreaterThan(conversion.diagnostics.outputRMS, 0.05)
     XCTAssertTrue(conversion.shouldReportDiagnostics)
+  }
+
+  func testCaptureTapPreservesStreamStateAndReportsFailuresWithoutForwardingSamples() throws {
+    enum Event: Equatable, Sendable {
+      case diagnostics(channel: Int, changed: Bool)
+      case samples([Float])
+      case failure(AppleVoiceProcessingAudioError)
+    }
+    let events = OSAllocatedUnfairLock(initialState: [Event]())
+    let tap = try AppleVoiceProcessingCaptureConverter.makeTap(
+      format: .speechRecognition,
+      bufferHandler: { samples in events.withLock { $0.append(.samples(samples)) } },
+      failureHandler: { error in events.withLock { $0.append(.failure(error)) } }
+    ) { conversion in
+      events.withLock {
+        $0.append(.diagnostics(channel: conversion.diagnostics.selectedChannel, changed: conversion.shouldReportDiagnostics))
+      }
+    }
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2))
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8))
+    let channels = try XCTUnwrap(buffer.floatChannelData)
+    let time = AVAudioTime(sampleTime: 0, atRate: format.sampleRate)
+    buffer.frameLength = 8
+    for channel in [1, 1, 0] {
+      channels[channel].update(repeating: 0.25, count: 8)
+      channels[1 - channel].update(repeating: 0, count: 8)
+      tap(buffer, time)
+    }
+    buffer.frameLength = 0
+    tap(buffer, time)
+
+    let samples = Event.samples(Array(repeating: 0.25, count: 8))
+    XCTAssertEqual(
+      events.withLock { $0 },
+      [
+        .diagnostics(channel: 1, changed: true), samples,
+        .diagnostics(channel: 1, changed: false), samples,
+        .diagnostics(channel: 0, changed: true), samples,
+        .failure(.audioConversionFailed("The microphone supplied an empty audio buffer.")),
+      ])
   }
 
   func testConfiguratorEstablishesOutputPathAndEnablesUnmutedVoiceProcessingWhileStopped() throws {

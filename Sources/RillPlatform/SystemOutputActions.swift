@@ -33,7 +33,7 @@ public struct SystemClipboardCopyAction: OutputAction {
         changeCount: 0
       )
     }
-    _ = await pasteboard.writeSnapshot(snapshot, captureTags: captureTags)
+    try await pasteboard.writeSnapshot(snapshot, captureTags: captureTags)
     return .copiedToClipboard
   }
 }

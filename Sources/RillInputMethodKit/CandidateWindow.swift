@@ -23,6 +23,7 @@ final class CandidateWindow {
   func show(
     _ snapshot: RimeSession.Snapshot, at caret: NSRect,
     fallbackCaret: (() -> NSRect)? = nil,
+    pointerLocation: CGPoint? = nil,
     appearance: InputMethodAppearance = .defaults
   ) {
     guard !snapshot.candidates.isEmpty else {
@@ -32,7 +33,10 @@ final class CandidateWindow {
     let screens = NSScreen.screens.map {
       CandidateWindowPlacement.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame)
     }
-    guard let anchor = placement.resolve(caret, screens: screens, fallbackCaret: fallbackCaret) else {
+    guard
+      let anchor = placement.resolve(
+        caret, screens: screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation)
+    else {
       hide()
       return
     }

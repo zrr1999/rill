@@ -116,6 +116,7 @@ public final class RecordQuickPanelModel {
   private var searchRevision: UInt64?
   private var catalogRevision: UInt64?
   private var searchCursor: RecordSearchCursor?
+  private var resultsQuery: RecordQuery?
 
   public init(
     store: RecordStore,
@@ -246,6 +247,7 @@ public final class RecordQuickPanelModel {
     previewTask?.cancel()
     previewTask = nil
     searchGeneration &+= 1
+    resultsQuery = nil
     preview = nil
     isLoadingPreview = false
     isPreviewVisible = false
@@ -271,7 +273,16 @@ public final class RecordQuickPanelModel {
     let existing = Set(results.map(\.id))
     return semanticResults.filter { !existing.contains($0.id) }
   }
-  public var selectableResults: [RecordSummary] { results + additionalSemanticResults }
+
+  private var currentQuery: RecordQuery {
+    RecordQuery(
+      text: searchText, collectionID: collectionID, sourceBundleIdentifier: currentAppOnly ? sourceBundleIdentifier : nil,
+      kind: kind, pinnedOnly: pinnedOnly)
+  }
+
+  // Keep the previous page visible while typing, but never submit it for a different query.
+  var resultsMatchQuery: Bool { resultsQuery == currentQuery }
+  public var selectableResults: [RecordSummary] { resultsMatchQuery ? results + additionalSemanticResults : [] }
   public var selectedRecord: RecordSummary? { selectableResults.first { $0.id == selectedID } }
 
   public func cancelSemanticSearch() {
@@ -294,10 +305,7 @@ public final class RecordQuickPanelModel {
     semanticRequestID = requestID
     semanticState = .working
     semanticProgress = .preparing(0)
-    let query = RecordQuery(
-      text: searchText, collectionID: collectionID,
-      sourceBundleIdentifier: currentAppOnly ? sourceBundleIdentifier : nil,
-      kind: kind, pinnedOnly: pinnedOnly)
+    let query = currentQuery
     semanticTasks[requestID] = Task { [weak self] in
       defer { self?.semanticTasks.removeValue(forKey: requestID) }
       do {
@@ -467,9 +475,7 @@ public final class RecordQuickPanelModel {
     searchTask?.cancel()
     searchGeneration &+= 1
     let generation = searchGeneration
-    let query = RecordQuery(
-      text: searchText, collectionID: collectionID, sourceBundleIdentifier: currentAppOnly ? sourceBundleIdentifier : nil,
-      kind: kind, pinnedOnly: pinnedOnly)
+    let query = currentQuery
     let cursor = offset == 0 ? nil : searchCursor
     let pageLimit = max(50, pendingComparison?.resultLimit ?? 50)
     isSearching = true
@@ -498,6 +504,7 @@ public final class RecordQuickPanelModel {
           self.scheduleSearch()
           return
         }
+        self.resultsQuery = query
         if offset == 0 { self.results = page.records } else { self.results += page.records }
         self.nextOffset = page.nextOffset
         self.searchCursor = page.cursor

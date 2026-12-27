@@ -56,16 +56,38 @@ package enum ApplicationLauncher {
   }
 
   @MainActor
+  package static func editorURL(_ editor: ProjectEditor) -> URL? {
+    NSWorkspace.shared.urlForApplication(withBundleIdentifier: editor.provider.bundleIdentifier)
+  }
+
+  @concurrent
+  static func projectURL(_ project: RecentProject, editor: ProjectEditor) async throws -> URL {
+    guard let url = editor.provider.destination(for: project) else { throw CocoaError(.fileReadUnsupportedScheme) }
+    if let local = project.localURL {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: local.path, isDirectory: &isDirectory),
+        isDirectory.boolValue != project.isWorkspace
+      else { throw CocoaError(.fileNoSuchFile) }
+    }
+    return url
+  }
+
+  @MainActor
   package static func perform(_ command: LauncherCommand) async throws {
     let workspace = NSWorkspace.shared
     switch command {
-    case .openApplication(let app):
+    case .open(.application(let app)):
       guard FileManager.default.fileExists(atPath: app.url.path),
         Bundle(url: app.url)?.bundleIdentifier == app.bundleIdentifier
       else { throw CocoaError(.fileNoSuchFile) }
       _ = try await workspace.openApplication(at: app.url, configuration: .init())
-    case .reveal(let url):
-      guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
+    case .open(.project(let project, let editor, _)):
+      guard let application = editorURL(editor) else { throw CocoaError(.fileNoSuchFile) }
+      let target = try await projectURL(project, editor: editor)
+      try Task.checkCancellation()
+      _ = try await workspace.open([target], withApplicationAt: application, configuration: .init())
+    case .reveal(let target):
+      guard let url = target.localURL, FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
       workspace.activateFileViewerSelecting([url])
     }
   }

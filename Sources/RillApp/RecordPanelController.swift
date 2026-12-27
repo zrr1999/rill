@@ -551,8 +551,12 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
     panel.identifier = NSUserInterfaceItemIdentifier(launcher == nil ? "record-panel.page" : "launcher.page")
     panel.onDigitPressed = digitSelection
     panel.onCommand = { [weak self] key in
-      guard let launcher = self?.launcher, key == "k" else { return false }
-      launcher.toggleActions()
+      guard let launcher = self?.launcher else { return false }
+      switch key {
+      case "k": launcher.toggleActions()
+      case "p": launcher.toggleProjects()
+      default: return false
+      }
       return true
     }
     if panel.contentViewController !== host {
@@ -640,7 +644,7 @@ final class RecordPanelController: NSObject, NSWindowDelegate {
       guard let attachedSheet = panel.attachedSheet else { return }
       panel.endSheet(attachedSheet, returnCode: .cancel)
     case .panel:
-      if launcher?.dismissActions() != true { dismiss() }
+      if launcher?.dismissLayer() != true { dismiss() }
     }
   }
 
@@ -1149,14 +1153,12 @@ private struct FloatingRecordCollectionsView: View {
       onShowRecord: { id in
         Task { await model.showRecord(id) }
         onShowRecord()
-        NSApp.activate()
-        openWindow(id: "main")
+        RillApplication.openMainWindow(openWindow)
       }, onClose: onClose,
       onConfigureJev: { request in
         content.onConfigureJev()
         model.showSettings(request.section, item: request.item)
-        NSApp.activate()
-        openWindow(id: "main")
+        RillApplication.openMainWindow(openWindow)
       }
     )
     .id(ObjectIdentifier(content.session))

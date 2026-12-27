@@ -134,7 +134,8 @@ public final class RillInputController: IMKInputController {
         let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
         guard index != NSNotFound else { return .zero }
         return client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
-      }, appearance: InputMethodAppearanceObserver.shared.appearance)
+      }, pointerLocation: NSEvent.mouseLocation,
+      appearance: InputMethodAppearanceObserver.shared.appearance)
   }
 }
 

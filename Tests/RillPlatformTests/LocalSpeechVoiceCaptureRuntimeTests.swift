@@ -275,15 +275,33 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     }
   }
 
-  func testCaptureFinalizationWaitsForPreviewRetirementBeforeFinalizingWAV() async throws {
+  func testCompleteWAVIsSealedWhilePartialPreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: false)
+  }
+
+  func testCancellationReclaimsSealedWAVWhilePreviewRetires() async throws {
+    try await assertSealedCaptureDuringRetirement(cancel: true)
+  }
+
+  private func assertSealedCaptureDuringRetirement(cancel: Bool) async throws {
     let source = TestLocalSpeechAudioCaptureSource()
-    let gate = PreviewRetirementGate()
+    let retirementStarted = DispatchSemaphore(value: 0)
+    let gate = PreviewRetirementGate { retirementStarted.signal() }
     let runID = UUID()
     let preview = TestLocalSpeechStreamingPreviewSession(results: [.success("preview")], retirementGate: gate)
+    let sealed = expectation(description: "All accepted samples sealed")
     let writer = try TestLocalSpeechRecordingWriter(
       fileURL: makeLocalSpeechOutputURL(runID: runID),
-      failure: .none
-    )
+      failure: .none,
+      beforeFinalize: {
+        XCTAssertEqual(
+          retirementStarted.wait(timeout: .now() + 3), .success,
+          "Preview retirement must start before WAV sealing"
+        )
+      },
+      onFinalize: {
+        sealed.fulfill()
+      })
     let runtime = LocalSpeechVoiceCaptureRuntime(
       permissionCheck: { true }, sourceFactory: { source },
       recordingWriterFactory: { _, _ in writer },
@@ -297,9 +315,21 @@ final class LocalSpeechVoiceCaptureRuntimeTests: XCTestCase {
     try await preview.waitUntilAcceptedSampleCount(1)
     let finish = Task { try await runtime.finishCaptureDeferred(for: request).value() }
     await gate.waitUntilEntered()
-    XCTAssertEqual(writer.finalizeCount, 0, "Capture must retain the writer while the preview retires.")
+    await fulfillment(of: [sealed], timeout: 2)
+    XCTAssertEqual(writer.finalizeCount, 1)
     XCTAssertEqual(preview.finishCount, 1)
+    if cancel { await runtime.cancelCapture(for: request) }
     await gate.release()
+    if cancel {
+      do {
+        _ = try await finish.value
+        XCTFail("A revoked capture must not transfer its sealed file")
+      } catch let error as RealtimeAudioCaptureService.CaptureError {
+        XCTAssertEqual(error, .notCapturing)
+      }
+      XCTAssertFalse(FileManager.default.fileExists(atPath: writer.fileURL.path))
+      return
+    }
     let audio = try await finish.value
     defer { _ = try? audio.removeManagedTemporaryFile() }
     XCTAssertEqual(writer.finalizeCount, 1)
@@ -1421,6 +1451,8 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   let fileURL: URL
 
   private let failure: Failure
+  private let beforeFinalize: @Sendable () -> Void
+  private let onFinalize: @Sendable () -> Void
   private let lock = NSLock()
   private var storedFrameCount = 0
   private var isClosed = false
@@ -1429,7 +1461,14 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
   var finalizeCount: Int { lock.withLock { storedFinalizeCount } }
   private var storedRemoveFrameLimitCount = 0
 
-  init(fileURL: URL, failure: Failure) throws {
+  init(
+    fileURL: URL,
+    failure: Failure,
+    beforeFinalize: @escaping @Sendable () -> Void = {},
+    onFinalize: @escaping @Sendable () -> Void = {}
+  ) throws {
+    self.beforeFinalize = beforeFinalize
+    self.onFinalize = onFinalize
     self.fileURL = fileURL
     self.failure = failure
     try Data().write(to: fileURL)
@@ -1482,8 +1521,10 @@ private final class TestLocalSpeechRecordingWriter: LocalSpeechRecordingWriting,
       if failure == .finalize {
         throw TestLocalSpeechFailure.writerFinalize
       }
+      beforeFinalize()
       isClosed = true
       storedFinalizeCount += 1
+      onFinalize()
       return LocalSpeechRecordingArtifact(fileURL: fileURL, frameCount: storedFrameCount)
     }
   }
@@ -1926,11 +1967,15 @@ private func readLocalSpeechWaveSamples(from url: URL) throws -> [Float] {
 }
 
 private actor PreviewRetirementGate {
+  private let onEnter: @Sendable () -> Void
   private var entered = false
   private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiter: CheckedContinuation<Void, Never>?
 
+  init(onEnter: @escaping @Sendable () -> Void = {}) { self.onEnter = onEnter }
+
   func enter() async {
+    onEnter()
     entered = true
     enteredWaiters.forEach { $0.resume() }
     enteredWaiters.removeAll()

@@ -18,7 +18,7 @@ Attach evidence from the exact candidate commit before beginning device QA:
 
 Preserve logs, toolchain versions, expected skips, source commit, and artifact hashes together. Local development runs and historical WhisperKit/sherpa-onnx results do not satisfy current MLX speech-worker candidate gates. The current source and locked model catalog determine which tests and models apply.
 
-The `Build Rill.app` job in `CI - Tests` retains a `native-preflight-app-release-<run id>-<attempt>` artifact for 14 days. It contains the arm64 app assembled and signature-verified by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the checksum before extraction and record the app's embedded build identity for interaction QA. The bundle keeps the existing ad-hoc signature and `preflight` version; distribution trust and notarization still need the release candidate. The local package smoke check can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR` to an artifact directory. CI exports after the Release lane passes; the parallel Tests lane may still be running. Use the app for acceptance only when that run's `Release preflight` aggregate succeeds. Run the local test suite separately before accepting a local smoke package. An existing archive is preserved rather than overwritten.
+The `Build Rill.app` job in `CI - Tests` retains a `native-preflight-app-release-<run id>-<attempt>` artifact for 14 days. It contains the arm64 app assembled and signature-verified by that run, its ZIP SHA-256, and the source revision/dirty state. Verify the checksum before extraction and record the app's embedded build identity for interaction QA. The bundle keeps the existing ad-hoc signature and `preflight` version; distribution trust and notarization still need the release candidate. The local package smoke check can save the same evidence by setting `RILL_PREFLIGHT_APP_DIR` to an artifact directory. CI exports after the Release lane passes; the parallel Tests lane may still be running. Use the app for acceptance only when that run's `All Required Checks Passed (Tests)` aggregate succeeds. Run the local test suite separately before accepting a local smoke package. An existing archive is preserved rather than overwritten.
 
 Automated checks do not prove Gatekeeper behavior after a real download, permission prompts, physical Fn or input-method behavior, acoustic quality, or VoiceOver usability. Record those results below with the packaged candidate.
 
@@ -179,12 +179,38 @@ Run each case with the Simplified Chinese and US input sources and with at least
 - [ ] During the tail, Esc, input/authorization loss and App shutdown stop capture
       immediately without a stop cue or delayed output. A stale release timer must
       not stop a subsequent recording.
+- [ ] Start Smart Cleanup in a test editor. Once recording starts, bring a
+      second allowed app forward and release Fn there. Check that the full
+      phrase is saved and the second app receives no text. Repeat with a
+      blocked app or Secure Input and verify cancellation before processing.
 - [ ] With Toggle Recording on, Fn release does not stop; the second press stops
       exactly once. Local Qwen still stops automatically at 20 seconds; other
       recognizers retain their provider limits. Restore Toggle Recording off before
       the short-dictation pass.
 - [ ] Text is never delivered after the target App, PID, or secure-input state
       changes.
+
+### Long dictation at natural pauses
+
+Before merging automatic segmentation, use the candidate with local Qwen,
+realtime preview and Smart Cleanup. Hold physical Fn in an empty local editor.
+Use only consented speech and a provider approved for that material.
+
+- [ ] Start with a short phrase, then dictate for 45–60 seconds. After 20–25
+      seconds, pause for a second mid-sentence, then continue. Include a product
+      name, a draft release, a number, a negation and a conditional correction
+      across a pause. Check preview continuity, the final syllable and a single
+      paste into the original editor. For a successful split, confirm
+      `provider.openai.rewrite.started` reports `provider.segment_count` above
+      one. Compare the delivered meaning with the audio.
+- [ ] Repeat without a clear pause and with plain transcription. Check the
+      full recording is recognized without duplicated or missing text. Verify
+      one more short utterance after cancelling during a long recording.
+      No cancelled text should appear in either result.
+- [ ] Pair the same authorized recordings in both [ASR replay modes](asr-evaluation.md#长录音停顿分段对照).
+      Review errors at each boundary and compare worker latency separately
+      from physical Fn release through save and paste. Record model, hardware,
+      workflow, results and any remaining gaps without attaching private audio.
 
 ## Clipboard capture control
 

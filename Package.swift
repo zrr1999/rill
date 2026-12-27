@@ -2,7 +2,13 @@
 import PackageDescription
 import Foundation
 
-let domainTests = ProcessInfo.processInfo.environment["RILL_BUILD_PROFILE"] == "domain-tests"
+let buildProfile = ProcessInfo.processInfo.environment["RILL_BUILD_PROFILE"] ?? "full"
+precondition(
+  ["full", "no-mlx", "domain-tests"].contains(buildProfile),
+  "Unsupported RILL_BUILD_PROFILE: \(buildProfile)"
+)
+let domainTests = buildProfile == "domain-tests"
+let noMLX = buildProfile == "no-mlx"
 let domainDependencies: [Package.Dependency] = [
   .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1"),
   .package(
@@ -15,8 +21,11 @@ let domainDependencies: [Package.Dependency] = [
   ),
 ]
 
-let desktopDependencies: [Package.Dependency] = [
-  .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0"),
+let appDependencies: [Package.Dependency] = [
+  .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0")
+]
+
+let mlxDependencies: [Package.Dependency] = [
   // swift-transformers 1.4 caps swift-crypto below 5. Keep Apple's fixed
   // release tag until its version range includes it (GHSA-jwv7-rv4f-rff2).
   .package(url: "https://github.com/apple/swift-crypto.git", revision: "refs/tags/5.0.3"),
@@ -42,6 +51,13 @@ let desktopDependencies: [Package.Dependency] = [
   .package(url: "https://github.com/huggingface/swift-transformers.git", exact: "1.4.0"),
 ]
 
+let packageDependencies: [Package.Dependency] =
+  domainTests
+  ? domainDependencies
+  : noMLX
+    ? domainDependencies + appDependencies
+    : domainDependencies + appDependencies + mlxDependencies
+
 let package = Package(
   name: "RillMacOS",
   defaultLocalization: "en",
@@ -51,7 +67,7 @@ let package = Package(
     .executable(name: "RillSpeechWorker", targets: ["RillSpeechWorker"]),
     .executable(name: "RillInputMethod", targets: ["RillInputMethod"]),
   ],
-  dependencies: domainDependencies + (domainTests ? [] : desktopDependencies),
+  dependencies: packageDependencies,
   targets: [
     .target(name: "RillCore"),
     .target(name: "CRime", linkerSettings: [.linkedLibrary("dl")]),
@@ -243,4 +259,10 @@ if domainTests {
   ]
   package.targets.removeAll { excluded.contains($0.name) }
   package.products = []
+} else if noMLX {
+  let excluded: Set<String> = [
+    "RillSpeechWorker", "RillMLXRuntime", "RillMLXRuntimeTests",
+  ]
+  package.targets.removeAll { excluded.contains($0.name) }
+  package.products.removeAll { $0.name == "RillSpeechWorker" }
 }

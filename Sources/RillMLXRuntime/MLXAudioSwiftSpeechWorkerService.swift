@@ -46,6 +46,12 @@ struct MLXAudioSwiftInferenceOutput: Sendable, Equatable {
   var promptTokenCount: Int? = nil
   var includedKeytermCount: Int? = nil
   var omittedKeytermCount: Int? = nil
+  var segmentCount = 1
+}
+
+enum MLXAudioSwiftInferenceInput: Sendable {
+  case recording(URL, prefix: DictationPrefix?)
+  case segment([Float])
 }
 
 protocol MLXAudioSwiftInferenceEngine: Sendable {
@@ -57,7 +63,7 @@ protocol MLXAudioSwiftInferenceEngine: Sendable {
 
   func recognize(
     modelID: String,
-    audioURL: URL,
+    input: MLXAudioSwiftInferenceInput,
     language: String?,
     keyterms: [String],
     downloadIfNeeded: Bool
@@ -116,12 +122,16 @@ public actor MLXAudioSwiftSpeechWorkerService:
     var previewText: String
     var handle: MLXAudioSwiftStreamingHandle?
     var eventTask: Task<Void, Never>?
+    var segments: DictationSegments?
+    var segmentTask: Task<Void, Never>?
   }
 
   private let engine: any MLXAudioSwiftInferenceEngine
   private let ttsEngine: any MLXAudioSwiftTTSInferenceEngine
   private let vadRuntime: MLXSileroVADRuntime
   private var activeStreams: [UUID: ActiveStream] = [:]
+  private var pendingPrefix: DictationPrefix?
+  private var prefixExpiry: Task<Void, Never>?
 
   public init() {
     self.engine = MLXAudioSwiftQwenEngine()
@@ -172,6 +182,7 @@ public actor MLXAudioSwiftSpeechWorkerService:
       return
     }
 
+    if payload.mode == .vadAndTranscription { retainPrefix(nil) }
     activeStreams[frame.sessionID] = ActiveStream(
       requestID: frame.requestID,
       generation: frame.generation,
@@ -184,7 +195,8 @@ public actor MLXAudioSwiftSpeechWorkerService:
       speechIsActive: false,
       previewText: "",
       handle: nil,
-      eventTask: nil
+      eventTask: nil,
+      segments: DictationSegments(start: payload, generation: frame.generation)
     )
     emitStreamEvent(.accepted(queuePosition: 0), sessionID: frame.sessionID)
 
@@ -200,18 +212,7 @@ public actor MLXAudioSwiftSpeechWorkerService:
           profile: payload.profile,
           downloadIfNeeded: payload.downloadIfNeeded
         )
-        guard activeStreams[frame.sessionID] != nil else {
-          handle.cancel()
-          return
-        }
-        activeStreams[frame.sessionID]?.handle = handle
-        let eventTask = Task { [weak self] in
-          for await event in handle.events {
-            guard !Task.isCancelled else { break }
-            await self?.forwardStreamingEvent(event, sessionID: frame.sessionID)
-          }
-        }
-        activeStreams[frame.sessionID]?.eventTask = eventTask
+        attachPreview(handle, sessionID: frame.sessionID)
         emitStreamEvent(.started(modelID: payload.modelID), sessionID: frame.sessionID)
       } else {
         emitStreamEvent(
@@ -227,6 +228,34 @@ public actor MLXAudioSwiftSpeechWorkerService:
       clearActiveStream(sessionID: frame.sessionID, cancelHandle: true)
       await vadRuntime.cancel(sessionID: frame.sessionID)
     }
+  }
+
+  private func attachPreview(_ handle: MLXAudioSwiftStreamingHandle, sessionID: UUID) {
+    guard !Task.isCancelled, activeStreams[sessionID] != nil else {
+      handle.cancel()
+      return
+    }
+    activeStreams[sessionID]?.handle = handle
+    activeStreams[sessionID]?.eventTask = Task { [weak self] in
+      for await event in handle.events {
+        guard !Task.isCancelled else { break }
+        await self?.forwardStreamingEvent(event, sessionID: sessionID)
+      }
+    }
+  }
+
+  private func retainPrefix(_ prefix: DictationPrefix?) {
+    prefixExpiry?.cancel()
+    pendingPrefix = prefix
+    guard prefix != nil else { return }
+    prefixExpiry = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(30)) } catch { return }
+      await self?.expirePrefix()
+    }
+  }
+
+  private func expirePrefix() {
+    if !Task.isCancelled { pendingPrefix = nil }
   }
 
   private func appendStreamAudio(
@@ -266,6 +295,18 @@ public actor MLXAudioSwiftSpeechWorkerService:
         samples: samples
       )
       publishVADObservations(observations, sessionID: frame.sessionID)
+      let id = frame.sessionID
+      if let window = activeStreams[id]?.segments?.append(samples, observations: observations) {
+        // Only one Qwen decode may run at a time. VAD and PCM ingestion continue
+        // while the offline decoder owns this window.
+        activeStreams[id]?.eventTask?.cancel()
+        activeStreams[id]?.handle?.cancel()
+        activeStreams[id]?.handle = nil
+        activeStreams[id]?.segmentTask = Task { [weak self] in
+          await self?.decodeSegment(window, sessionID: id)
+        }
+        return
+      }
     } catch {
       emitStreamEvent(.failure(.streamingFailed), sessionID: frame.sessionID)
       clearActiveStream(sessionID: frame.sessionID, cancelHandle: true)
@@ -273,6 +314,26 @@ public actor MLXAudioSwiftSpeechWorkerService:
       return
     }
     activeStreams[frame.sessionID]?.handle?.feedAudio(samples)
+  }
+
+  private func decodeSegment(_ samples: [Float], sessionID: UUID) async {
+    // Use the same detached-preview drain as finishStream before reusing Qwen.
+    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+    guard !Task.isCancelled, let start = activeStreams[sessionID]?.segments?.start else { return }
+    let output = try? await engine.recognize(
+      modelID: start.modelID, input: .segment(samples), language: start.language,
+      keyterms: start.keyterms, downloadIfNeeded: false)
+    guard !Task.isCancelled, let segments = activeStreams[sessionID]?.segments else { return }
+    segments.complete(output?.text)
+    do {
+      let handle = try await engine.makeStreamingSession(
+        modelID: start.modelID, language: start.language, profile: start.profile, downloadIfNeeded: false)
+      attachPreview(handle, sessionID: sessionID)
+      guard !Task.isCancelled else { return }
+      handle.feedAudio(segments.samples)
+    } catch {
+      if !Task.isCancelled { segments.disable() }
+    }
   }
 
   private func finishStream(frame: SpeechWorkerFrame) async {
@@ -288,6 +349,9 @@ public actor MLXAudioSwiftSpeechWorkerService:
       }
       return
     }
+    // Never hold the command reader or the stop path open for speculative work.
+    // An unfinished window remains part of the authoritative offline tail.
+    stream.segmentTask?.cancel()
     do {
       publishVADObservations(
         try await vadRuntime.finish(sessionID: frame.sessionID),
@@ -305,27 +369,21 @@ public actor MLXAudioSwiftSpeechWorkerService:
       )
       activeStreams[frame.sessionID]?.speechIsActive = false
     }
-    if let handle = stream.handle {
+    if stream.handle != nil || stream.segmentTask != nil {
       // The upstream Qwen session performs a final encoder pass from a detached
       // task. MLX Swift does not permit its lazy arrays to cross threads, and
       // that pass can corrupt the compiler cache in release builds. Streaming
-      // is preview-only in Rill, so preserve the latest display projection and
-      // cancel the incremental session; the sealed WAV still receives the
-      // authoritative offline decode immediately afterwards.
-      handle.cancel()
+      // is preview-only in Rill. The sealed WAV determines which, if any,
+      // independently decoded segments can be reused.
+      stream.handle?.cancel()
       // `StreamingInferenceSession.cancel()` cancels its detached decode task
       // without joining it. Give the task one bounded token boundary to drain
       // before completion permits model reuse or worker shutdown.
       try? await Task.sleep(for: .milliseconds(250))
-      emitStreamEvent(
-        .completed(previewText: stream.previewText),
-        sessionID: frame.sessionID
-      )
-      clearActiveStream(sessionID: frame.sessionID, cancelHandle: false)
-    } else {
-      emitStreamEvent(.completed(previewText: ""), sessionID: frame.sessionID)
-      clearActiveStream(sessionID: frame.sessionID, cancelHandle: false)
     }
+    if let prefix = activeStreams[frame.sessionID]?.segments?.prefix { retainPrefix(prefix) }
+    emitStreamEvent(.completed(previewText: stream.previewText), sessionID: frame.sessionID)
+    clearActiveStream(sessionID: frame.sessionID, cancelHandle: false)
   }
 
   private func cancelStream(frame: SpeechWorkerFrame) async {
@@ -369,9 +427,11 @@ public actor MLXAudioSwiftSpeechWorkerService:
     _ event: MLXAudioSwiftStreamingEvent,
     sessionID: UUID
   ) {
-    guard activeStreams[sessionID] != nil else { return }
+    guard !Task.isCancelled, let stream = activeStreams[sessionID] else { return }
+    let prefix = stream.segments?.text ?? ""
     switch event {
     case .transcript(let confirmed, let provisional):
+      let confirmed = prefix.isEmpty ? confirmed : prefix + "\n" + confirmed
       let previewText = (confirmed + provisional).trimmingCharacters(
         in: .whitespacesAndNewlines
       )
@@ -387,7 +447,10 @@ public actor MLXAudioSwiftSpeechWorkerService:
         ),
         sessionID: sessionID
       )
-    case .stats(let stats):
+    case .stats(var stats):
+      if stream.segments != nil {
+        stats.totalAudioSeconds = Double(stream.totalSampleCount) / 16_000
+      }
       emitStreamEvent(.stats(stats), sessionID: sessionID)
     case .ended(let fullText):
       emitStreamEvent(.completed(previewText: fullText), sessionID: sessionID)
@@ -415,6 +478,7 @@ public actor MLXAudioSwiftSpeechWorkerService:
   private func clearActiveStream(sessionID: UUID, cancelHandle: Bool) {
     guard let stream = activeStreams.removeValue(forKey: sessionID) else { return }
     stream.eventTask?.cancel()
+    stream.segmentTask?.cancel()
     if cancelHandle {
       stream.handle?.cancel()
     }
@@ -473,9 +537,11 @@ public actor MLXAudioSwiftSpeechWorkerService:
         } catch {
           throw MLXAudioSwiftRuntimeError.invalidAudio
         }
+        let prefix = pendingPrefix?.matches(request) == true ? pendingPrefix : nil
+        retainPrefix(nil)
         let output = try await engine.recognize(
           modelID: payload.modelID,
-          audioURL: audioURL,
+          input: .recording(audioURL, prefix: prefix),
           language: payload.language,
           keyterms: payload.keyterms,
           downloadIfNeeded: payload.downloadIfNeeded
@@ -491,6 +557,7 @@ public actor MLXAudioSwiftSpeechWorkerService:
         if let tokens = output.promptTokenCount { metadata["provider.prompt_tokens"] = String(tokens) }
         if let included = output.includedKeytermCount { metadata["provider.keyterms_used"] = String(included) }
         if let omitted = output.omittedKeytermCount { metadata["provider.keyterms_omitted"] = String(omitted) }
+        if output.segmentCount > 1 { metadata["provider.segment_count"] = String(output.segmentCount) }
         var usage = rusage()
         if getrusage(RUSAGE_SELF, &usage) == 0, usage.ru_maxrss > 0 {
           // Darwin reports bytes for the lifetime high-water mark of this worker.
@@ -513,6 +580,7 @@ public actor MLXAudioSwiftSpeechWorkerService:
         else {
           throw SpeechWorkerProtocolError.invalidRequest
         }
+        retainPrefix(nil)
         try await engine.release(modelID: payload.modelID)
         return .released(request: request, modelID: payload.modelID)
       case .prepareTTSModel:
@@ -757,7 +825,7 @@ actor MLXAudioSwiftQwenEngine: MLXAudioSwiftInferenceEngine {
 
   func recognize(
     modelID: String,
-    audioURL: URL,
+    input: MLXAudioSwiftInferenceInput,
     language: String?,
     keyterms: [String],
     downloadIfNeeded: Bool
@@ -781,10 +849,8 @@ actor MLXAudioSwiftQwenEngine: MLXAudioSwiftInferenceEngine {
     }
     let lease = try await decodeGate.acquire()
     defer { lease.release() }
-    let output: STTOutput
-    do {
+    func decode(_ audio: MaterializedArray) async throws -> STTOutput {
       try Task.checkCancellation()
-      let (_, audio) = try loadAudioArray(from: audioURL, sampleRate: 16_000)
       var finalOutput: STTOutput?
       for try await event in loadedModel.model.generateStream(
         audio: audio,
@@ -801,7 +867,29 @@ actor MLXAudioSwiftQwenEngine: MLXAudioSwiftInferenceEngine {
       guard let finalOutput else {
         throw MLXAudioSwiftRuntimeError.invalidAudio
       }
-      output = finalOutput
+      return finalOutput
+    }
+    let output: STTOutput
+    var reused: DictationPrefix?
+    do {
+      try Task.checkCancellation()
+      switch input {
+      case .segment(let samples):
+        output = try await decode(MLXArray(samples).materialized())
+      case .recording(let url, let prefix):
+        let (_, audio) = try loadAudioArray(from: url, sampleRate: 16_000)
+        if let prefix, let tail = prefix.verifiedTail(of: audio.asArray(Float.self)),
+          let decoded = try? await decode(MLXArray(Array(tail)).materialized()),
+          !decoded.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+          output = decoded
+          reused = prefix
+        } else {
+          // Cancellation must not turn into a retry of the whole file.
+          try Task.checkCancellation()
+          output = try await decode(audio)
+        }
+      }
     } catch is CancellationError {
       throw CancellationError()
     } catch let error as MLXAudioSwiftRuntimeError {
@@ -810,13 +898,15 @@ actor MLXAudioSwiftQwenEngine: MLXAudioSwiftInferenceEngine {
       throw MLXAudioSwiftRuntimeError.invalidAudio
     }
     let durationMillis = max(0, Int(output.totalTime * 1_000))
+    let text = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let result = MLXAudioSwiftInferenceOutput(
-      text: output.text.trimmingCharacters(in: .whitespacesAndNewlines),
+      text: (reused.map { $0.text + "\n" } ?? "") + text,
       detectedLanguage: output.language ?? resolvedLanguage,
       processingDurationMillis: durationMillis,
       promptTokenCount: prompt.tokenCount,
       includedKeytermCount: prompt.includedCount,
-      omittedKeytermCount: prompt.omittedCount
+      omittedKeytermCount: prompt.omittedCount,
+      segmentCount: (reused?.segmentCount ?? 0) + 1
     )
     // The Sendable output owns no MLX buffers. Reclaim decode intermediates only
     // after it is complete so cancellation and streaming model lifetimes remain intact.

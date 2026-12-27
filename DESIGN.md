@@ -169,6 +169,8 @@ Settings has six sidebar pages: General, Input, Model services, Vocabulary & Mem
 
 Main-window navigation keeps All Records, Activity, and Workflows in one top group, Collections below, and a glass Settings button in the bottom safe-area bar. `ToolbarSpacer` separates global search from the contextual toolbar actions. A single toolbar search opens grouped results. The Records compact Back path preserves selection; exact record navigation opens detail again even for the same selected record.
 
+The menu bar extra starts with Open Rill Main Window, All Records, Activity, Open Launcher, and Open Drafts. Status and recovery items follow these destinations so changing status never moves the first command.
+
 ## Elevation & Depth
 
 Native window and panel depth carries the hierarchy. The unified panel uses Liquid Glass for the page, navigation sidebar, mode track, selected mode, and action buttons. Reading surfaces, record previews, and draft editing stay opaque. Reduce Transparency or Increase Contrast selects an opaque control background through `RillGlass`. Each mounted mode owns a separate `GlassEffectContainer` so hidden effects cannot join the visible pane. The header has its own container. Custom effects apply directly to their content; native `.glass` and `.glassProminent` button styles own pointer, pressed, and disabled feedback. The primary action uses the system accent color. Reading surfaces, record previews, and draft editing stay opaque; individual records do not receive glass shells.
@@ -198,6 +200,8 @@ the application's own menu-bar icon retains its unboxed outline.
 
 ### Native actions and navigation
 
+The main window gives Rill a Dock icon and the native application menu when active. Closing it returns Rill to the menu bar. Both the application menu and the menu bar extra place Check for Updates… immediately below Settings. The command stays visible but disabled when the updater is unavailable. The quick panel and recording overlay leave the foreground app’s menu in place.
+
 Use native buttons and menus. Main-window and floating-workspace output uses `.glassProminent`; secondary copy and administration remain separate actions. Compact panel controls use `.controlSize(.small)`. Records keeps Copy reachable and secondary actions in the More menu. Selection, hover, keyboard focus, and inactive-window appearance come from native controls. Functional icons use SF Symbols through existing project conventions; icon-only buttons retain help and accessibility labels.
 
 The floating workspace uses a quiet text action for finishing editing or adding a draft, native `.glass` for Copy, and accent-colored `.glassProminent` for Send or Paste. Native styles own activation, accessibility, and pointer feedback. Actions keep their intrinsic label width inside a footer at least 56pt tall. The Collections footer shows the controller-provided delivery target as supporting text; Paste keeps a short visible label and exposes the full target in help and accessibility text. Long target names yield space before action labels do. Small custom draft actions keep a minimum 28pt hit height.
@@ -210,11 +214,13 @@ Drafts uses one mounted `NSTextView` with native selection, undo, scrolling, and
 
 ### Launcher
 
-The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. A launch runs after the panel has closed.
+The launcher occupies the same nonactivating window as the floating workspace, with a native search field above a single opaque results list. The footer identifies the selected target and offers Open and Actions. Command-K and Escape switch between actions and results without moving keyboard focus out of search. Command-P limits results to recent projects without clearing the query. Projects show a text path and editor name alongside the local or remote icon. A launch runs after the panel has closed.
 
 ### Unified panel
 
 [UnifiedRecordPanelView](Sources/RillUI/UnifiedRecordPanelView.swift) hosts Collections and Drafts behind one segmented control and one [RecordPanelController](Sources/RillApp/RecordPanelController.swift) lifecycle. Hidden content remains mounted but cannot receive interaction or accessibility focus. Collections keeps Copy, Add to Drafts, and explicit output distinct.
+
+In Collections, a single click selects immediately and a double-click pastes. The Paste button shows ↩. Return or keypad Enter pastes the highlighted record from search or the results list. Only results for the current query can be pasted.
 
 Drafts retains a native checkbox for clipboard collection. Voice collection belongs to the active workflow's output choices, shared by its detail, Fn settings and native menu. Automatic outputs appear on and disabled; optional outputs can all be off. Each choice is stored in the workflow's adjacent state file and reports conflicts without discarding external edits. Explicit new-item and draft dictation use dedicated workflow declarations with a single Record destination.
 
@@ -230,7 +236,7 @@ The panel opens at the center of the pointer's screen, within a 12pt margin. Its
 
 `rillCard` uses the frontmatter padding and radius by default, with prominent, regular, and subdued quaternary fills. Use it for existing grouped or actionable content. Native lists and forms do not need additional card wrappers. `RillHoverButtonStyle` supplies the shared hover cue: a border and small press response for cards, a stroke for chips, a quiet fill for settings rows, and a tint for compact navigation labels. Reduce Motion disables those transitions.
 
-Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. The first-run sheet keeps permission and model actions in a bounded scroll area with a visible way to defer. When ready, the same sheet invites a hold-to-talk trial and shows the resulting transcript. A compact panel accompanies System Settings while the user grants access.
+Record bodies and Copy lead the detail view; collection membership and metadata use disclosure. A record row keeps its pin, source, and time on one supporting line. Activity emphasizes current work, pending choices, and recovery, while successful runs stay compact. Workflow details lead with purpose, trigger, output, and enabled state before optional technical steps. The first-run sheet keeps permission and model actions in a bounded scroll area with a visible way to defer. Once the model is prepared, the first-run sheet offers an unchecked option to keep it in memory and explains the memory cost. Disabling the selected model hides voice setup prompts. When ready, the same sheet invites a hold-to-talk trial and shows the resulting transcript. A compact panel accompanies System Settings while the user grants access.
 
 ### Recording overlay
 
