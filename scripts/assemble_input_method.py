@@ -217,7 +217,7 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
         # Increment for input method updates independently of the host application's build.
-        "CFBundleVersion": "7", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        "CFBundleVersion": "8", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",
@@ -230,7 +230,8 @@ def assemble(executable: Path, output: Path) -> None:
                 "tsInputModeMenuIconFileKey": icon_name,
                 "tsInputModeAlternateMenuIconFileKey": icon_name,
                 "tsInputModePaletteIconFileKey": icon_name,
-                "tsInputModeCharacterRepertoireKey": ["Hans", "Hant", "Latn"],
+                # Including Latn makes macOS group Rill with ABC for Caps Lock switching.
+                "tsInputModeCharacterRepertoireKey": ["Hans", "Hant"],
                 "tsInputModeDefaultStateKey": True, "tsInputModeIsVisibleKey": True,
                 "tsInputModePrimaryInScriptKey": True, "tsInputModeScriptKey": "smUnicodeScript",
             }}, "tsVisibleInputModeOrderedArrayKey": [input_source_id],

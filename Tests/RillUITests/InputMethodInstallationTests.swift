@@ -177,6 +177,9 @@ struct InputMethodInstallationTests {
   }
 
   @Test func updateNotesOnlyIncludeChangesSinceTheInstalledBuild() {
+    let capsLock = L10n.inputMethodChanges(from: 7, through: 8, language: .simplifiedChinese)
+    #expect(capsLock.count == 1)
+    #expect(capsLock.first?.contains("Caps Lock") == true)
     #expect(L10n.inputMethodChanges(from: 5, through: 6, language: .english).count == 1)
     let correction = L10n.inputMethodChanges(from: 4, through: 5, language: .simplifiedChinese)
     #expect(correction.count == 1)

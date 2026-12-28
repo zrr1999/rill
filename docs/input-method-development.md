@@ -61,8 +61,12 @@ Automation and the headless Rime probe do not establish physical input quality. 
 
 - Marked text, six vertical candidates, digits/arrows/Return/Escape, paging, mouse
   choice, English/Chinese switching, and existing selected-text preservation.
-- Caps Lock switches modes in both directions, including after changing apps or
-  input sources. Shift-letter input preserves case without toggling modes; left
+- With ABC and Rill enabled, confirm macOS offers Caps Lock switching in Keyboard
+  settings. Enable it, tap Caps Lock twice and check that the input source changes
+  both ways without locking uppercase. Hold until the light comes on, type
+  uppercase letters, then unlock. Repeat after switching apps. Check that an
+  existing imported profile retains its own bindings after a component update.
+  Shift-letter input preserves case without toggling modes; left
   and right modifier bindings remain distinct. Shift-symbol input (such as
   Shift-/ for a question mark) follows the active keyboard layout, with or without
   Caps Lock; Control, Option and Command shortcuts retain their key symbols.
