@@ -28,6 +28,8 @@ def check_bundle(bundle: Path) -> None:
     mode = info["ComponentInputModeDict"]["tsInputModeListKey"][identifier + ".Hans"]
     assert mode["TISInputSourceID"] == identifier + ".Hans"
     assert mode["tsInputModeIsVisibleKey"] is True
+    repertoire = mode["tsInputModeCharacterRepertoireKey"]
+    assert "Hans" in repertoire and "Latn" not in repertoire, "Caps Lock needs a non-Latin input source"
 
     # Keep macOS template tint and refresh its icon cache when the asset changes.
     source = Path(__file__).resolve().parents[1] / "Resources/AppIcon/RillInputMethodTemplate.tiff"
@@ -150,6 +152,8 @@ menu:
             [str(contents / "Helpers/rime_deployer"), "--build", str(default), str(default), str(default / "build")],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
         )
+        compiled = (default / "build/default.yaml").read_text().splitlines()
+        assert "  good_old_caps_lock: true" in compiled, "Keep locked letters uppercase"
         fresh = probe(default, ["nihao", "shurufa", "zhongwen"], timeout=60)
         assert [item["committed"] for item in fresh] == ["你好", "输入法", "中文"], fresh
         assert all(len(item["candidates"]) == 6 for item in fresh), fresh

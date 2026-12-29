@@ -8997,6 +8997,23 @@
         }
       }
     },
+    "inputMethod.changes.capsLock": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Keyboard settings, enable Caps Lock to switch between Rill and ABC. Hold for uppercase in the new default profile. Existing profiles keep their settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统键盘设置中启用后，轻按 Caps Lock 可切换 Rill 和 ABC。新默认方案支持长按锁定大写，已有方案保留原设置。"
+          }
+        }
+      }
+    },
     "inputMethod.changes.correction": {
       "extractionState": "manual",
       "localizations": {
