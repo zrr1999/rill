@@ -3,11 +3,11 @@
   <channel>
     <title>Rill</title>
     <item>
-      <title>Rill 0.1.1-nightly.20261225.51862519728</title>
-      <sparkle:version>598</sparkle:version>
-      <sparkle:shortVersionString>0.1.1-nightly.20261225.51862519728</sparkle:shortVersionString><sparkle:channel>nightly</sparkle:channel>
+      <title>Rill 0.1.1-nightly.20261229.52430229821</title>
+      <sparkle:version>630</sparkle:version>
+      <sparkle:shortVersionString>0.1.1-nightly.20261229.52430229821</sparkle:shortVersionString><sparkle:channel>nightly</sparkle:channel>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/zrr1999/rill/releases/download/v0.1.1-nightly.20261225.51862519728/Rill.dmg" type="application/octet-stream" length="46126274" sparkle:edSignature="pPgKORDMNOSxqUjuE4xIrAlmjn7U2HVPocblGcB3FcRZ9xMCo6scyyXNFI12nCZ+CGiUDpviAoxdLvFiiV7FDg==" />
+      <enclosure url="https://github.com/zrr1999/rill/releases/download/v0.1.1-nightly.20261229.52430229821/Rill.dmg" type="application/octet-stream" length="46277314" sparkle:edSignature="S/LIxi7HxgQTapzT2sifqzII7i4lkADrGMBjCMn+DJXRUcDykVAYbnnt93at9n0lFWiKFDJi39Hm5k++acOODA==" />
     </item>
   </channel>
 </rss>
