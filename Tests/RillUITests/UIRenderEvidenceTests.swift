@@ -1,5 +1,6 @@
 import AppKit
 import RillDomainTestSupport
+import RillInputMethodContracts
 import RillInputMethodIPC
 import SwiftUI
 import XCTest
@@ -193,6 +194,7 @@ final class UIRenderEvidenceTests: XCTestCase {
         let input = InputMethodFeatureModel(
           settings: settings, privacy: { .defaults }, confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
           install: { _ in XCTFail("Rendering must not install an input method") },
+          update: { _ in throw RimeProfileImportError.componentSignatureInvalid },
           inspectInstallation: { .updateAvailable(installed: 3, bundled: 5) })
         model.inputMethod = input
         model.dismissSettings()
@@ -209,6 +211,11 @@ final class UIRenderEvidenceTests: XCTestCase {
             dark: dark, language: language,
             to: output.appendingPathComponent("ime-update-\(destination)-\(variant).png"))
         }
+        await input.installInputMethod()
+        try await render(
+          InputMethodForm(input: input, language: language), size: NSSize(width: dark ? 490 : 620, height: 340),
+          dark: dark, language: language,
+          to: output.appendingPathComponent("ime-signature-\(variant).png"))
         await input.shutdown()
       }
     }
@@ -862,6 +869,21 @@ final class UIRenderEvidenceTests: XCTestCase {
     let png = try XCTUnwrap(representation.representation(using: .png, properties: [:]))
     try png.write(to: url)
 
+  }
+}
+
+private struct InputMethodForm: View {
+  let input: InputMethodFeatureModel
+  let language: AppLanguage
+  @FocusState private var focus: SettingsSection?
+  @AccessibilityFocusState private var accessibilityFocus: SettingsSection?
+
+  var body: some View {
+    Form {
+      InputMethodSettingsView(
+        input: input, language: language, keyboardFocus: $focus, accessibilityFocus: $accessibilityFocus)
+    }
+    .formStyle(.grouped)
   }
 }
 

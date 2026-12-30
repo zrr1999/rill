@@ -117,7 +117,7 @@ extension RimeProfileInstaller {
     }
   }
 
-  private static func validateReplacement(_ installed: URL, _ staged: URL) throws {
+  static func validateReplacement(_ installed: URL, _ staged: URL) throws {
     let flags = SecCSFlags(rawValue: 0)
     var original: SecStaticCode?
     var replacement: SecStaticCode?
@@ -125,8 +125,53 @@ extension RimeProfileInstaller {
     guard SecStaticCodeCreateWithPath(installed as CFURL, flags, &original) == errSecSuccess, let original,
       SecStaticCodeCreateWithPath(staged as CFURL, flags, &replacement) == errSecSuccess, let replacement,
       SecCodeCopyDesignatedRequirement(original, flags, &requirement) == errSecSuccess, let requirement,
-      SecStaticCodeCheckValidity(original, flags, nil) == errSecSuccess,
-      SecStaticCodeCheckValidity(replacement, flags, requirement) == errSecSuccess
-    else { throw RimeProfileImportError.deploymentFailed }
+      SecStaticCodeCheckValidity(original, flags, nil) == errSecSuccess
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+
+    let status = SecStaticCodeCheckValidity(replacement, flags, requirement)
+    if status == errSecSuccess { return }
+    // codesign binds a development build's designated requirement to the
+    // developer's certificate name. A distribution build has a different issuer.
+    guard status == errSecCSReqFailed,
+      let team = signingTeam(of: original),
+      matches(original, team: team, role: .development),
+      matches(replacement, team: team, role: .developerID)
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+  }
+
+  private static func signingTeam(of code: SecStaticCode) -> String? {
+    var information: CFDictionary?
+    guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+      let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
+      team.utf8.count == 10,
+      team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
+    else { return nil }
+    return team
+  }
+
+  private enum SigningRole {
+    case development, developerID
+
+    var requirement: String {
+      switch self {
+      case .development:
+        "certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists"
+      case .developerID:
+        "certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+      }
+    }
+  }
+
+  private static func matches(_ code: SecStaticCode, team: String, role: SigningRole) -> Bool {
+    let rule = """
+      anchor apple generic and identifier "\(InputMethodPaths.bundleIdentifier)"
+      and certificate leaf[subject.OU] = "\(team)" and \(role.requirement)
+      """
+    let flags = SecCSFlags(rawValue: 0)
+    var requirement: SecRequirement?
+    guard SecRequirementCreateWithString(rule as CFString, flags, &requirement) == errSecSuccess,
+      let requirement
+    else { return false }
+    return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
   }
 }

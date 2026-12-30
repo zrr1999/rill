@@ -20,6 +20,7 @@ extension L10n {
       case .incompleteSource: key = "incompleteSource"
       case .sourceChanged: key = "sourceChanged"
       case .unsafeLink: key = "unsafeLink"
+      case .componentSignatureInvalid: key = "componentSignatureInvalid"
       case .deploymentFailed: key = "deploymentFailed"
       case .helperMissing: key = "helperMissing"
       case .installationBusy: key = "installationBusy"
