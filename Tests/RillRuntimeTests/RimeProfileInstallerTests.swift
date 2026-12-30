@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RillInputMethodContracts
+import Security
 import Testing
 
 @testable import RillPlatform
@@ -251,6 +252,43 @@ struct RimeProfileInstallerTests {
     }
     #expect(!InputMethodUpdate.isSwitchedAway(sourceID: "unknown-mode", bundleID: InputMethodPaths.bundleIdentifier))
     #expect(InputMethodUpdate.isSwitchedAway(sourceID: "com.apple.keylayout.ABC", bundleID: nil))
+  }
+
+  @Test func designatedRequirementAcceptsTheSameCodeAndRejectsOtherSignedCode() throws {
+    // Two signed platform tools exercise Security.framework without needing a signing identity.
+    let original = URL(fileURLWithPath: "/usr/bin/true")
+    try RimeProfileInstaller.validateReplacement(original, original)
+    do {
+      try RimeProfileInstaller.validateReplacement(original, URL(fileURLWithPath: "/usr/bin/false"))
+      Issue.record("Accepted an unrelated signed executable")
+    } catch let error as RimeProfileImportError {
+      #expect(error == .componentSignatureInvalid)
+      #expect(error.localizedDescription.contains("signature"))
+    }
+  }
+
+  @Test func developmentUpgradeBindsBothSigningRolesToOneTeamAndInputMethod() throws {
+    let upgrade = try RimeProfileInstaller.DevelopmentUpgradeRequirements(team: "A1B2C3D4E5")
+    // Inspect the predicates compiled by Security rather than relying on the text layout.
+    for (requirement, issuer, leaf) in [
+      (upgrade.installed, "1.2.840.113635.100.6.2.1", "1.2.840.113635.100.6.1.12"),
+      (upgrade.replacement, "1.2.840.113635.100.6.2.6", "1.2.840.113635.100.6.1.13"),
+    ] {
+      var expression: CFString?
+      try #require(SecRequirementCopyString(requirement, SecCSFlags(rawValue: 0), &expression) == errSecSuccess)
+      let rule = try #require(expression as String?)
+      #expect(rule.contains("anchor apple generic"))
+      #expect(rule.contains(InputMethodPaths.bundleIdentifier))
+      #expect(rule.contains("subject.OU") && rule.contains("A1B2C3D4E5"))
+      #expect(rule.contains("certificate 1[field.\(issuer)]"))
+      #expect(rule.contains("certificate leaf[field.\(leaf)]"))
+      #expect(!rule.contains(" or "))
+    }
+    for team in [nil, "", "A1B2C3D4E", "A1B2C3D4E!", "a1b2c3d4e5"] {
+      #expect(throws: RimeProfileImportError.componentSignatureInvalid) {
+        _ = try RimeProfileInstaller.DevelopmentUpgradeRequirements(team: team)
+      }
+    }
   }
 
   // The signed fixtures are read-only inputs. Exchange only disposable copies,

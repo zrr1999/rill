@@ -132,46 +132,43 @@ extension RimeProfileInstaller {
     if status == errSecSuccess { return }
     // codesign binds a development build's designated requirement to the
     // developer's certificate name. A distribution build has a different issuer.
-    guard status == errSecCSReqFailed,
-      let team = signingTeam(of: original),
-      matches(original, team: team, role: .development),
-      matches(replacement, team: team, role: .developerID)
+    guard status == errSecCSReqFailed else { throw RimeProfileImportError.componentSignatureInvalid }
+    var information: CFDictionary?
+    guard SecCodeCopySigningInformation(original, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+    let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    let upgrade = try DevelopmentUpgradeRequirements(team: team)
+    guard SecStaticCodeCheckValidity(original, flags, upgrade.installed) == errSecSuccess,
+      SecStaticCodeCheckValidity(replacement, flags, upgrade.replacement) == errSecSuccess
     else { throw RimeProfileImportError.componentSignatureInvalid }
   }
 
-  private static func signingTeam(of code: SecStaticCode) -> String? {
-    var information: CFDictionary?
-    guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
-      let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
-      team.utf8.count == 10,
-      team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
-    else { return nil }
-    return team
-  }
+  /// Both requirements bind the same Apple team and input source. Only the
+  /// installed component may be a development build.
+  struct DevelopmentUpgradeRequirements {
+    let installed: SecRequirement
+    let replacement: SecRequirement
 
-  private enum SigningRole {
-    case development, developerID
+    init(team: String?) throws {
+      guard let team, team.utf8.count == 10,
+        team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
+      else { throw RimeProfileImportError.componentSignatureInvalid }
 
-    var requirement: String {
-      switch self {
-      case .development:
-        "certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists"
-      case .developerID:
-        "certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+      func requirement(issuer: String, leaf: String) throws -> SecRequirement {
+        let rule = """
+          anchor apple generic and identifier "\(InputMethodPaths.bundleIdentifier)"
+          and certificate leaf[subject.OU] = "\(team)"
+          and certificate 1[field.\(issuer)] exists and certificate leaf[field.\(leaf)] exists
+          """
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(rule as CFString, SecCSFlags(rawValue: 0), &requirement) == errSecSuccess,
+          let requirement
+        else { throw RimeProfileImportError.componentSignatureInvalid }
+        return requirement
       }
-    }
-  }
 
-  private static func matches(_ code: SecStaticCode, team: String, role: SigningRole) -> Bool {
-    let rule = """
-      anchor apple generic and identifier "\(InputMethodPaths.bundleIdentifier)"
-      and certificate leaf[subject.OU] = "\(team)" and \(role.requirement)
-      """
-    let flags = SecCSFlags(rawValue: 0)
-    var requirement: SecRequirement?
-    guard SecRequirementCreateWithString(rule as CFString, flags, &requirement) == errSecSuccess,
-      let requirement
-    else { return false }
-    return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+      installed = try requirement(issuer: "1.2.840.113635.100.6.2.1", leaf: "1.2.840.113635.100.6.1.12")
+      replacement = try requirement(issuer: "1.2.840.113635.100.6.2.6", leaf: "1.2.840.113635.100.6.1.13")
+    }
   }
 }
