@@ -9388,6 +9388,23 @@
         }
       }
     },
+    "inputMethod.installError.componentSignatureInvalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill could not verify the input method signature. The installed component and dictionary are unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法验证输入法组件的签名。已安装的组件和词库未更改。"
+          }
+        }
+      }
+    },
     "inputMethod.installError.deploymentFailed": {
       "extractionState": "manual",
       "localizations": {

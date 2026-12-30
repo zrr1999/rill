@@ -20,6 +20,8 @@ Registration must verify that TIS enumerates the selectable mode even when `TISR
 
 A confirmed update runs in the main window and opens input settings only if intervention is needed. Finish composing and switch sources before continuing. Builds before 6 require a manual quit once. The host resumes automatically once the component has exited. Build 6 and later accept a short-lived request over the authenticated local connection, even with learning disabled. Only the installed instance receives it. The input method rechecks the source and refuses to quit with any active session. The host waits up to five seconds for a requested exit and never forces it.
 
+Before requesting exit and again on the staged copy, the host checks the installed component’s designated requirement. A development signature can pin a particular developer certificate. For that mismatch only, a valid Apple Development component can move to Developer ID Application signing for the same team and input method identifier. The reverse migration is disallowed. Signature failures leave both the installed component and the profile in place.
+
 The host pauses new dictionary refreshes while updating. It verifies the replacement, takes the installation, startup and engine locks, then checks for a new writer before exchanging the bundles. It does not import or replace the profile. A failed registration attempts to restore the previous bundle under the same locks. If another instance appeared, retain the backup instead of swapping underneath it. Pending enumeration leaves the new component in place.
 
 ## Dictionary sync

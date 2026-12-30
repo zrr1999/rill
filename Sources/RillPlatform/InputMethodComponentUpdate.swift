@@ -117,7 +117,7 @@ extension RimeProfileInstaller {
     }
   }
 
-  private static func validateReplacement(_ installed: URL, _ staged: URL) throws {
+  static func validateReplacement(_ installed: URL, _ staged: URL) throws {
     let flags = SecCSFlags(rawValue: 0)
     var original: SecStaticCode?
     var replacement: SecStaticCode?
@@ -125,8 +125,50 @@ extension RimeProfileInstaller {
     guard SecStaticCodeCreateWithPath(installed as CFURL, flags, &original) == errSecSuccess, let original,
       SecStaticCodeCreateWithPath(staged as CFURL, flags, &replacement) == errSecSuccess, let replacement,
       SecCodeCopyDesignatedRequirement(original, flags, &requirement) == errSecSuccess, let requirement,
-      SecStaticCodeCheckValidity(original, flags, nil) == errSecSuccess,
-      SecStaticCodeCheckValidity(replacement, flags, requirement) == errSecSuccess
-    else { throw RimeProfileImportError.deploymentFailed }
+      SecStaticCodeCheckValidity(original, flags, nil) == errSecSuccess
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+
+    let status = SecStaticCodeCheckValidity(replacement, flags, requirement)
+    if status == errSecSuccess { return }
+    // codesign binds a development build's designated requirement to the
+    // developer's certificate name. A distribution build has a different issuer.
+    guard status == errSecCSReqFailed else { throw RimeProfileImportError.componentSignatureInvalid }
+    var information: CFDictionary?
+    guard SecCodeCopySigningInformation(original, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+    let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    let upgrade = try DevelopmentUpgradeRequirements(team: team)
+    guard SecStaticCodeCheckValidity(original, flags, upgrade.installed) == errSecSuccess,
+      SecStaticCodeCheckValidity(replacement, flags, upgrade.replacement) == errSecSuccess
+    else { throw RimeProfileImportError.componentSignatureInvalid }
+  }
+
+  /// Both requirements bind the same Apple team and input source. Only the
+  /// installed component may be a development build.
+  struct DevelopmentUpgradeRequirements {
+    let installed: SecRequirement
+    let replacement: SecRequirement
+
+    init(team: String?) throws {
+      guard let team, team.utf8.count == 10,
+        team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
+      else { throw RimeProfileImportError.componentSignatureInvalid }
+
+      func requirement(issuer: String, leaf: String) throws -> SecRequirement {
+        let rule = """
+          anchor apple generic and identifier "\(InputMethodPaths.bundleIdentifier)"
+          and certificate leaf[subject.OU] = "\(team)"
+          and certificate 1[field.\(issuer)] exists and certificate leaf[field.\(leaf)] exists
+          """
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(rule as CFString, SecCSFlags(rawValue: 0), &requirement) == errSecSuccess,
+          let requirement
+        else { throw RimeProfileImportError.componentSignatureInvalid }
+        return requirement
+      }
+
+      installed = try requirement(issuer: "1.2.840.113635.100.6.2.1", leaf: "1.2.840.113635.100.6.1.12")
+      replacement = try requirement(issuer: "1.2.840.113635.100.6.2.6", leaf: "1.2.840.113635.100.6.1.13")
+    }
   }
 }

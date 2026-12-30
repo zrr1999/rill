@@ -214,6 +214,23 @@ struct InputMethodInstallationTests {
     await model.shutdown()
   }
 
+  @Test func signatureFailureLeavesTheUpdateAvailableAndIdentifiesTheCause() async throws {
+    let model = InputMethodFeatureModel(
+      settings: UITestSettingsStore(), privacy: { .defaults },
+      confirmRule: { _, id in (id, true) }, revokeRule: { _ in },
+      install: { _ in Issue.record("Do not repair or reimport the profile") },
+      update: { _ in throw RimeProfileImportError.componentSignatureInvalid },
+      inspectInstallation: { .updateAvailable(installed: 7, bundled: 8) })
+    await model.installInputMethod()
+    let error = try #require(model.error)
+    #expect(error.string(for: .english).contains("signature"))
+    #expect(error.string(for: .simplifiedChinese).contains("签名"))
+    #expect(model.hasComponentUpdate)
+    #expect(!model.isInstalling)
+    #expect(!model.showsUpdateCompletion)
+    await model.shutdown()
+  }
+
   @Test func failedInstallationCanBeRepairedThenReflectsSystemActivation() async {
     var actual = InputMethodInstallationState.notInstalled
     var attempt = 0

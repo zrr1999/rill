@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RillInputMethodContracts
+import Security
 import Testing
 
 @testable import RillPlatform
@@ -253,6 +254,82 @@ struct RimeProfileInstallerTests {
     #expect(InputMethodUpdate.isSwitchedAway(sourceID: "com.apple.keylayout.ABC", bundleID: nil))
   }
 
+  @Test func designatedRequirementAcceptsTheSameCodeAndRejectsOtherSignedCode() throws {
+    // Two signed platform tools exercise Security.framework without needing a signing identity.
+    let original = URL(fileURLWithPath: "/usr/bin/true")
+    try RimeProfileInstaller.validateReplacement(original, original)
+    do {
+      try RimeProfileInstaller.validateReplacement(original, URL(fileURLWithPath: "/usr/bin/false"))
+      Issue.record("Accepted an unrelated signed executable")
+    } catch let error as RimeProfileImportError {
+      #expect(error == .componentSignatureInvalid)
+      #expect(error.localizedDescription.contains("signature"))
+    }
+  }
+
+  @Test func developmentUpgradeBindsBothSigningRolesToOneTeamAndInputMethod() throws {
+    let upgrade = try RimeProfileInstaller.DevelopmentUpgradeRequirements(team: "A1B2C3D4E5")
+    // Inspect the predicates compiled by Security rather than relying on the text layout.
+    for (requirement, issuer, leaf) in [
+      (upgrade.installed, "1.2.840.113635.100.6.2.1", "1.2.840.113635.100.6.1.12"),
+      (upgrade.replacement, "1.2.840.113635.100.6.2.6", "1.2.840.113635.100.6.1.13"),
+    ] {
+      var expression: CFString?
+      try #require(SecRequirementCopyString(requirement, SecCSFlags(rawValue: 0), &expression) == errSecSuccess)
+      let rule = try #require(expression as String?)
+      #expect(rule.contains("anchor apple generic"))
+      #expect(rule.contains(InputMethodPaths.bundleIdentifier))
+      #expect(rule.contains("subject.OU") && rule.contains("A1B2C3D4E5"))
+      #expect(rule.contains("certificate 1[field.\(issuer)]"))
+      #expect(rule.contains("certificate leaf[field.\(leaf)]"))
+      #expect(!rule.contains(" or "))
+    }
+    for team in [nil, "", "A1B2C3D4E", "A1B2C3D4E!", "a1b2c3d4e5"] {
+      #expect(throws: RimeProfileImportError.componentSignatureInvalid) {
+        _ = try RimeProfileInstaller.DevelopmentUpgradeRequirements(team: team)
+      }
+    }
+  }
+
+  // The signed fixtures are read-only inputs. Exchange only disposable copies,
+  // with a synthetic profile and no registration or running input source.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["RILL_TEST_DEVELOPMENT_IME"] != nil))
+  @MainActor func signedDevelopmentComponentUpgradesToDistributionOnly() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    let development = URL(fileURLWithPath: try #require(environment["RILL_TEST_DEVELOPMENT_IME"]))
+    let distribution = URL(fileURLWithPath: try #require(environment["RILL_TEST_DISTRIBUTION_IME"]))
+    try RimeProfileInstaller.validateReplacement(development, distribution)
+    try RimeProfileInstaller.validateReplacement(distribution, distribution)
+    #expect(throws: RimeProfileImportError.componentSignatureInvalid) {
+      try RimeProfileInstaller.validateReplacement(distribution, development)
+    }
+
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let files = FileManager.default
+    try files.createDirectory(at: fixture.application.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: development, to: fixture.application)
+    try files.createDirectory(at: fixture.destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: fixture.source, to: fixture.destination)
+    let installer = RimeProfileInstaller(
+      helperBundle: distribution, dataDirectory: fixture.destination, application: fixture.application)
+    let oldBuild = try #require(installer.componentBuild(at: fixture.application))
+    let newBuild = try #require(installer.componentBuild(at: distribution))
+    try #require(oldBuild < newBuild)
+    let request = InputMethodUpdate(
+      offer: .updateAvailable(installed: oldBuild, bundled: newBuild),
+      requestExit: { _ in false }, progress: { _ in })
+    try await installer.exchangeUpdate(request, canSwap: { true }) { url in
+      #expect(installer.componentBuild(at: url) == newBuild)
+    }
+    #expect(try Data(contentsOf: fixture.destination.appendingPathComponent("wanxiang.userdb/000001.log")) == fixture.databaseBytes)
+    let plist = fixture.application.appendingPathComponent("Contents/Info.plist")
+    try (Data(contentsOf: plist) + Data(" ".utf8)).write(to: plist)
+    #expect(throws: RimeProfileImportError.componentSignatureInvalid) {
+      try RimeProfileInstaller.validateReplacement(development, fixture.application)
+    }
+  }
+
   @Test @MainActor func staleOrUnsignedUpdateNeverAsksAWriterToQuit() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
@@ -267,7 +344,7 @@ struct RimeProfileInstallerTests {
         Issue.record("Refuse the invalid offer before contacting the writer")
         return false
       }, progress: { _ in Issue.record("Unexpected replacement") })
-    await #expect(throws: RimeProfileImportError.deploymentFailed) {
+    await #expect(throws: RimeProfileImportError.componentSignatureInvalid) {
       try await installer.update(request)
     }
     #expect(installer.componentBuild(at: fixture.application) == 6)
