@@ -73,35 +73,16 @@ final class LocalPersistenceStatusPresentationTests: XCTestCase {
     XCTAssertNil(simplifiedChinese.actionTitle)
   }
 
-  func testLockedKeychainPresentationProvidesAccurateRecoveryWithoutSensitiveDetails() throws {
-    let status = LocalPersistenceStatus.sessionOnly(
-      reason: .keychainTemporarilyUnavailable
-    )
-    let english = try XCTUnwrap(
-      LocalPersistenceStatusPresentation.make(
-        status: status,
-        language: .english
-      )
-    )
-    let simplifiedChinese = try XCTUnwrap(
-      LocalPersistenceStatusPresentation.make(
-        status: status,
-        language: .simplifiedChinese
-      )
-    )
-
-    XCTAssertTrue(english.bannerMessage.contains("Unlock your Mac"))
-    XCTAssertTrue(english.bannerMessage.contains("quit and reopen Rill"))
-    XCTAssertTrue(english.bannerMessage.contains("Existing saved data was not reset or deleted"))
-    XCTAssertTrue(simplifiedChinese.bannerMessage.contains("解锁 Mac"))
-    XCTAssertTrue(simplifiedChinese.bannerMessage.contains("退出并重新打开 Rill"))
-
-    for presentation in [english, simplifiedChinese] {
-      XCTAssertFalse(presentation.bannerMessage.contains("/Users/"))
-      XCTAssertFalse(presentation.bannerMessage.contains("OSStatus"))
-      XCTAssertFalse(presentation.bannerMessage.contains("sqlite"))
-      XCTAssertFalse(presentation.bannerMessage.contains("PRIVATE-CONTENT-CANARY"))
-    }
+  @MainActor
+  func testLockedKeychainExplainsAutomaticRecoveryInBothLanguages() {
+    XCTAssertTrue(LocalStorageWaitingView.title(language: .english).contains("Unlock your Mac"))
+    XCTAssertTrue(LocalStorageWaitingView.title(language: .simplifiedChinese).contains("解锁 Mac"))
+    let english = LocalStorageWaitingView.detail(language: .english)
+    let chinese = LocalStorageWaitingView.detail(language: .simplifiedChinese)
+    XCTAssertTrue(english.contains("automatically"))
+    XCTAssertTrue(chinese.contains("自动"))
+    XCTAssertFalse(english.contains("quit"))
+    XCTAssertFalse(chinese.contains("退出"))
   }
 
   func testHistoryFailureReplacesInvalidRetryWithStorageSettingsAction() {

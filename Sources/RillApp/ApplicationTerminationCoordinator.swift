@@ -197,6 +197,7 @@ enum ApplicationShutdownOperation {
 
 @MainActor
 final class VoiceInputApplicationDelegate: NSObject, NSApplicationDelegate {
+  let startup = LocalStorageStartup<AppContainer>()
   private let terminationCoordinator = ApplicationTerminationCoordinator()
   private var escapeMonitor: Any?
   func installEscapeAction(_ action: @escaping @MainActor () -> Bool) {
@@ -216,7 +217,8 @@ final class VoiceInputApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    terminationCoordinator.beginTermination { sender.reply(toApplicationShouldTerminate: $0) }
+    startup.stopRetrying()
+    return terminationCoordinator.beginTermination { sender.reply(toApplicationShouldTerminate: $0) }
   }
 
   func applicationWillTerminate(_: Notification) {

@@ -15,11 +15,6 @@ final class LocalPersistenceStatusTests: XCTestCase {
         reason: .persistentStorageUnavailable
       ).isSessionOnly
     )
-    XCTAssertTrue(
-      LocalPersistenceStatus.sessionOnly(
-        reason: .keychainTemporarilyUnavailable
-      ).isSessionOnly
-    )
   }
 
   func testReadyNoticeIsAClosedNonSensitiveValue() {
@@ -39,10 +34,6 @@ final class LocalPersistenceStatusTests: XCTestCase {
     XCTAssertEqual(
       status,
       .sessionOnly(reason: .persistentStorageUnavailable)
-    )
-    XCTAssertNotEqual(
-      status,
-      .sessionOnly(reason: .keychainTemporarilyUnavailable)
     )
   }
 }

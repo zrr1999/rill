@@ -12,7 +12,6 @@ public enum LocalPersistenceStatus: Sendable, Equatable {
 
   public enum SessionOnlyReason: Sendable, Equatable {
     case persistentStorageUnavailable
-    case keychainTemporarilyUnavailable
   }
 
   case ready

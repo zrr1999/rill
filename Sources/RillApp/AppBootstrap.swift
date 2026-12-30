@@ -114,8 +114,8 @@ enum AppBootstrap {
     return models
   }
 
-  static func makeContainer(launchSmoke: PersistenceBackends? = nil) -> AppContainer {
-    AppContainerFactory.makeContainer(launchSmoke: launchSmoke)
+  static func makeContainer(persistence: PersistenceBackends, isolated: Bool = false) -> AppContainer {
+    AppContainerFactory.makeContainer(persistence: persistence, isolated: isolated)
   }
 
   nonisolated static func makeLocalTimeline(
@@ -450,16 +450,16 @@ private enum AppContainerFactory {
       ContextSnapshot
     ) async throws -> SpeechRecognitionRequestOptions
 
-  static func makeContainer(launchSmoke: PersistenceBackends?) -> AppContainer {
+  static func makeContainer(persistence: PersistenceBackends, isolated: Bool) -> AppContainer {
     let workflowSelectionBridge = WorkflowSelectionBridge()
     let speechPlaybackPresentationBridge = SpeechPlaybackPresentationBridge()
     let speechModelPoolPresentationBridge = SpeechModelPoolPresentationBridge()
     let cloudProcessingAuthorizationBridge = CloudProcessingAuthorizationBridge()
     let liveAudioCancellationPresentationBridge = LiveAudioCancellationPresentationBridge()
     let core = makeCoreServices(
-      persistence: launchSmoke ?? AppPersistence.makeBackends(),
+      persistence: persistence,
       workflowSelectionBridge: workflowSelectionBridge,
-      timeline: AppBootstrap.makeLocalTimeline(isolated: launchSmoke != nil)
+      timeline: AppBootstrap.makeLocalTimeline(isolated: isolated)
     )
     let platform = makePlatformServices(core: core)
     let providers = makeProviderServices(
@@ -474,7 +474,7 @@ private enum AppContainerFactory {
       providers: providers
     )
     let contextMemoryController: ContextMemoryController?
-    if launchSmoke == nil, let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
+    if !isolated, let repository = core.persistence.historyRepository as? any ContextMemoryRepository,
       let settingsStore = core.persistence.settingsStore
     {
       contextMemoryController = ContextMemoryController(
@@ -497,7 +497,7 @@ private enum AppContainerFactory {
       liveAudioCancellationPresentationBridge: liveAudioCancellationPresentationBridge
     )
     let model = AppModelFactory.makeModel(
-      isolated: launchSmoke != nil,
+      isolated: isolated,
       core: core,
       platform: platform,
       providers: providers,
@@ -505,7 +505,7 @@ private enum AppContainerFactory {
       runtime: runtime
     )
     // Keep the normal model and shutdown path, but never start system integrations or cleanup tasks.
-    if launchSmoke != nil {
+    if isolated {
       return makeContainer(
         model: model, core: core, platform: platform, providers: providers, runtime: runtime,
         startupTaskCoordinator: ApplicationStartupTaskCoordinator(operations: []))
@@ -2170,10 +2170,19 @@ private enum AppModelFactory {
   }
 }
 
-private enum AppPersistence {
-  static func makeBackends() -> PersistenceBackends {
+enum AppPersistence {
+  /// Only a transient Keychain failure defers startup. All other failures
+  /// retain the explicit session-only mode and its diagnostic.
+  static func makeBackends(
+    loadCandidates: (KeychainLocalDataKeyStore) throws -> [KeychainLocalDataKeyStore.Candidate] = {
+      try $0.loadCandidates()
+    }
+  ) -> PersistenceBackends? {
     let temporaryFileCleanupService = RillTemporaryFileCleanupService(janitor: .init(profile: profile))
     do {
+      // Read before taking any potentially expensive database snapshots on retry.
+      let keyStore = KeychainLocalDataKeyStore(service: profile.dataKeyService)
+      let candidates = try loadCandidates(keyStore)
       let databaseURL = try SQLitePersistenceStore.defaultDatabaseURL(profile: profile)
       try SQLitePersistenceStore.preparePrivateStorage(at: databaseURL)
       let recoveryDirectoryURL =
@@ -2191,9 +2200,8 @@ private enum AppPersistence {
       let archiveRequiresExistingKey =
         EncryptedCorpusRecordingArchiveStore
         .requiresExistingDataProtectionKey(directoryURL: corpusArchiveDirectoryURL)
-      let keyStore = KeychainLocalDataKeyStore(service: profile.dataKeyService)
       let keyDecision = try LocalDataKeyResolver.resolve(
-        candidates: keyStore.loadCandidates(),
+        candidates: candidates,
         databaseRequiresExistingKey: databaseRequiresExistingKey,
         recoveryRequiresExistingKey: recoveryRequiresExistingKey,
         archiveRequiresExistingKey: archiveRequiresExistingKey,
@@ -2305,33 +2313,17 @@ private enum AppPersistence {
         )
       )
     } catch KeychainLocalDataKeyStore.StoreError.temporarilyUnavailable {
-      return makeSessionOnlyBackends(
-        reason: .keychainTemporarilyUnavailable,
-        temporaryFileCleanupService: temporaryFileCleanupService,
-        diagnosticEvent: .persistenceKeychainTemporarilyUnavailable,
-        diagnosticMessage:
-          "The local data protection key is temporarily unavailable. "
-          + "Using in-memory storage until the next launch."
-      )
+      return nil
     } catch {
-      return makeSessionOnlyBackends(
-        reason: .persistentStorageUnavailable,
-        temporaryFileCleanupService: temporaryFileCleanupService,
-        diagnosticEvent: .persistenceSqliteFallback,
-        diagnosticMessage:
-          "SQLite persistence could not be initialized. Falling back to in-memory storage."
-      )
+      return makeSessionOnlyBackends(temporaryFileCleanupService: temporaryFileCleanupService)
     }
   }
 
   private static func makeSessionOnlyBackends(
-    reason: LocalPersistenceStatus.SessionOnlyReason,
-    temporaryFileCleanupService: RillTemporaryFileCleanupService,
-    diagnosticEvent: DiagnosticEventName,
-    diagnosticMessage: String
+    temporaryFileCleanupService: RillTemporaryFileCleanupService
   ) -> PersistenceBackends {
     PersistenceBackends(
-      localPersistenceStatus: .sessionOnly(reason: reason),
+      localPersistenceStatus: .sessionOnly(reason: .persistentStorageUnavailable),
       diagnosticRepository: InMemoryDiagnosticRepository(),
       historyRepository: InMemoryHistoryRepository(),
       // A durable-history failure is an explicit product state. Supplying a
@@ -2349,8 +2341,8 @@ private enum AppPersistence {
       startupDiagnostic: DiagnosticEvent(
         subsystem: .session,
         level: .warning,
-        event: diagnosticEvent,
-        message: diagnosticMessage
+        event: .persistenceSqliteFallback,
+        message: "SQLite persistence could not be initialized. Falling back to in-memory storage."
       )
     )
   }
