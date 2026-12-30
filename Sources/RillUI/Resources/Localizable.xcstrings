@@ -15775,91 +15775,6 @@
         }
       }
     },
-    "localPersistence.keychainTemporarilyUnavailable.actionTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Storage Settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看存储设置"
-          }
-        }
-      }
-    },
-    "localPersistence.keychainTemporarilyUnavailable.bannerMessage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rill could not access its local data protection key. This session's history, records and collections, settings, and other local changes will not be saved. Unlock your Mac, then quit and reopen Rill. Existing saved data was not reset or deleted."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rill 无法访问本地数据保护密钥。本次会话中的运行历史、记录与记录集、设置及其他本地更改不会保存。请解锁 Mac，然后退出并重新打开 Rill；已有数据未被重置或删除。"
-          }
-        }
-      }
-    },
-    "localPersistence.keychainTemporarilyUnavailable.bannerTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unlock your Mac to restore local storage"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "解锁 Mac 以恢复本地存储"
-          }
-        }
-      }
-    },
-    "localPersistence.keychainTemporarilyUnavailable.menuDetail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unlock your Mac, then quit and reopen Rill to restore saving."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请解锁 Mac，然后退出并重新打开 Rill 以恢复保存。"
-          }
-        }
-      }
-    },
-    "localPersistence.keychainTemporarilyUnavailable.menuTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local storage is locked"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地存储已锁定"
-          }
-        }
-      }
-    },
     "localPersistence.persistentStorageUnavailable.actionTitle": {
       "extractionState": "manual",
       "localizations": {
@@ -15941,6 +15856,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "存储仅限本次会话"
+          }
+        }
+      }
+    },
+    "localPersistence.waiting.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rill will open your records and settings automatically when the keychain is available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钥匙串可用后，Rill 会自动载入你的记录和设置。"
+          }
+        }
+      }
+    },
+    "localPersistence.waiting.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock your Mac to restore local storage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解锁 Mac 以恢复本地存储"
           }
         }
       }

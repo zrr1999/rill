@@ -52,15 +52,82 @@ struct RillApplication: App {
 
   @NSApplicationDelegateAdaptor(VoiceInputApplicationDelegate.self)
   private var applicationDelegate
+  @Environment(\.openWindow) private var openWindow
   private let updater = AppUpdater()
-  @State private var container: AppContainer
-  private let recordPanelController: RecordPanelController
-  private let liveSubtitlePanelController: LiveSubtitlePanelController
+  private var model: AppModel? { applicationDelegate.startup.value?.model }
 
   @MainActor
   init() {
-    let container = AppBootstrap.makeContainer()
-    let recordPanelController: RecordPanelController = RecordPanelController()
+    let delegate = applicationDelegate
+    delegate.startup.start { [weak delegate] in
+      guard let delegate, let persistence = AppPersistence.makeBackends() else { return nil }
+      let container = AppBootstrap.makeContainer(persistence: persistence)
+      delegate.install(container)
+      return container
+    }
+  }
+
+  var body: some Scene {
+    Window(model?.localizedWindowTitle ?? "Rill", id: Self.mainWindowID) {
+      if let model {
+        MainShellView(model: model, onWindowOpenChange: Self.setMainWindowOpen)
+          .environment(updater?.settings)
+          .environment(\.locale, model.settings.language.formattingLocale)
+      } else {
+        LocalStorageWaitingView()
+          .onDisappear {
+            if model == nil { Self.setMainWindowOpen(false) }
+          }
+      }
+    }
+    .defaultSize(width: 960, height: 720)
+    .commands {
+      if let model {
+        RillGlobalSearchCommands(language: model.settings.language)
+        RillSettingsCommands(model: model, updates: updater?.settings)
+      }
+    }
+
+    MenuBarExtra {
+      if let model {
+        MenuBarContent(model: model)
+          .environment(updater?.settings)
+          .environment(\.locale, model.settings.language.formattingLocale)
+      } else {
+        Text(LocalStorageWaitingView.title(language: .preferred))
+        Button(L10n.string(.menuOpenMainWindow, language: .preferred)) {
+          Self.openMainWindow(openWindow)
+        }
+        Divider()
+        Button(L10n.string(.menuQuit, language: .preferred)) { NSApp.terminate(nil) }
+          .keyboardShortcut("q", modifiers: .command)
+      }
+    } label: {
+      Label {
+        Text(model?.localizedMenuBarTitle ?? "Rill")
+      } icon: {
+        RillMenuBarIcon.image(for: menuBarSystemSymbol)
+      }
+      .labelStyle(.iconOnly)
+    }
+    .menuBarExtraStyle(.menu)
+  }
+
+  private var menuBarSystemSymbol: RillSystemSymbol {
+    guard let model else { return .lockFill }
+    return MenuBarSystemSymbolPolicy.symbol(
+      isVoiceRunActive: model.voice.isRunning,
+      globalInputCapability: model.globalInputCapability,
+      systemClipboardCaptureEnabled: model.settings.systemClipboardCaptureEnabled,
+      clipboardCaptureState: model.systemClipboardCaptureControlSnapshot.state,
+      recordCount: model.recordCount
+    )
+  }
+}
+
+private extension VoiceInputApplicationDelegate {
+  func install(_ container: AppContainer) {
+    let recordPanelController = RecordPanelController()
     let liveSubtitlePanelController = LiveSubtitlePanelController()
 
     recordPanelController.configureDrafts(
@@ -106,58 +173,18 @@ struct RillApplication: App {
       container.removeLiveAudioDurationLimit
     )
 
-    self._container = State(initialValue: container)
-    self.recordPanelController = recordPanelController
-    self.liveSubtitlePanelController = liveSubtitlePanelController
     RillIntentBridge.install(
       model: container.model,
       recording: container.recordingSessionManager
     )
     let shutdown = container.shutdown
-    applicationDelegate.installEscapeAction {
+    installEscapeAction {
       container.model.voice.stopSpeechPlaybackIfActive()
     }
-    applicationDelegate.installCleanupOperation {
+    installCleanupOperation {
       await recordPanelController.shutdown()
       await shutdown()
     }
-  }
-
-  var body: some Scene {
-    Window(container.model.localizedWindowTitle, id: Self.mainWindowID) {
-      MainShellView(model: container.model, onWindowOpenChange: Self.setMainWindowOpen)
-        .environment(updater?.settings)
-        .environment(\.locale, container.model.settings.language.formattingLocale)
-    }
-    .defaultSize(width: 960, height: 720)
-    .commands {
-      RillGlobalSearchCommands(language: container.model.settings.language)
-      RillSettingsCommands(model: container.model, updates: updater?.settings)
-    }
-
-    MenuBarExtra {
-      MenuBarContent(model: container.model)
-        .environment(updater?.settings)
-        .environment(\.locale, container.model.settings.language.formattingLocale)
-    } label: {
-      Label {
-        Text(container.model.localizedMenuBarTitle)
-      } icon: {
-        RillMenuBarIcon.image(for: menuBarSystemSymbol)
-      }
-      .labelStyle(.iconOnly)
-    }
-    .menuBarExtraStyle(.menu)
-  }
-
-  private var menuBarSystemSymbol: RillSystemSymbol {
-    MenuBarSystemSymbolPolicy.symbol(
-      isVoiceRunActive: container.model.voice.isRunning,
-      globalInputCapability: container.model.globalInputCapability,
-      systemClipboardCaptureEnabled: container.model.settings.systemClipboardCaptureEnabled,
-      clipboardCaptureState: container.model.systemClipboardCaptureControlSnapshot.state,
-      recordCount: container.model.recordCount
-    )
   }
 }
 

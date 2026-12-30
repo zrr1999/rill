@@ -30,15 +30,32 @@ struct LocalPersistenceStatusPresentation: Sendable, Equatable {
         menuTitle: L10n.catalogString("localPersistence.persistentStorageUnavailable.menuTitle", language: language),
         menuDetail: L10n.catalogString("localPersistence.persistentStorageUnavailable.menuDetail", language: language)
       )
-    case .sessionOnly(reason: .keychainTemporarilyUnavailable):
-      return LocalPersistenceStatusPresentation(
-        bannerTitle: L10n.catalogString("localPersistence.keychainTemporarilyUnavailable.bannerTitle", language: language),
-        bannerMessage: L10n.catalogString("localPersistence.keychainTemporarilyUnavailable.bannerMessage", language: language),
-        actionTitle: L10n.catalogString("localPersistence.keychainTemporarilyUnavailable.actionTitle", language: language),
-        menuTitle: L10n.catalogString("localPersistence.keychainTemporarilyUnavailable.menuTitle", language: language),
-        menuDetail: L10n.catalogString("localPersistence.keychainTemporarilyUnavailable.menuDetail", language: language)
-      )
     }
+  }
+}
+
+public struct LocalStorageWaitingView: View {
+  private let language: AppLanguage
+
+  public init(language: AppLanguage = .preferred) {
+    self.language = language
+  }
+
+  public static func title(language: AppLanguage) -> String {
+    L10n.catalogString("localPersistence.waiting.title", language: language)
+  }
+
+  static func detail(language: AppLanguage) -> String {
+    L10n.catalogString("localPersistence.waiting.detail", language: language)
+  }
+
+  public var body: some View {
+    ContentUnavailableView {
+      Label(Self.title(language: language), systemImage: RillSystemSymbol.lockCircle.rawValue)
+    } description: {
+      Text(Self.detail(language: language))
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 

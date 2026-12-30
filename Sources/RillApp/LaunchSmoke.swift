@@ -15,18 +15,9 @@ enum LaunchSmoke: String {
     let store = try SQLitePersistenceStore(
       databaseURL: directory.appending(path: "smoke.sqlite"),
       localDataProtector: AESGCMDataProtector(key: key))
-    let persistence = PersistenceBackends(
-      localPersistenceStatus: .ready, diagnosticRepository: store, historyRepository: store,
-      runHistoryBrowser: store, runReceiptRepository: store, settingsStore: store,
-      clipboardVault: store,
-      recordGraphPersistenceStore: store, residuePurger: nil,
-      temporaryFileCleanupService: RillTemporaryFileCleanupService(
-        janitor: RillTemporaryFileJanitor(temporaryDirectory: directory)),
-      failedAudioRecoveryStore: nil, corpusRecordingArchiveStore: nil, startupDiagnostic: nil)
-
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
-    let container = AppBootstrap.makeContainer(launchSmoke: persistence)
+    let container = Self.isolatedContainer(store: store, directory: directory)
     let delegate = VoiceInputApplicationDelegate()
     app.delegate = delegate
     delegate.installCleanupOperation {
@@ -59,6 +50,19 @@ enum LaunchSmoke: String {
     }
     withExtendedLifetime((delegate, observer)) { app.run() }
     exit(1)
+  }
+
+  @MainActor
+  static func isolatedContainer(store: SQLitePersistenceStore, directory: URL) -> AppContainer {
+    let persistence = PersistenceBackends(
+      localPersistenceStatus: .ready, diagnosticRepository: store, historyRepository: store,
+      runHistoryBrowser: store, runReceiptRepository: store, settingsStore: store,
+      clipboardVault: store,
+      recordGraphPersistenceStore: store, residuePurger: nil,
+      temporaryFileCleanupService: RillTemporaryFileCleanupService(
+        janitor: RillTemporaryFileJanitor(temporaryDirectory: directory)),
+      failedAudioRecoveryStore: nil, corpusRecordingArchiveStore: nil, startupDiagnostic: nil)
+    return AppBootstrap.makeContainer(persistence: persistence, isolated: true)
   }
 
   private func fail(_ reason: String) -> Never {

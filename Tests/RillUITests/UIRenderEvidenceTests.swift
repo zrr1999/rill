@@ -34,6 +34,22 @@ final class UIRenderEvidenceTests: XCTestCase {
     }
   }
 
+  func testRenderLocalStorageWaiting() async throws {
+    guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
+      throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")
+    }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for language in AppLanguage.allCases {
+      for dark in [false, true] {
+        try await render(
+          LocalStorageWaitingView(language: language), size: NSSize(width: 560, height: 320),
+          dark: dark, language: language,
+          to: output.appendingPathComponent("waiting-\(language.rawValue)-\(dark ? "dark" : "light").png"))
+      }
+    }
+  }
+
   func testRenderStartupCloudConfirmation() async throws {
     guard let directory = ProcessInfo.processInfo.environment["RILL_UI_SNAPSHOT_DIR"] else {
       throw XCTSkip("Set RILL_UI_SNAPSHOT_DIR to export native render evidence.")

@@ -61,6 +61,8 @@ flowchart LR
 Evidence for each edge lives in the source linked from the paths below; the usual
 assembly root is [AppBootstrap.swift](../Sources/RillApp/AppBootstrap.swift).
 
+A temporary Keychain error at launch postpones construction of the app container. The waiting window and menu are independent of storage. Unlock, wake and activation events request another open, with a timer covering missed events. Only a successful key check and normal storage validation can open saved data. No capture or editing starts while waiting. Other storage failures still open an explicitly session-only workspace.
+
 ## End-to-end paths
 
 These four paths are the former code-map flows, kept as navigation and review
