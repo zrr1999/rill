@@ -76,6 +76,9 @@ Automation and the headless Rime probe do not establish physical input quality. 
   Chinese and English candidates for the same input and preserve word casing.
 - Same-app field changes, mouse cursor moves, app/source switches while composing,
   and no late commit to a newly focused client.
+- With no candidates, direct input skips caret and pointer queries. The first
+  empty result closes a visible panel and clears its cached position. Repeated
+  empty results leave the hidden panel alone.
 - Light/dark appearance, long candidates, display edges and multiple displays.
   Candidate placement follows the caret's display, including displays above or
   left of the primary screen. The IMK line-height query uses an offset relative

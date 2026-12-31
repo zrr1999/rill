@@ -4,6 +4,47 @@ import Testing
 @testable import RillInputMethodKit
 
 struct CandidateWindowPlacementTests {
+  private final class CountingPanel: NSPanel {
+    var dismissals = 0
+
+    override func orderOut(_ sender: Any?) {
+      dismissals += 1
+      super.orderOut(sender)
+    }
+  }
+
+  @Test @MainActor func emptyCandidatesDismissOnceWithoutQueryingTheClient() throws {
+    _ = NSApplication.shared
+    let panel = CountingPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    let window = CandidateWindow(panel: panel)
+    defer { window.hide() }
+    let empty = RimeSession.Snapshot(preedit: "", caretUTF16: 0, candidates: [], selected: 0)
+    let composing = RimeSession.Snapshot(
+      preedit: "ni", caretUTF16: 2, candidates: [.init(text: "你", comment: "")], selected: 0)
+    let screen = try #require(NSScreen.main)
+    let caret = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 0, height: 22)
+    var queries = 0
+    func readCaret() -> NSRect {
+      queries += 1
+      return caret
+    }
+
+    window.show(empty, at: readCaret())
+    #expect(panel.dismissals == 0)
+    window.show(composing, at: readCaret())
+    #expect(panel.isVisible)
+    window.show(empty, at: readCaret())
+    window.show(empty, at: readCaret())
+    #expect(!panel.isVisible)
+    #expect(panel.dismissals == 1)
+    #expect(queries == 1)
+    window.show(composing, at: .zero)
+    #expect(!panel.isVisible)
+    window.show(composing, at: caret)
+    #expect(panel.isVisible)
+  }
+
   private let builtIn = CandidateWindowPlacement.Screen(
     frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
     visibleFrame: CGRect(x: 0, y: 92, width: 1512, height: 857))

@@ -7,10 +7,12 @@ final class CandidateWindow {
   private var placement = CandidateWindowPlacement()
   var selected: ((Int) -> Void)?
 
-  init() {
-    panel = NSPanel(
+  init(
+    panel: NSPanel = NSPanel(
       contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
       defer: false)
+  ) {
+    self.panel = panel
     panel.level = .popUpMenu
     panel.hasShadow = true
     panel.isOpaque = false
@@ -21,21 +23,23 @@ final class CandidateWindow {
   }
 
   func show(
-    _ snapshot: RimeSession.Snapshot, at caret: NSRect,
+    _ snapshot: RimeSession.Snapshot, at caret: @autoclosure () -> NSRect,
     fallbackCaret: (() -> NSRect)? = nil,
-    pointerLocation: CGPoint? = nil,
+    pointerLocation: @autoclosure () -> CGPoint? = nil,
     appearance: InputMethodAppearance = .defaults
   ) {
     guard !snapshot.candidates.isEmpty else {
       hide()
       return
     }
+    // Querying the input client can block. Direct input needs no window geometry.
+    let position = caret()
     let screens = NSScreen.screens.map {
       CandidateWindowPlacement.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame)
     }
     guard
       let anchor = placement.resolve(
-        caret, screens: screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation)
+        position, screens: screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation())
     else {
       hide()
       return
@@ -114,7 +118,7 @@ final class CandidateWindow {
   }
 
   func hide() {
-    panel.orderOut(nil)
+    if panel.isVisible { panel.orderOut(nil) }
     placement.reset()
   }
   @objc private func choose(_ sender: NSButton) { selected?(sender.tag) }

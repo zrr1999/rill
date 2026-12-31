@@ -124,11 +124,8 @@ public final class RillInputController: IMKInputController {
       candidates.hide()
       return
     }
-    var caret = NSRect.zero
-    // IMK attributes use an inline-session offset, not a document offset.
-    _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
     candidates.show(
-      snapshot, at: caret,
+      snapshot, at: caretRect(in: client),
       fallbackCaret: {
         let marked = client.markedRange()
         let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
@@ -136,6 +133,13 @@ public final class RillInputController: IMKInputController {
         return client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
       }, pointerLocation: NSEvent.mouseLocation,
       appearance: InputMethodAppearanceObserver.shared.appearance)
+  }
+
+  private func caretRect(in client: any IMKTextInput) -> NSRect {
+    var caret = NSRect.zero
+    // IMK uses an offset relative to the inline session.
+    _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
+    return caret
   }
 }
 
