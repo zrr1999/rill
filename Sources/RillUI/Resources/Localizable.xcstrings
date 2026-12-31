@@ -9048,6 +9048,23 @@
         }
       }
     },
+    "inputMethod.changes.directInput": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduces typing delays when there are no candidates to display."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少没有候选词时的输入延迟。"
+          }
+        }
+      }
+    },
     "inputMethod.changes.engine": {
       "extractionState": "manual",
       "localizations": {
