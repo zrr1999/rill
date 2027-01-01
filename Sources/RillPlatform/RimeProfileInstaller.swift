@@ -109,7 +109,6 @@ public struct RimeProfileInstaller: Sendable {
       throw RimeProfileImportError.helperMissing
     }
     let schemaID = source == nil ? "rill_pinyin" : "wanxiang"
-    let dictionaryID = source == nil ? "pinyin_simp" : "wanxiang"
     guard files.fileExists(atPath: profile.appendingPathComponent("\(schemaID).schema.yaml").path),
       source == nil
         || files.fileExists(atPath: profile.appendingPathComponent("wanxiang.userdb").path)
@@ -160,7 +159,7 @@ public struct RimeProfileInstaller: Sendable {
       files.fileExists(
         atPath: staging.appendingPathComponent("build/\(schemaID).schema.yaml").path),
       files.fileExists(
-        atPath: staging.appendingPathComponent("build/\(dictionaryID).table.bin").path),
+        atPath: staging.appendingPathComponent("build/\(schemaID).table.bin").path),
       before == (try Self.fingerprints(profile, excluding: excluded)),
       before.filter({ $0.key.contains(".userdb/") })
         == (try Self.fingerprints(staging, excluding: excluded)).filter({

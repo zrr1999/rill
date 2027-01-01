@@ -1,7 +1,7 @@
 schema:
   schema_id: rill_pinyin
-  name: Rill 轻量拼音
-  version: '1'
+  name: Rill 拼音
+  version: '2'
 switches:
   - name: ascii_mode
     reset: 0
@@ -9,19 +9,44 @@ switches:
 engine:
   processors: [ascii_composer, key_binder, speller, punctuator, selector, navigator, express_editor]
   segmentors: [ascii_segmentor, abc_segmentor, punct_segmentor, fallback_segmentor]
-  translators: [punct_translator, script_translator]
+  translators: [punct_translator, script_translator, table_translator@custom_phrase]
+  filters: [uniquifier]
 speller:
   alphabet: abcdefghijklmnopqrstuvwxyz
   delimiter: " '"
   algebra:
     - derive/^([nl])ue$/$1ve/
     - derive/^([jqxy])u/$1v/
+    - abbrev/^([zcs]h).+$/$1/
+    - abbrev/^([bpmfdtnlgkhjqxzcsryw]).+$/$1/
+    - derive/ing$/ign/
+    - derive/ong$/ogn/
+    - derive/ang$/agn/
+    - derive/eng$/egn/
+    - derive/ian$/ain/
+    - derive/iao$/ioa/
+    - derive/uan$/aun/
+    - derive/iang$/inag/
+    - derive/uang$/unag/
+grammar:
+  language: zh-hans-t-essay-bgw
 translator:
-  dictionary: pinyin_simp
+  dictionary: rill_pinyin
+  user_dict: pinyin_simp
+  contextual_suggestions: true
+  max_homophones: 7
+  max_homographs: 7
   enable_user_dict: true
   preedit_format:
     - xform/([nl])v/$1ü/
     - xform/([jqxy])v/$1u/
+custom_phrase:
+  dictionary: ""
+  user_dict: custom_phrase
+  db_class: stabledb
+  enable_completion: false
+  enable_sentence: false
+  initial_quality: 99
 menu:
   page_size: 6
 key_binder:

@@ -9116,6 +9116,23 @@
         }
       }
     },
+    "inputMethod.changes.pinyin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New installations use Rill Pinyin with the Octagram language model. Updates preserve your current input scheme and vocabulary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新安装默认使用 Rill 拼音和八股文语言模型。更新保留现有输入方案和词库。"
+          }
+        }
+      }
+    },
     "inputMethod.changes.typingLatency": {
       "extractionState": "manual",
       "localizations": {
@@ -9224,13 +9241,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Includes a compact Pinyin dictionary and keeps its own settings and vocabulary. Squirrel can keep running during installation or repair."
+            "value": "Includes Rill Pinyin and the Octagram language model. Settings and personal vocabulary are stored separately. Squirrel can keep running during installation or repair."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自带轻量全拼词库，独立保存配置与个人词库。普通安装和修复无需退出鼠须管。"
+            "value": "自带 Rill 拼音和八股文语言模型，独立保存配置与个人词库。普通安装和修复无需退出鼠须管。"
           }
         }
       }

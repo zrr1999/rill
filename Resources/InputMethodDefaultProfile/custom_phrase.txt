@@ -1,0 +1,3 @@
+# Rime table
+# coding: utf-8
+# Enter a phrase, its code and its weight in tab-separated columns.
