@@ -177,6 +177,9 @@ struct InputMethodInstallationTests {
   }
 
   @Test func updateNotesOnlyIncludeChangesSinceTheInstalledBuild() {
+    let typing = L10n.inputMethodChanges(from: 9, through: 10, language: .simplifiedChinese)
+    #expect(typing.count == 1)
+    #expect(typing.first?.contains("切换输入框") == true)
     let directInput = L10n.inputMethodChanges(from: 8, through: 9, language: .simplifiedChinese)
     #expect(directInput.count == 1)
     #expect(directInput.first?.contains("候选词") == true)

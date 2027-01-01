@@ -18,7 +18,7 @@ public enum RimeProfileProbe {
     let engine = try RimeEngine(library: library, directory: directory)
     defer { engine.shutdown() }
     return inputs.map { input in
-      let session = RimeSession()
+      let session = RimeSession(engine: engine)
       for key in input.unicodeScalars {
         let code: UInt32 =
           switch key {

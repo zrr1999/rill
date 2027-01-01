@@ -1,9 +1,9 @@
 import CoreGraphics
 
 struct CandidateWindowPlacement {
-  struct Screen {
-    let frame: CGRect
-    let visibleFrame: CGRect
+  protocol Screen {
+    var frame: CGRect { get }
+    var visibleFrame: CGRect { get }
   }
 
   struct Anchor {
@@ -24,8 +24,8 @@ struct CandidateWindowPlacement {
   private var lastCaret: CGRect?
 
   mutating func resolve(
-    _ caret: CGRect, screens: [Screen], fallbackCaret: (() -> CGRect)? = nil,
-    pointerLocation: CGPoint? = nil
+    _ caret: CGRect, screens: [some Screen], fallbackCaret: (() -> CGRect)? = nil,
+    pointerLocation: @autoclosure () -> CGPoint? = nil
   ) -> Anchor? {
     if let anchor = Self.anchor(for: caret, screens: screens)
       ?? fallbackCaret.flatMap({ Self.anchor(for: $0(), screens: screens) })
@@ -36,8 +36,8 @@ struct CandidateWindowPlacement {
     if let lastCaret, let anchor = Self.anchor(for: lastCaret, screens: screens) {
       return anchor
     }
-    guard let pointerLocation else { return nil }
-    let pointer = CGRect(origin: pointerLocation, size: .zero)
+    guard let location = pointerLocation() else { return nil }
+    let pointer = CGRect(origin: location, size: .zero)
     guard let anchor = Self.anchor(for: pointer, screens: screens) else { return nil }
     lastCaret = anchor.caret
     return anchor
@@ -45,7 +45,7 @@ struct CandidateWindowPlacement {
 
   mutating func reset() { lastCaret = nil }
 
-  private static func anchor(for caret: CGRect, screens: [Screen]) -> Anchor? {
+  private static func anchor(for caret: CGRect, screens: [some Screen]) -> Anchor? {
     guard caret.origin.x.isFinite, caret.origin.y.isFinite,
       caret.size.width.isFinite, caret.size.height.isFinite,
       caret.size.width >= 0, caret.size.height >= 0, caret != .zero,
@@ -53,6 +53,7 @@ struct CandidateWindowPlacement {
         $0.frame.contains(CGPoint(x: caret.midX, y: caret.midY))
       })
     else { return nil }
+    // Reading visibleFrame can synchronously query WindowServer for the current space.
     return Anchor(caret: caret, visibleFrame: screen.visibleFrame)
   }
 }

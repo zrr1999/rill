@@ -22,12 +22,12 @@ public final class RillInputController: IMKInputController {
   }
 
   private func activate(_ sender: Any!) {
-    guard Self.engine != nil else { return }
+    guard let engine = Self.engine else { return }
     candidates.hide()
     if let session { rill_rime_clear(session.id) }
     composition.reset()
     inputClient = sender as? any IMKTextInput
-    session = RimeSession()
+    session = RimeSession(engine: engine)
     InputMethodAppearanceObserver.shared.reload()
     candidates.selected = { [weak self] index in
       guard let self, let session = self.session, let client = self.inputClient else { return }
@@ -157,7 +157,7 @@ public final class InputMethodLearningClient {
       case .policy(let policy): self.policy = policy
       case .quitIfIdle(let expires):
         // Never defer a quit request across a composition or an unavailable host.
-        guard expires > Date(), RimeEngine.activeSessions == 0, Self.isSwitchedAway else { return }
+        guard expires > Date(), RillInputController.engine?.activeSessions == 0, Self.isSwitchedAway else { return }
         NSApplication.shared.terminate(nil)
       case .hello, .commit: break
       }

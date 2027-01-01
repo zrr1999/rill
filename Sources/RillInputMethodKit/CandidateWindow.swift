@@ -1,6 +1,8 @@
 import AppKit
 import RillInputMethodContracts
 
+extension NSScreen: CandidateWindowPlacement.Screen {}
+
 @MainActor
 final class CandidateWindow {
   private let panel: NSPanel
@@ -34,37 +36,71 @@ final class CandidateWindow {
     }
     // Querying the input client can block. Direct input needs no window geometry.
     let position = caret()
-    let screens = NSScreen.screens.map {
-      CandidateWindowPlacement.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame)
-    }
     guard
       let anchor = placement.resolve(
-        position, screens: screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation())
+        position, screens: NSScreen.screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation())
     else {
       hide()
       return
     }
     let visible = anchor.visibleFrame
-    let content = OpaqueCandidateSurface()
+    let fittingSize = updateRows(snapshot, appearance: appearance, in: visible)
+    let size = NSSize(width: fittingSize.width, height: min(fittingSize.height, visible.height - 16))
+    let scrolls = fittingSize.height > size.height
+    // Keep the existing rows and constraints while the presentation mode is unchanged.
+    let isScrolling = stack.enclosingScrollView != nil
+    if stack.superview == nil || isScrolling != scrolls {
+      install(size: size, scrolls: scrolls)
+    }
+    if scrolls { stack.setFrameSize(fittingSize) }
+    let frame = anchor.frame(for: size)
+    if panel.frame != frame { panel.setFrame(frame, display: true) }
+    if scrolls {
+      panel.contentView?.layoutSubtreeIfNeeded()
+      stack.layoutSubtreeIfNeeded()
+      if let selected = stack.selectedButton ?? stack.arrangedSubviews.first {
+        selected.scrollToVisible(selected.bounds)
+      }
+    }
+    if !panel.isVisible { panel.orderFrontRegardless() }
+  }
+
+  private lazy var stack: CandidateStackView = {
     let stack = CandidateStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 2
     stack.edgeInsets = NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 9)
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    return stack
+  }()
+
+  private func updateRows(
+    _ snapshot: RimeSession.Snapshot, appearance: InputMethodAppearance, in visible: NSRect
+  ) -> NSSize {
     let font =
       appearance.fontName.flatMap { NSFont(name: $0, size: appearance.fontSize) }
       ?? .systemFont(ofSize: appearance.fontSize)
     var preferredWidth: CGFloat = 120
+    let rows = stack.arrangedSubviews
+    for extra in rows.dropFirst(snapshot.candidates.count) { extra.removeFromSuperview() }
+    stack.selectedButton = nil
     for (index, candidate) in snapshot.candidates.enumerated() {
-      let button = NSButton(
-        title: appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment), target: self,
-        action: #selector(choose(_:)))
-      button.tag = index
-      button.isBordered = false
-      button.alignment = .left
+      let button: NSButton
+      if index < rows.count, let row = rows[index] as? NSButton {
+        button = row
+      } else {
+        button = NSButton(title: "", target: self, action: #selector(choose(_:)))
+        button.tag = index
+        button.isBordered = false
+        button.alignment = .left
+        button.cell?.lineBreakMode = .byTruncatingTail
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(button)
+        button.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -18).isActive = true
+      }
+      button.title = appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment)
       button.font = font
-      button.cell?.lineBreakMode = .byTruncatingTail
-      button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       let isSelected = index == snapshot.selected
       if isSelected { stack.selectedButton = button }
       button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
@@ -74,24 +110,22 @@ final class CandidateWindow {
       button.setAccessibilitySelected(isSelected)
       button.toolTip = candidate.text
       preferredWidth = max(preferredWidth, button.intrinsicContentSize.width + 18)
-      stack.addArrangedSubview(button)
-      button.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -18).isActive = true
     }
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    let width = stack.widthAnchor.constraint(equalToConstant: min(preferredWidth, 560, visible.width - 16))
-    width.isActive = true
-    let fittingSize = stack.fittingSize
-    let size = NSSize(width: fittingSize.width, height: min(fittingSize.height, visible.height - 16))
+    stack.needsDisplay = true
+    return NSSize(width: min(preferredWidth, 560, visible.width - 16), height: stack.fittingSize.height)
+  }
+
+  private func install(size: NSSize, scrolls: Bool) {
+    stack.removeFromSuperview()
+    let content = OpaqueCandidateSurface()
     let body: NSView
-    if fittingSize.height > size.height {
+    if scrolls {
       let scroll = NSScrollView(frame: NSRect(origin: .zero, size: size))
       scroll.drawsBackground = false
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
       scroll.scrollerStyle = .overlay
-      stack.frame = NSRect(origin: .zero, size: fittingSize)
       scroll.documentView = stack
-      width.isActive = false
       stack.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
       body = scroll
     } else {
@@ -106,15 +140,6 @@ final class CandidateWindow {
       body.trailingAnchor.constraint(equalTo: content.trailingAnchor),
     ])
     panel.contentView = content
-    panel.setFrame(anchor.frame(for: size), display: true)
-    if body is NSScrollView {
-      content.layoutSubtreeIfNeeded()
-      stack.layoutSubtreeIfNeeded()
-      if let selected = stack.selectedButton ?? stack.arrangedSubviews.first {
-        selected.scrollToVisible(selected.bounds)
-      }
-    }
-    panel.orderFrontRegardless()
   }
 
   func hide() {

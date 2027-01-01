@@ -6,11 +6,63 @@ import Testing
 struct CandidateWindowPlacementTests {
   private final class CountingPanel: NSPanel {
     var dismissals = 0
+    var presentations = 0
+    var frameUpdates = 0
+
+    override func orderFrontRegardless() {
+      presentations += 1
+      super.orderFrontRegardless()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+      frameUpdates += 1
+      super.setFrame(frameRect, display: flag)
+    }
 
     override func orderOut(_ sender: Any?) {
       dismissals += 1
       super.orderOut(sender)
     }
+  }
+
+  @Test @MainActor func composingUpdatesRowsWithoutReorderingOrMovingAStationaryPanel() throws {
+    _ = NSApplication.shared
+    let panel = CountingPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    let window = CandidateWindow(panel: panel)
+    defer { window.hide() }
+    let screen = try #require(NSScreen.main)
+    let caret = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 0, height: 22)
+    func choices(_ words: [String], selected: Int) -> RimeSession.Snapshot {
+      .init(
+        preedit: "ni", caretUTF16: 2,
+        candidates: words.map { .init(text: $0, comment: "") }, selected: selected)
+    }
+    window.show(choices(["你", "呢"], selected: 0), at: caret)
+    let stack = try #require(panel.contentView?.subviews.first as? NSStackView)
+    let row = try #require(stack.arrangedSubviews.first as? NSButton)
+    let frameUpdates = panel.frameUpdates
+    let frame = panel.frame
+    window.show(choices(["尼", "你"], selected: 1), at: caret)
+    #expect(panel.presentations == 1)
+    #expect(panel.frameUpdates == frameUpdates)
+    #expect(panel.contentView?.subviews.first === stack)
+    #expect(stack.arrangedSubviews.first === row)
+    #expect(row.title == "1  尼")
+    #expect(row.toolTip == "尼")
+    #expect(row.accessibilityLabel() == "1  尼")
+    #expect(!row.isAccessibilitySelected())
+    #expect(stack.arrangedSubviews.last?.isAccessibilitySelected() == true)
+
+    window.show(choices(["输入法候选窗口"], selected: 0), at: caret.offsetBy(dx: 14, dy: 0))
+    #expect(panel.frame.minX == frame.minX + 14)
+    #expect(panel.frame.width > frame.width)
+    #expect(panel.frame.height < frame.height)
+    #expect(panel.presentations == 1)
+    window.hide()
+    window.show(choices(["你", "呢"], selected: 0), at: caret)
+    #expect(panel.presentations == 2)
+    #expect(panel.frame == frame)
   }
 
   @Test @MainActor func emptyCandidatesDismissOnceWithoutQueryingTheClient() throws {
@@ -45,10 +97,14 @@ struct CandidateWindowPlacementTests {
     #expect(panel.isVisible)
   }
 
-  private let builtIn = CandidateWindowPlacement.Screen(
+  private struct Screen: CandidateWindowPlacement.Screen {
+    let frame: CGRect
+    let visibleFrame: CGRect
+  }
+  private let builtIn = Screen(
     frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
     visibleFrame: CGRect(x: 0, y: 92, width: 1512, height: 857))
-  private let external = CandidateWindowPlacement.Screen(
+  private let external = Screen(
     frame: CGRect(x: -157, y: 982, width: 1920, height: 1080),
     visibleFrame: CGRect(x: -157, y: 982, width: 1920, height: 1080))
 
@@ -103,6 +159,25 @@ struct CandidateWindowPlacementTests {
       #expect(screen.visibleFrame.contains(panel.frame))
       candidates.hide()
     }
+  }
+
+  @Test func aKnownCaretOnlyQueriesTheContainingDisplaysVisibleFrame() {
+    struct Display: CandidateWindowPlacement.Screen {
+      let frame: CGRect
+      var visibleFrame: CGRect {
+        #expect(frame.contains(CGPoint(x: 600, y: 1300)))
+        return frame
+      }
+    }
+    func pointer() -> CGPoint {
+      Issue.record("A valid or cached caret needs no pointer lookup")
+      return .zero
+    }
+    var placement = CandidateWindowPlacement()
+    let screens = [Display(frame: builtIn.frame), Display(frame: external.frame)]
+    let caret = CGRect(x: 600, y: 1300, width: 0, height: 22)
+    #expect(placement.resolve(caret, screens: screens, pointerLocation: pointer())?.visibleFrame == external.frame)
+    #expect(placement.resolve(.zero, screens: screens, pointerLocation: pointer())?.caret == caret)
   }
 
   @Test func pointOnlyCaretKeepsCandidatesOnItsDisplay() throws {
@@ -222,7 +297,7 @@ struct CandidateWindowPlacementTests {
   }
 
   @Test func placementHandlesNegativeDisplayCoordinatesAndEdges() throws {
-    let screen = CandidateWindowPlacement.Screen(
+    let screen = Screen(
       frame: CGRect(x: -1920, y: -300, width: 1920, height: 1080),
       visibleFrame: CGRect(x: -1920, y: -270, width: 1920, height: 1020))
     let size = CGSize(width: 500, height: 220)
