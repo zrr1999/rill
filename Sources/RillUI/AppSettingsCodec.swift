@@ -57,7 +57,6 @@ enum AppSettingsCodec {
     .legacyClipboardHistoryRetentionPeriod,
     .runHistoryRetentionPeriod,
     .failedAudioRecoveryEnabled,
-    .corpusRecordingArchiveEnabled,
     .longRecordingModeEnabled,
     .recordingDurationLimit,
   ]

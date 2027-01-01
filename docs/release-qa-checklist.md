@@ -207,10 +207,9 @@ Use only consented speech and a provider approved for that material.
       full recording is recognized without duplicated or missing text. Verify
       one more short utterance after cancelling during a long recording.
       No cancelled text should appear in either result.
-- [ ] Pair the same authorized recordings in both [ASR replay modes](asr-evaluation.md#长录音停顿分段对照).
-      Review errors at each boundary and compare worker latency separately
-      from physical Fn release through save and paste. Record model, hardware,
-      workflow, results and any remaining gaps without attaching private audio.
+      Review errors and worker latency separately from physical Fn release
+      through save and paste. Record model, hardware, workflow, results and
+      any remaining gaps without attaching private audio.
 
 ## Manual screenshots
 

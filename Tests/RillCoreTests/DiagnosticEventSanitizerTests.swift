@@ -31,7 +31,6 @@ final class DiagnosticEventSanitizerTests: XCTestCase {
 
   func testPerformanceCoordinatesSurviveWithoutOpeningFreeTextFields() {
     for code in [
-      "benchmark-recording.preserved", "benchmark-recording.preserve-failed",
       "audio-processing.capture-timing", "session.process.timing",
       "clipboard.inject.paste.posted",
     ] {
@@ -441,6 +440,9 @@ final class DiagnosticEventSanitizerTests: XCTestCase {
     }
 
     for retiredEvent in [
+      "benchmark-recording.preserve-failed",
+      "benchmark-recording.preserved",
+      "benchmark-recording.storage-unavailable",
       "provider.whisperkit.available",
       "provider.whisperkit.preload.failed",
       "provider.whisperkit.trust-material-unavailable",

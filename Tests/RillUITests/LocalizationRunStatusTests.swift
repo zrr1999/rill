@@ -37,10 +37,6 @@ final class LocalizationRunStatusTests: XCTestCase {
       L10n.runText(.wakeDictationDraftName, language: .simplifiedChinese),
       "唤醒听写"
     )
-    XCTAssertEqual(
-      L10n.runText(.corpusClearFailed, language: .english),
-      "Encrypted corpus recordings could not be cleared."
-    )
   }
 
   func testRunStatusFormatVariants() {

@@ -10,7 +10,6 @@ Python environment; it neither loads models nor calls providers. The commands be
 
 | Suite | Corpus | Quality rule | Execution |
 | --- | --- | --- | --- |
-| `asr` | Authorized local recordings; `ASR/collection-plan.json` is an unfilled collection plan | CER/WER, critical content, silence hallucination, paired noninferiority | Local replay and comparison |
 | `text-rewrite` | `TextRewrite/cases.json` | All expected-content matches; ignores punctuation and whitespace, preserves case; protected literals match exactly | Explicit provider calls, three repetitions |
 | `text-rewrite --long-form` | `TextRewrite/long-form.json` | Report protected literals, meaning cues, filler removal and paragraph breaks separately | Explicit provider calls, three repetitions |
 | `vocabulary-correction` | `VocabularyCorrection/cases.json` | Report exact matches after trimming surrounding whitespace, preservation mismatches and fallbacks | Explicit DeepSeek calls, three repetitions |
@@ -115,16 +114,3 @@ a report-only quality result; inspect the report's `decision`, not just the job 
 CE uploads only the content-free `summaries/*-report.json` files, including partial
 summaries after a runner failure when observations exist. Raw provider outputs are
 not uploaded. Each artifact retains its source revision and expires after 30 days.
-
-## ASR and experiment admission
-
-ASR remains local: the repository contains collection slots, not an authorized,
-annotated audio dataset. [ASR evaluation and replay](../docs/asr-evaluation.md)
-documents corpus export, Release receipts, cache conditions and timing boundaries.
-
-Use `uv run --locked --project tools rill-eval-quality asr` and `mise exec -- uv run --locked --project tools rill-bench-asr --target METRIC` on the
-same raw runs. Quality needs human references, not memory measurements; performance
-needs comparable valid work and its target metric, not human references. Both can
-report small or synthetic experiments. `uv run --locked --project tools rill-accept-asr --goal quality|performance`
-separately applies the microphone corpus, repetition, quality and performance
-admission policy. A pass is not native macOS or release acceptance.

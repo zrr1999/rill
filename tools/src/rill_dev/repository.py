@@ -6,7 +6,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = next(
+    (
+        parent
+        for parent in Path(__file__).resolve().parents
+        if (parent / "Package.swift").is_file() and (parent / "scripts/build_driver.py").is_file()
+    ),
+    Path(__file__).resolve().parents[3],
+)
 
 
 def _metadata(root: Path, *arguments: str) -> dict[str, Any]:

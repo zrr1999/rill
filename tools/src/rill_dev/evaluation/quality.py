@@ -1,4 +1,4 @@
-"""Run one explicit quality evaluation; ASR compares local runs, LLM suites call real providers."""
+"""Run one explicit LLM quality evaluation against configured providers."""
 
 import argparse
 import hashlib
@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TypedDict
 
 from rill_dev import repository
-from rill_dev.evaluation import asr_quality
 from rill_dev.evaluation import run_data as runs
 
 ROOT = repository.ROOT
@@ -437,10 +436,8 @@ def run_llm(suite, output, *, long_form=False):
 
 def main(arguments=None):
     arguments = sys.argv[1:] if arguments is None else arguments
-    if arguments and arguments[0] == "asr":
-        return asr_quality.main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["asr", *SUITES])
+    parser.add_argument("suite", choices=list(SUITES))
     parser.add_argument(
         "--long-form", action="store_true", help="Use the fixed long dictations for text-rewrite"
     )

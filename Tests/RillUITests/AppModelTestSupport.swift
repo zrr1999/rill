@@ -673,11 +673,6 @@ func makeHarness(
   refreshFailedAudioRecoveryAction: @escaping @Sendable (Bool) async throws -> Void = { _ in },
   loadFailedAudioRecoveryReceiptsAction:
     @escaping @Sendable () async throws -> [FailedAudioRecoveryReceipt] = { [] },
-  clearCorpusRecordingArchiveAction: @escaping @Sendable () async throws -> Void = {},
-  refreshCorpusRecordingArchiveAction:
-    @escaping @Sendable (Bool) async throws -> Void = { _ in },
-  corpusArchiveReader: (any CorpusRecordingArchiveReading)? = nil,
-  corpusExporter: (any CorpusExporting)? = nil,
   authorizeWorkflowRunAction:
     @escaping @Sendable (
       WorkflowDefinition
@@ -788,10 +783,6 @@ func makeHarness(
     clearFailedAudioRecoveryAction: clearFailedAudioRecoveryAction,
     refreshFailedAudioRecoveryAction: refreshFailedAudioRecoveryAction,
     loadFailedAudioRecoveryReceiptsAction: loadFailedAudioRecoveryReceiptsAction,
-    clearCorpusRecordingArchiveAction: clearCorpusRecordingArchiveAction,
-    refreshCorpusRecordingArchiveAction: refreshCorpusRecordingArchiveAction,
-    corpusArchiveReader: corpusArchiveReader,
-    corpusExporter: corpusExporter,
     authorizeWorkflowRunAction: authorizeWorkflowRunAction,
     explainResolvedWorkflowAction: explainResolvedWorkflowAction,
     writeClipboardTextAction: writeClipboardTextAction,

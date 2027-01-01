@@ -1066,26 +1066,17 @@ private enum AppContainerFactory {
         }
       )
     }
-    let corpusRecordingArchiveController =
-      core.persistence.corpusRecordingArchiveStore.map { store in
-        CorpusRecordingArchiveController(
-          store: store,
-          diagnostics: core.diagnostics
-        )
-      }
     let queue = CapturedAudioProcessingQueue(
       sessionCoordinator: coordinator,
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
       failedAudioRecoveryController: failedAudioRecoveryController,
-      corpusRecordingArchiveController: corpusRecordingArchiveController,
       rejectedCapturedAudioRemoval: { _ = try $0.removeManagedTemporaryFile() }
     )
     let assistantQueue = CapturedAudioProcessingQueue(
       sessionCoordinator: assistantCoordinator,
       eventBus: core.eventBus,
       diagnostics: core.diagnostics,
-      corpusRecordingArchiveController: corpusRecordingArchiveController,
       lane: .assistant,
       publishesSnapshots: false,
       rejectedCapturedAudioRemoval: { _ = try $0.removeManagedTemporaryFile() }
@@ -1217,7 +1208,6 @@ private enum AppContainerFactory {
       wakeWordCoordinator: wakeWordCoordinator,
       cursorTextPreviewLifecycleCoordinator: cursorTextPreviewLifecycleCoordinator,
       failedAudioRecoveryController: failedAudioRecoveryController,
-      corpusRecordingArchiveController: corpusRecordingArchiveController,
       privacyRunGate: preparedPrivacyRunGate,
       authorizeWorkflowRunAction: authorizeWorkflowRunAction,
       workflowSelectionBridge: bridge,
@@ -1502,37 +1492,6 @@ private enum AppContainerFactory {
               )
             )
           }
-        },
-        {
-          let isEnabled: Bool
-          do {
-            isEnabled =
-              try await core.persistence.settingsStore?.string(
-                forKey: .corpusRecordingArchiveEnabled
-              ) == "true"
-          } catch {
-            // Retention is opt-in. A setting that cannot be read must not start
-            // preserving new recordings, but existing encrypted artifacts stay
-            // untouched until the user explicitly clears them.
-            isEnabled = false
-          }
-          guard !Task.isCancelled else { return }
-          guard let controller = runtime.corpusRecordingArchiveController else {
-            if isEnabled {
-              await diagnostics.record(
-                DiagnosticEvent(
-                  subsystem: .platform,
-                  level: .error,
-                  event: .corpusRecordingStorageUnavailable,
-                  message:
-                    "Corpus recording retention is enabled, but protected storage is unavailable.",
-                  metadata: ["runtime": "disabled"]
-                )
-              )
-            }
-            return
-          }
-          await controller.refresh(isEnabled: isEnabled)
         },
         {
           if let startupDiagnostic = core.persistence.startupDiagnostic {
@@ -2048,20 +2007,6 @@ private enum AppModelFactory {
         }
         return try await controller.currentReceipts()
       },
-      clearCorpusRecordingArchiveAction: {
-        guard let controller = runtime.corpusRecordingArchiveController else {
-          throw CorpusRecordingArchiveError.storageUnavailable
-        }
-        try await controller.deleteAll()
-      },
-      refreshCorpusRecordingArchiveAction: { isEnabled in
-        guard let controller = runtime.corpusRecordingArchiveController else {
-          throw CorpusRecordingArchiveError.storageUnavailable
-        }
-        await controller.refresh(isEnabled: isEnabled)
-      },
-      corpusArchiveReader: core.persistence.corpusRecordingArchiveStore,
-      corpusExporter: core.persistence.corpusRecordingArchiveStore.map { CorpusExporter(archive: $0) },
       authorizeWorkflowRunAction: runtime.authorizeWorkflowRunAction,
       explainResolvedWorkflowAction: AppBootstrap.makeWorkflowExplanationAction(
         service: WorkflowExplainService(
@@ -2188,23 +2133,16 @@ enum AppPersistence {
       let recoveryDirectoryURL =
         try EncryptedFailedAudioRecoveryStore
         .defaultDirectoryURL(profile: profile)
-      let corpusArchiveDirectoryURL =
-        try EncryptedCorpusRecordingArchiveStore
-        .defaultDirectoryURL(profile: profile)
       let databaseRequiresExistingKey =
         try SQLitePersistenceStore
         .requiresExistingDataProtectionKey(databaseURL: databaseURL)
       let recoveryRequiresExistingKey =
         EncryptedFailedAudioRecoveryStore
         .requiresExistingDataProtectionKey(directoryURL: recoveryDirectoryURL)
-      let archiveRequiresExistingKey =
-        EncryptedCorpusRecordingArchiveStore
-        .requiresExistingDataProtectionKey(directoryURL: corpusArchiveDirectoryURL)
       let keyDecision = try LocalDataKeyResolver.resolve(
         candidates: candidates,
         databaseRequiresExistingKey: databaseRequiresExistingKey,
         recoveryRequiresExistingKey: recoveryRequiresExistingKey,
-        archiveRequiresExistingKey: archiveRequiresExistingKey,
         databaseAccepts: { key in
           try databaseAccepts(
             key: key,
@@ -2215,12 +2153,6 @@ enum AppPersistence {
           try recoveryAccepts(
             key: key,
             directoryURL: recoveryDirectoryURL
-          )
-        },
-        archiveAccepts: { key in
-          try archiveAccepts(
-            key: key,
-            directoryURL: corpusArchiveDirectoryURL
           )
         }
       )
@@ -2243,15 +2175,10 @@ enum AppPersistence {
       try revalidateCurrentBindings(
         candidate: selectedKey,
         databaseURL: databaseURL,
-        recoveryDirectoryURL: recoveryDirectoryURL,
-        corpusArchiveDirectoryURL: corpusArchiveDirectoryURL
+        recoveryDirectoryURL: recoveryDirectoryURL
       )
       let failedAudioRecoveryStore = try EncryptedFailedAudioRecoveryStore(
         directoryURL: recoveryDirectoryURL,
-        localDataProtector: localDataProtector
-      )
-      let corpusRecordingArchiveStore = try EncryptedCorpusRecordingArchiveStore(
-        directoryURL: corpusArchiveDirectoryURL,
         localDataProtector: localDataProtector
       )
       let keyFinalization = try keyStore.finalizeValidatedKey(selectedKey)
@@ -2260,8 +2187,7 @@ enum AppPersistence {
       try revalidateCurrentBindings(
         candidate: selectedKey,
         databaseURL: databaseURL,
-        recoveryDirectoryURL: recoveryDirectoryURL,
-        corpusArchiveDirectoryURL: corpusArchiveDirectoryURL
+        recoveryDirectoryURL: recoveryDirectoryURL
       )
       let localPersistenceStatus: LocalPersistenceStatus
       let keychainKeyState: String
@@ -2303,7 +2229,6 @@ enum AppPersistence {
         ),
         temporaryFileCleanupService: temporaryFileCleanupService,
         failedAudioRecoveryStore: failedAudioRecoveryStore,
-        corpusRecordingArchiveStore: corpusRecordingArchiveStore,
         startupDiagnostic: DiagnosticEvent(
           subsystem: .session,
           level: startupDiagnosticLevel,
@@ -2337,7 +2262,6 @@ enum AppPersistence {
       residuePurger: nil,
       temporaryFileCleanupService: temporaryFileCleanupService,
       failedAudioRecoveryStore: nil,
-      corpusRecordingArchiveStore: nil,
       startupDiagnostic: DiagnosticEvent(
         subsystem: .session,
         level: .warning,
@@ -2365,8 +2289,7 @@ enum AppPersistence {
   private static func revalidateCurrentBindings(
     candidate: KeychainLocalDataKeyStore.Candidate,
     databaseURL: URL,
-    recoveryDirectoryURL: URL,
-    corpusArchiveDirectoryURL: URL
+    recoveryDirectoryURL: URL
   ) throws {
     try LocalDataKeyResolver.revalidate(
       candidate: candidate,
@@ -2376,9 +2299,6 @@ enum AppPersistence {
       recoveryRequiresExistingKey:
         EncryptedFailedAudioRecoveryStore
         .requiresExistingDataProtectionKey(directoryURL: recoveryDirectoryURL),
-      archiveRequiresExistingKey:
-        EncryptedCorpusRecordingArchiveStore
-        .requiresExistingDataProtectionKey(directoryURL: corpusArchiveDirectoryURL),
       databaseAccepts: { key in
         try databaseAccepts(
           key: key,
@@ -2389,12 +2309,6 @@ enum AppPersistence {
         try recoveryAccepts(
           key: key,
           directoryURL: recoveryDirectoryURL
-        )
-      },
-      archiveAccepts: { key in
-        try archiveAccepts(
-          key: key,
-          directoryURL: corpusArchiveDirectoryURL
         )
       }
     )
@@ -2412,22 +2326,6 @@ enum AppPersistence {
           localDataProtector: protector
         ) == .boundAndValid
     } catch FailedAudioRecoveryError.invalidEntry {
-      return false
-    }
-  }
-
-  private static func archiveAccepts(
-    key: Data,
-    directoryURL: URL
-  ) throws -> Bool {
-    let protector = try AESGCMDataProtector(key: key)
-    do {
-      return try EncryptedCorpusRecordingArchiveStore
-        .probeExistingDataProtectionKey(
-          directoryURL: directoryURL,
-          localDataProtector: protector
-        ) == .boundAndValid
-    } catch CorpusRecordingArchiveError.invalidEntry {
       return false
     }
   }

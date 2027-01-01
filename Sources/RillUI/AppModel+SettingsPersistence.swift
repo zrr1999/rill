@@ -337,7 +337,6 @@ extension AppModel {
     applyStoredPrivacySettings(settings)
     applyStoredHistoryRetentionSettings(settings)
     applyStoredFailedAudioRecoverySetting(settings)
-    corpusArchive.applyStored(settings.values[.corpusRecordingArchiveEnabled], available: settings.persistentSettingsStoreWasAvailable)
     rebuildWorkflowLibrary()
     self.settings.isRestoringSettings = false
     synchronizeLocalSpeechSettingsSource()
@@ -1395,7 +1394,6 @@ extension AppModel {
     await self.settings.settingsReadTaskOwner.cancelAllAndDrain()
     await settings.waitForOpenAIVerificationTasks()
     await workflowLibrary.waitForWorkflowExplanationTasks()
-    await corpusArchive.waitForOperation()
   }
 
   public func drainPendingSettingsWritesForApplicationShutdown(

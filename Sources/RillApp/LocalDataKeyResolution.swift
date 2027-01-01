@@ -21,14 +21,11 @@ enum LocalDataKeyResolver {
     candidates: [KeychainLocalDataKeyStore.Candidate],
     databaseRequiresExistingKey: Bool,
     recoveryRequiresExistingKey: Bool,
-    archiveRequiresExistingKey: Bool = false,
     databaseAccepts: (Data) throws -> Bool,
-    recoveryAccepts: (Data) throws -> Bool,
-    archiveAccepts: (Data) throws -> Bool = { _ in true }
+    recoveryAccepts: (Data) throws -> Bool
   ) throws -> LocalDataKeyResolutionDecision {
     guard
       databaseRequiresExistingKey || recoveryRequiresExistingKey
-        || archiveRequiresExistingKey
     else {
       if let protected = candidates.first(where: { $0.source == .dataProtection }) {
         return .existing(protected)
@@ -48,11 +45,6 @@ enum LocalDataKeyResolver {
       }
       if recoveryRequiresExistingKey,
         try !recoveryAccepts(candidate.key)
-      {
-        continue
-      }
-      if archiveRequiresExistingKey,
-        try !archiveAccepts(candidate.key)
       {
         continue
       }
@@ -81,10 +73,8 @@ enum LocalDataKeyResolver {
     candidate: KeychainLocalDataKeyStore.Candidate,
     databaseRequiresExistingKey: Bool,
     recoveryRequiresExistingKey: Bool,
-    archiveRequiresExistingKey: Bool = false,
     databaseAccepts: (Data) throws -> Bool,
-    recoveryAccepts: (Data) throws -> Bool,
-    archiveAccepts: (Data) throws -> Bool = { _ in true }
+    recoveryAccepts: (Data) throws -> Bool
   ) throws {
     if databaseRequiresExistingKey,
       try !databaseAccepts(candidate.key)
@@ -93,11 +83,6 @@ enum LocalDataKeyResolver {
     }
     if recoveryRequiresExistingKey,
       try !recoveryAccepts(candidate.key)
-    {
-      throw LocalDataKeyResolutionError.noValidatedCandidate
-    }
-    if archiveRequiresExistingKey,
-      try !archiveAccepts(candidate.key)
     {
       throw LocalDataKeyResolutionError.noValidatedCandidate
     }

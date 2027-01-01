@@ -134,11 +134,6 @@ public enum L10n {
     case settingsFailedAudioRecoveryClearConfirmation
     case settingsFailedAudioRecoveryClearConfirmationDetail
     case settingsFailedAudioRecoveryDescription
-    case settingsCorpusRecordingArchive
-    case settingsCorpusRecordingArchiveClear
-    case settingsCorpusRecordingArchiveClearConfirmation
-    case settingsCorpusRecordingArchiveClearConfirmationDetail
-    case settingsCorpusRecordingArchiveDescription
     case historyFailedAudioDelete
     case historyFailedAudioDeleteConfirmation
     case historyFailedAudioDeleteConfirmationDetail

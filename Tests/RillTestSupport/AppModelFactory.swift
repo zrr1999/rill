@@ -107,14 +107,6 @@ public func makeAppModelForTesting(
     @escaping @Sendable () async throws -> [FailedAudioRecoveryReceipt] = {
       throw FailedAudioRecoveryError.storageUnavailable
     },
-  clearCorpusRecordingArchiveAction: @escaping @Sendable () async throws -> Void = {
-    throw CorpusRecordingArchiveError.storageUnavailable
-  },
-  refreshCorpusRecordingArchiveAction: @escaping @Sendable (Bool) async throws -> Void = { _ in
-    throw CorpusRecordingArchiveError.storageUnavailable
-  },
-  corpusArchiveReader: (any CorpusRecordingArchiveReading)? = nil,
-  corpusExporter: (any CorpusExporting)? = nil,
   authorizeWorkflowRunAction:
     @escaping @Sendable (
       WorkflowDefinition
@@ -201,10 +193,6 @@ public func makeAppModelForTesting(
     clearFailedAudioRecoveryAction: clearFailedAudioRecoveryAction,
     refreshFailedAudioRecoveryAction: refreshFailedAudioRecoveryAction,
     loadFailedAudioRecoveryReceiptsAction: loadFailedAudioRecoveryReceiptsAction,
-    clearCorpusRecordingArchiveAction: clearCorpusRecordingArchiveAction,
-    refreshCorpusRecordingArchiveAction: refreshCorpusRecordingArchiveAction,
-    corpusArchiveReader: corpusArchiveReader,
-    corpusExporter: corpusExporter,
     authorizeWorkflowRunAction: authorizeWorkflowRunAction,
     explainResolvedWorkflowAction: explainResolvedWorkflowAction,
     writeClipboardTextAction: writeClipboardTextAction,

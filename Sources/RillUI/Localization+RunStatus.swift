@@ -23,13 +23,6 @@ extension L10n {
 }
 
 enum RunStatusTextKey: String, CaseIterable, Sendable {
-  case corpusReadFailed
-  case corpusExportFailed
-  case corpusClearFailed
-  case corpusSettingInvalid
-  case corpusStorageUnavailable
-  case corpusEnabledStorageUnavailable
-  case corpusRetentionUpdateFailed
   case builtInWorkflowOverrideRemoveFailedFormat
   case clearRunHistoryBlockedActiveRun
   case clipboardRetentionDamaged
