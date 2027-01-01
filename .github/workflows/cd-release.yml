@@ -1,6 +1,8 @@
 name: "CD - Release"
 
 on:
+  pull_request:
+    branches: [main]
   schedule:
     - cron: "47 18 * * *"  # 02:47 Asia/Shanghai
   push:
@@ -19,10 +21,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: cd-release-${{ github.event_name }}-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: cd-release-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  pr-build:
+    name: Build and verify unsigned DMG (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install locked development tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.14"
+          cache: false
+
+      - name: Build and verify unsigned Rill.app and DMG
+        run: bash scripts/package_smoke.sh
+
   dispatch:
     name: Start tagged release on main
     if: github.repository == 'zrr1999/rill' && github.event_name == 'push' && github.event.created && !github.event.deleted
