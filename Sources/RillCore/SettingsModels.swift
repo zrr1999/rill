@@ -62,7 +62,7 @@ public enum AppSettingKey: String, Codable, Sendable, Equatable {
   case runHistoryRetentionPeriod = "history.run-retention-period"
   case localHistoryMaintenanceState = "history.local-maintenance-state"
   case failedAudioRecoveryEnabled = "audio.failed-recovery-enabled"
-  // Retired benchmark archive preference; retained as opaque stored data.
+  // Retired benchmark archive preference; cleanup-only so upgrades remove values written by older builds.
   case corpusRecordingArchiveEnabled = "audio.benchmark-archive-enabled"
   // Retired output preference; workflow companion files own output choices.
   case builtinPushToTalkOutputMode = "workflow.builtin-push-to-talk.output-mode"

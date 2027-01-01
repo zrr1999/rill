@@ -250,6 +250,20 @@ enum AppBootstrap {
     }
   }
 
+  nonisolated static func purgeRetiredCorpusRecordingArchive(
+    settingsStore: (any SettingsStore)?,
+    archiveDirectoryURL: URL?,
+    fileManager: FileManager = .default
+  ) async {
+    try? await settingsStore?.removeValue(forKey: .corpusRecordingArchiveEnabled)
+    guard let archiveDirectoryURL else { return }
+    let values = try? archiveDirectoryURL.resourceValues(forKeys: [.isSymbolicLinkKey])
+    guard values?.isSymbolicLink != true, fileManager.fileExists(atPath: archiveDirectoryURL.path) else {
+      return
+    }
+    try? fileManager.removeItem(at: archiveDirectoryURL)
+  }
+
   nonisolated static func makeRecognitionRunPreflight(
     trustedLocalModelIdentifiers: Set<String> =
       LocalSpeechModelCatalog.distributableModelIdentifiers,
@@ -1418,6 +1432,14 @@ private enum AppContainerFactory {
           await AppBootstrap.purgeRetiredCloudSpeechConfiguration(
             credentialStore: platform.credentialStore,
             settingsStore: core.persistence.settingsStore
+          )
+          await AppBootstrap.purgeRetiredCorpusRecordingArchive(
+            settingsStore: core.persistence.settingsStore,
+            archiveDirectoryURL: core.persistence.settingsStore == nil
+              ? nil
+              : try? SQLitePersistenceStore.defaultDatabaseURL(profile: profile)
+                .deletingLastPathComponent()
+                .appending(path: "BenchmarkRecordings")
           )
         },
         {
