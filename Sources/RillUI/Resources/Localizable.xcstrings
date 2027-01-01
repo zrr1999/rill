@@ -9116,6 +9116,23 @@
         }
       }
     },
+    "inputMethod.changes.typingLatency": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduces delays when switching text fields and updating Pinyin candidates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少切换输入框和刷新拼音候选词时的卡顿。"
+          }
+        }
+      }
+    },
     "inputMethod.chooseApps": {
       "extractionState": "manual",
       "localizations": {

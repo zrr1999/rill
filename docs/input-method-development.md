@@ -26,6 +26,8 @@ The host pauses new dictionary refreshes while updating. It verifies the replace
 
 ## Dictionary sync
 
+During a focus change, InputMethodKit can close the last session just before it opens the next one. The running input method clears the departing composition and keeps the last native session alive for up to one second so librime can share loaded dictionaries. Each new client gets a fresh context before the old one is destroyed. Opening a session cancels the wait and leaves any dictionary request on disk. After one continuous second without clients, the engine destroys the old session before servicing the request on the main thread. The standalone refresh helper still handles requests immediately.
+
 The host still polls iCloud when the local dictionary is idle. After a successful refresh, it remembers the installation and file metadata for the user databases and this Mac’s exports in memory. It skips the next local export only if that state is unchanged and no refresh is pending. An edit after the helper removes the request belongs to the next refresh. A peer snapshot still requests a merge when the input method is idle.
 
 ## Wanxiang spelling
@@ -49,7 +51,9 @@ deployment nor the learning connection is required for appearance changes.
 
 `uv run --script scripts/tests/input_method_test.py` checks that a modified cached dictionary is rejected.
 
-`uv run --script scripts/validate_input_method.py bundle PATH/TO/RillInputMethod.app` checks deployment, plugin loading, six candidates, full-pinyin commits and copied userdb reopening. Synthetic profiles exercise both OpenCC directions with the bundled dictionaries, converting 汉字 to 漢字 and 漢語 to 汉语. The probe uses resources from the app. Run it from the matching checkout so it can also verify the packaged template icon and its plist references. It does not modify real input sources or the user's profile. `RILL_IME_VALIDATION_BUNDLE=/path/to/RillInputMethod.app uv run --no-build --script scripts/build_driver.py test --filter RimeProfileInstallerTests` also exercises the production installer with the default data in temporary directories.
+`uv run --script scripts/validate_input_method.py bundle PATH/TO/RillInputMethod.app` checks deployment, plugin loading, six candidates, full-pinyin commits and copied userdb reopening. Synthetic profiles exercise both OpenCC directions with the bundled dictionaries, converting 汉字 to 漢字 and 漢語 to 汉语. The probe uses resources from the app. Run it from the matching checkout so it can also verify the packaged template icon and its plist references. It does not modify real input sources or the user's profile.
+
+`RILL_IME_VALIDATION_BUNDLE=/path/to/RillInputMethod.app uv run --no-build --script scripts/build_driver.py test --filter 'RimeProfileInstallerTests|InputMethodUpdateTests'` exercises the installer and dictionary refresh across session changes using temporary copies of the packaged default profile.
 
 The packaged executable also supports `--probe-profile COPIED_PROFILE INPUTS_JSON OUTPUT_JSON` for controlled replay. The JSON input is an array of at most 32 keystroke strings. Use `\r` for Return, `\b` for Backspace and `\u001b` for Escape. The bundle check replays these keys and numbered selection against a synthetic Wanxiang profile. Always use a disposable copy because replay commits text and can change Rime frequencies. The output contains candidates and commits and must remain private when using personal dictionaries.
 
@@ -76,6 +80,9 @@ Automation and the headless Rime probe do not establish physical input quality. 
   Chinese and English candidates for the same input and preserve word casing.
 - Same-app field changes, mouse cursor moves, app/source switches while composing,
   and no late commit to a newly focused client.
+- Type continuously, page through candidates, then shorten the composition.
+  Check row titles, selection and click targets at a stationary and a moving
+  caret, including transitions into and out of a scrolling list at large sizes.
 - With no candidates, direct input skips caret and pointer queries. The first
   empty result closes a visible panel and clears its cached position. Repeated
   empty results leave the hidden panel alone.

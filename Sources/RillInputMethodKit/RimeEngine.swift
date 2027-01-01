@@ -9,7 +9,9 @@ public final class RimeEngine {
   private let lockDescriptor: Int32
   private let exchange: RimeDictionaryExchange
   private var observing = false
-  fileprivate(set) static var activeSessions = 0
+  private var idleTask: Task<Void, Never>?
+  private var retiringSession: RillRimeSession?
+  private(set) var activeSessions = 0
 
   // Leave the input event loop responsive if a dictionary refresh owns the startup lock.
   public static func startInputMethod(library: URL, directory: URL, timeout: Duration = .seconds(5)) async throws -> RimeEngine {
@@ -71,15 +73,60 @@ public final class RimeEngine {
     refreshWhenIdle()
   }
 
+  fileprivate func createSession() -> RillRimeSession {
+    // Create a fresh context while librime still has the previous dictionaries loaded.
+    let id = rill_rime_create_session()
+    if id != 0 {
+      activeSessions += 1
+      endHandoff()
+    }
+    return id
+  }
+
+  fileprivate func closeSession(_ id: RillRimeSession) {
+    guard id != 0 else { return }
+    activeSessions -= 1
+    guard observing, activeSessions == 0 else {
+      rill_rime_destroy_session(id)
+      return
+    }
+    rill_rime_clear(id)
+    retiringSession = id
+    refreshWhenIdle()
+  }
+
+  @objc private func refreshWhenIdle() {
+    guard observing, activeSessions == 0, idleTask == nil, retiringSession != nil || exchange.hasRequest else { return }
+    // IMK can briefly have no sessions while focus moves between clients.
+    idleTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1))
+      guard !Task.isCancelled, let self else { return }
+      idleTask = nil
+      try? refreshDictionaries()
+    }
+  }
+
+  private func endHandoff() {
+    idleTask?.cancel()
+    idleTask = nil
+    if let retiringSession {
+      rill_rime_destroy_session(retiringSession)
+      self.retiringSession = nil
+    }
+  }
+
   public func refreshDictionaries() throws {
-    guard Self.activeSessions == 0 else { return }
+    guard activeSessions == 0 else { return }
+    endHandoff()
     try exchange.handleRequest { rill_rime_sync_dictionaries() != 0 }
   }
 
-  @objc fileprivate func refreshWhenIdle() { try? refreshDictionaries() }
-
   public func shutdown() {
-    if observing { DistributedNotificationCenter.default().removeObserver(self) }
+    if observing {
+      DistributedNotificationCenter.default().removeObserver(self)
+      observing = false
+    }
+    endHandoff()
     rill_rime_close()
     // Held until process exit so a late IMK callback cannot race a deployment.
   }
@@ -97,18 +144,13 @@ final class RimeSession {
     let candidates: [Candidate]
     let selected: Int
   }
+  private let engine: RimeEngine
   let id: RillRimeSession
-  init() {
-    id = rill_rime_create_session()
-    if id != 0 { RimeEngine.activeSessions += 1 }
+  init(engine: RimeEngine) {
+    self.engine = engine
+    id = engine.createSession()
   }
-  isolated deinit {
-    if id != 0 {
-      rill_rime_destroy_session(id)
-      RimeEngine.activeSessions -= 1
-      RillInputController.engine?.refreshWhenIdle()
-    }
-  }
+  isolated deinit { engine.closeSession(id) }
 
   func snapshot() -> Snapshot? {
     guard id != 0, let pointer = rill_rime_state(id) else { return nil }

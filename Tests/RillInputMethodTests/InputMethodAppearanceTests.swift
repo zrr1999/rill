@@ -53,13 +53,17 @@ struct InputMethodAppearanceTests {
     appearance.fontName = "Zapfino"
     appearance.fontSize = 48
     _ = try #require(NSFont(name: "Zapfino", size: 48))
+    let small = RimeSession.Snapshot(
+      preedit: "hao", caretUTF16: 3, candidates: [.init(text: "好", comment: "")], selected: 0)
+    candidates.show(small, at: caret)
+    let panel = try #require(application.windows.first { !existing.contains($0.windowNumber) && $0.isVisible })
+    let original = panel.frame
     let count = max(6, Int(screen.visibleFrame.height / appearance.fontSize) + 1)
     for index in (0..<count).reversed() {
       let snapshot = RimeSession.Snapshot(
         preedit: "hello", caretUTF16: 5,
         candidates: (0..<count).map { .init(text: "Candidate \($0 + 1)", comment: "候选词") }, selected: index)
       candidates.show(snapshot, at: caret, appearance: appearance)
-      let panel = try #require(application.windows.first { !existing.contains($0.windowNumber) && $0.isVisible })
       #expect(screen.visibleFrame.contains(panel.frame))
       let scroll = try #require(panel.contentView?.subviews.first as? NSScrollView)
       let stack = try #require(scroll.documentView as? NSStackView)
@@ -79,6 +83,11 @@ struct InputMethodAppearanceTests {
       button.performClick(nil)
       #expect(selected == index)
     }
+    candidates.show(small, at: caret)
+    let stack = try #require(panel.contentView?.subviews.first as? NSStackView)
+    #expect(stack.arrangedSubviews.count == 1)
+    #expect((stack.arrangedSubviews.first as? NSButton)?.title == "1  好")
+    #expect(panel.frame == original)
   }
 
   @Test @MainActor func nativeCandidatesApplyFontsAndKeepAccessibleNumbersWhenHidden() throws {

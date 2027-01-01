@@ -173,7 +173,7 @@ let package = Package(
       dependencies: ["RillCore", "RillWorkflows", "RillRecords", "RillKnowledge", "RillSpeech", "RillUI"],
       path: "Tests/RillTestSupport"),
     .testTarget(name: "RillKnowledgeTests", dependencies: ["RillKnowledge"]),
-    .testTarget(name: "RillInputMethodTests", dependencies: ["RillInputMethodIPC", "RillInputMethodContracts", "RillInputMethodKit"]),
+    .testTarget(name: "RillInputMethodTests", dependencies: ["CRime", "RillInputMethodIPC", "RillInputMethodContracts", "RillInputMethodKit"]),
     .testTarget(name: "RillCoreTests", dependencies: ["RillCore"]),
     .testTarget(
       name: "RillPersistenceTests",
