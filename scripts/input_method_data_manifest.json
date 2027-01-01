@@ -5,6 +5,12 @@
     "url": "https://raw.githubusercontent.com/rime/rime-pinyin-simp/0c6861ef7420ee780270ca6d993d18d4101049d0/pinyin_simp.dict.yaml",
     "sha256": "e341598343a0f0f2035bb1aafc34a7f3bb7887deeecb3f60796262aaa2983e6b"
   },
+  "octagram": {
+    "version": "f8ce3b534733e489a8470a7c2adf5a154e8ea069",
+    "filename": "zh-hans-t-essay-bgw.gram",
+    "url": "https://raw.githubusercontent.com/lotem/rime-octagram-data/f8ce3b534733e489a8470a7c2adf5a154e8ea069/zh-hans-t-essay-bgw.gram",
+    "sha256": "d3cb2438c1fdcd6a855dd6ca8f5c1060a29273c6b64c2c2c69af67cd71b6aa7e"
+  },
   "opencc": {
     "version": "1.4.2",
     "filename": "opencc-1.4.2.whl",

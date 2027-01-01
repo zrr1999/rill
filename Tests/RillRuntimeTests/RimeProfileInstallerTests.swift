@@ -501,7 +501,7 @@ struct RimeProfileInstallerTests {
         #!/bin/sh
         mkdir -p build
         if [ -f rill_pinyin.schema.yaml ]; then
-          touch build/rill_pinyin.schema.yaml build/pinyin_simp.table.bin
+          touch build/rill_pinyin.schema.yaml build/rill_pinyin.table.bin
         else
           touch build/wanxiang.schema.yaml build/wanxiang.table.bin
         fi

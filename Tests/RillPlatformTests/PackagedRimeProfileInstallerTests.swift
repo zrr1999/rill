@@ -17,7 +17,7 @@ struct PackagedRimeProfileInstallerTests {
     #expect(
       FileManager.default.fileExists(
         atPath: root.appendingPathComponent(
-          "profile/build/pinyin_simp.table.bin"
+          "profile/build/rill_pinyin.table.bin"
         ).path))
   }
 

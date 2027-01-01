@@ -166,7 +166,11 @@ def prepare_data(resources: Path) -> None:
             shutil.rmtree(directory)
         directory.mkdir(parents=True)
     shutil.copytree(DEFAULT_PROFILE, profile, dirs_exist_ok=True)
-    shutil.copy2(asset("pinyin"), profile / DATA_MANIFEST["pinyin"]["filename"])
+    for name in ("pinyin", "octagram"):
+        shutil.copy2(asset(name), profile)
+    # Rime dictionaries have a YAML header followed by tab-separated entries.
+    with (profile / "rill_pinyin.dict.yaml").open("ab") as dictionary:
+        dictionary.write((ROOT / "Resources/rill_terms.tsv").read_bytes())
     # Only architecture-independent dictionaries/configs, never the wheel's Python or native code.
     prefix = "opencc/clib/share/opencc/"
     with ZipFile(asset("opencc")) as archive:
@@ -217,7 +221,7 @@ def assemble(executable: Path, output: Path) -> None:
         "CFBundleDevelopmentRegion": "en",
         "CFBundleExecutable": "RillInputMethod", "CFBundlePackageType": "APPL",
         # Increment for input method updates independently of the host application's build.
-        "CFBundleVersion": "10", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
+        "CFBundleVersion": "11", "CFBundleShortVersionString": "0.1.0", "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": icon_name,
         "LSUIElement": True, "NSPrincipalClass": "NSApplication",
         "InputMethodConnectionName": "RillInputMethodConnection",

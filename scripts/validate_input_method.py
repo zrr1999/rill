@@ -147,7 +147,10 @@ menu:
         shutil.copytree(contents / "Resources/SharedData", default)
         shutil.copytree(contents / "Resources/DefaultProfile", default, dirs_exist_ok=True)
         assert not list(default.glob("*.userdb")), "Packaged default must not include personal databases"
-        assert not list(default.rglob("*.gram")), "The lightweight default must not include a language model"
+        model = read_json(Path(__file__).with_name("input_method_data_manifest.json"))["octagram"]
+        grammar = default / model["filename"]
+        assert list(default.rglob("*.gram")) == [grammar] and sha256(grammar) == model["sha256"]
+        assert not list(default.rglob("*.lua")), "The default profile must work without Lua scripts"
         subprocess.run(
             [str(contents / "Helpers/rime_deployer"), "--build", str(default), str(default), str(default / "build")],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
@@ -157,7 +160,13 @@ menu:
         fresh = probe(default, ["nihao", "shurufa", "zhongwen"], timeout=60)
         assert [item["committed"] for item in fresh] == ["你好", "输入法", "中文"], fresh
         assert all(len(item["candidates"]) == 6 for item in fresh), fresh
-    print("Packaged input method: pinyin, spelling candidates, Rime plugins, commits, userdb and OpenCC in both directions passed.")
+        assert (default / "pinyin_simp.userdb").is_dir(), "Preserve the learning dictionary identity"
+        # Without contextual ranking the base dictionary picks 链接 instead of 连接.
+        phrases = probe(default, ["fuwuqilianjieshibai", "srf", "pignguo", "github", "ipdizhi", "blend\r"])
+        assert [item["committed"] for item in phrases] == [
+            "服务器连接失败", "输入法", "苹果", "GitHub", "IP地址", "blend",
+        ], phrases
+    print("Packaged input method: Pinyin, Octagram, spelling candidates, Rime plugins, commits, userdb and OpenCC in both directions passed.")
 
 
 def check_spelling_candidates(profile: Path, probe) -> None:
