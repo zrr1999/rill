@@ -5,14 +5,12 @@ enum SettingsDestructiveConfirmation: Sendable {
   case clipboardHistory
   case runHistory
   case failedAudioRecovery
-  case corpusRecordingArchive
   case sensitiveAppRule(UUID)
 }
 
 enum SettingsSheetDestination: Identifiable {
   case privacyNotice(PrivacyNoticeDocument)
   case clipboardVault(SystemClipboardVaultSession)
-  case corpusArchive
 
   var id: String {
     switch self {
@@ -20,8 +18,6 @@ enum SettingsSheetDestination: Identifiable {
       return "privacy-notice"
     case .clipboardVault:
       return "clipboard-vault"
-    case .corpusArchive:
-      return "corpus-archive"
     }
   }
 }
@@ -268,8 +264,6 @@ public struct SettingsView: View {
         PrivacyNoticeSheet(document: document, language: model.settings.language)
       case .clipboardVault(let session):
         SystemClipboardVaultSheet(session: session, language: model.settings.language)
-      case .corpusArchive:
-        CorpusRecordingArchiveSheet(model: model.corpusArchive, language: model.settings.language)
       }
     }
     .confirmationDialog(
@@ -630,11 +624,6 @@ extension SettingsView {
         .settingsFailedAudioRecoveryClearConfirmation,
         language: model.settings.language
       )
-    case .corpusRecordingArchive:
-      L10n.string(
-        .settingsCorpusRecordingArchiveClearConfirmation,
-        language: model.settings.language
-      )
     case .sensitiveAppRule:
       L10n.settingsText(.settingsSensitiveAppRuleDeleteConfirmation, language: model.settings.language)
     }
@@ -650,8 +639,6 @@ extension SettingsView {
       L10n.historySettingsText(.clearRun, language: model.settings.language)
     case .failedAudioRecovery:
       L10n.string(.settingsFailedAudioRecoveryClear, language: model.settings.language)
-    case .corpusRecordingArchive:
-      L10n.string(.settingsCorpusRecordingArchiveClear, language: model.settings.language)
     case .sensitiveAppRule:
       L10n.privacyText(.deleteRule, language: model.settings.language)
     }
@@ -673,11 +660,6 @@ extension SettingsView {
         .settingsFailedAudioRecoveryClearConfirmationDetail,
         language: model.settings.language
       )
-    case .corpusRecordingArchive:
-      L10n.string(
-        .settingsCorpusRecordingArchiveClearConfirmationDetail,
-        language: model.settings.language
-      )
     case .sensitiveAppRule:
       L10n.settingsText(
         .settingsSensitiveAppRuleDeleteConfirmationDetail,
@@ -696,8 +678,6 @@ extension SettingsView {
       model.clearRunHistory()
     case .failedAudioRecovery:
       model.clearFailedAudioRecoveries()
-    case .corpusRecordingArchive:
-      model.corpusArchive.clear()
     case .sensitiveAppRule(let ruleID):
       if let rule = model.settings.privacyPolicySettings.sensitiveAppRules.first(where: {
         $0.id == ruleID

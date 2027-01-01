@@ -928,6 +928,47 @@ final class AppBootstrapTests: XCTestCase {
     XCTAssertEqual(retainedModel, localModel)
   }
 
+  func testPurgeRetiredCorpusRecordingArchiveRemovesSettingAndLegacyDirectoryWithoutFollowingSymlinks() async throws {
+    let settingsStore = AppBootstrapSettingsStore(
+      storage: [
+        .corpusRecordingArchiveEnabled: "true",
+        .failedAudioRecoveryEnabled: "true",
+      ]
+    )
+    let root = FileManager.default.temporaryDirectory
+      .appending(path: "rill-purge-archive-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let archiveURL = root.appending(path: "BenchmarkRecordings", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: archiveURL, withIntermediateDirectories: true)
+    try Data("encrypted".utf8).write(to: archiveURL.appending(path: "sample.rillaudio"))
+
+    await AppBootstrap.purgeRetiredCorpusRecordingArchive(
+      settingsStore: settingsStore,
+      archiveDirectoryURL: archiveURL
+    )
+
+    let retiredSetting = await settingsStore.storedValue(for: .corpusRecordingArchiveEnabled)
+    let retainedRecovery = await settingsStore.storedValue(for: .failedAudioRecoveryEnabled)
+    XCTAssertNil(retiredSetting)
+    XCTAssertEqual(retainedRecovery, "true")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: archiveURL.path))
+
+    let externalDir = root.appending(path: "ExternalTarget", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: externalDir, withIntermediateDirectories: true)
+    let externalFile = externalDir.appending(path: "keep.txt")
+    try Data("keep".utf8).write(to: externalFile)
+    try FileManager.default.createSymbolicLink(at: archiveURL, withDestinationURL: externalDir)
+
+    await AppBootstrap.purgeRetiredCorpusRecordingArchive(
+      settingsStore: settingsStore,
+      archiveDirectoryURL: archiveURL
+    )
+
+    XCTAssertTrue(FileManager.default.fileExists(atPath: externalFile.path))
+  }
+
   func testLocalHistoryMaintenanceUsesSettingsAndResiduePurger() async throws {
     let rawStore = AppBootstrapSettingsStore(storage: [:])
     let eventRecorder = AppBootstrapMaintenanceEventRecorder()

@@ -303,63 +303,6 @@ private actor AudioRecoveryStoreProbe: FailedAudioRecoveryStore {
   func purgeExpired(now: Date) async throws -> Int { 0 }
 }
 
-private actor CorpusArchiveStoreProbe: CorpusRecordingArchiveStore {
-  struct Entry: Sendable, Equatable {
-    let bytes: Data
-    let runID: UUID
-    let workflowID: UUID
-    let trigger: WorkflowRunTriggerKind?
-    let outcome: CorpusRecordingOutcome
-    let metadata: [String: String]
-  }
-
-  private(set) var entries: [Entry] = []
-
-  func preserve(
-    audio: CapturedAudio,
-    runID: UUID,
-    workflowID: UUID,
-    trigger: WorkflowRunTriggerKind?,
-    outcome: CorpusRecordingOutcome,
-    metadata: [String: String],
-    now: Date
-  ) async throws -> CorpusRecordingReceipt {
-    guard let fileURL = audio.fileURL else {
-      throw CorpusRecordingArchiveError.unsupportedPayload
-    }
-    let bytes = try Data(contentsOf: fileURL)
-    entries.append(
-      Entry(
-        bytes: bytes,
-        runID: runID,
-        workflowID: workflowID,
-        trigger: trigger,
-        outcome: outcome,
-        metadata: metadata
-      )
-    )
-    return CorpusRecordingReceipt(
-      runID: runID,
-      workflowID: workflowID,
-      createdAt: now,
-      durationSeconds: audio.durationSeconds,
-      format: audio.format,
-      plaintextByteCount: bytes.count,
-      trigger: trigger,
-      outcome: outcome,
-      metadata: metadata
-    )
-  }
-
-  func delete(runID: UUID) async throws {
-    entries.removeAll { $0.runID == runID }
-  }
-
-  func deleteAll() async throws {
-    entries.removeAll()
-  }
-}
-
 final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
   func testCollectedSpeechPositionsExistBeforeDeferredAudioAndCancelCleanly() async throws {
     let store = RecordStore()
@@ -638,39 +581,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     )
   }
 
-  func testShortContentInputArchivesBeforeCleaningAudioWithoutRecovery() async throws {
-    for ownership: CapturedAudioFileOwnership in [.managedTemporary, .callerManaged] {
-      let probe = AudioLifecycleExecutionProbe()
-      let recovery = AudioRecoveryStoreProbe()
-      let archive = CorpusArchiveStoreProbe()
-      let queue = await makeQueue(
-        recognitionShouldFail: false, recoveryStore: recovery, recoveryEnabled: true,
-        corpusArchiveStore: archive, corpusArchiveEnabled: true, executionProbe: probe
-      )
-      let bytes = Data([0x41, 0x42])
-      let fileURL = try makeAudioFile(bytes: bytes)
-      defer { try? FileManager.default.removeItem(at: fileURL) }
-      var audio = try makeCapturedAudio(fileURL: fileURL, ownership: ownership)
-      audio.durationSeconds = 0.1
-      await queue.enqueue(
-        authorizationLease: makeAudioProcessingTestLease(runID: UUID(), workflow: makeWorkflow()),
-        triggerEvent: nil, deferredCapture: .resolved(audio)
-      )
-      await waitUntilDrained(queue)
-      await queue.shutdown()
-      let execution = await probe.snapshot()
-      let preserved = await recovery.preserveCallCount
-      let archived = await archive.entries
-      XCTAssertEqual(execution.recognition, 1)
-      XCTAssertEqual(execution.action, 1)
-      XCTAssertEqual(preserved, 0)
-      XCTAssertEqual(archived.count, 1)
-      XCTAssertEqual(archived.first?.bytes, bytes)
-      XCTAssertEqual(archived.first?.outcome, .completed)
-      XCTAssertEqual(FileManager.default.fileExists(atPath: fileURL.path), ownership == .callerManaged)
-    }
-  }
-
   func testQueueRemovesManagedTemporaryFileAfterProcessingOutcome() async throws {
     for recognitionShouldFail in [false, true] {
       let fileURL = try makeAudioFile()
@@ -800,57 +710,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     let preservedBytes = await recoveryStore.preservedBytes
     XCTAssertEqual(preservedBytes, [Data([0x11, 0x22, 0x33])])
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-  }
-
-  func testOptInQueueArchivesEveryProcessedRecordingBeforeRemovingPlaintext() async throws {
-    for (recognitionShouldFail, expectedOutcome) in [
-      (false, CorpusRecordingOutcome.completed),
-      (true, CorpusRecordingOutcome.failed),
-    ] {
-      let bytes = Data([0x41, recognitionShouldFail ? 0x42 : 0x43])
-      let fileURL = try makeAudioFile(bytes: bytes)
-      defer { try? FileManager.default.removeItem(at: fileURL) }
-      let archiveStore = CorpusArchiveStoreProbe()
-      let queue = await makeQueue(
-        recognitionShouldFail: recognitionShouldFail,
-        corpusArchiveStore: archiveStore,
-        corpusArchiveEnabled: true
-      )
-      let workflow = makeWorkflow()
-      let runID = UUID()
-
-      await queue.enqueue(
-        authorizationLease: makeAudioProcessingTestLease(
-          runID: runID,
-          workflow: workflow
-        ),
-        triggerEvent: WorkflowTriggerEvent(
-          binding: .hotkey,
-          workflowID: workflow.id,
-          sourceID: "corpus-archive-test"
-        ),
-        deferredCapture: .resolved(
-          try makeCapturedAudio(
-            fileURL: fileURL,
-            ownership: .managedTemporary
-          )
-        )
-      )
-
-      await waitUntilDrained(queue)
-      let entries = await archiveStore.entries
-      XCTAssertEqual(entries.count, 1)
-      XCTAssertEqual(entries.first?.bytes, bytes)
-      XCTAssertEqual(entries.first?.runID, runID)
-      XCTAssertEqual(entries.first?.workflowID, workflow.id)
-      XCTAssertEqual(entries.first?.trigger, .hotkey)
-      XCTAssertEqual(entries.first?.outcome, expectedOutcome)
-      XCTAssertEqual(
-        entries.first?.metadata["recognizerID"],
-        "audio-lifecycle.recognizer"
-      )
-      XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-    }
   }
 
   func testQueueDoesNotRetainFailedAudioWithoutExplicitOptIn() async throws {
@@ -1149,8 +1008,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     recordStore: RecordStore? = nil,
     recoveryStore: (any FailedAudioRecoveryStore)? = nil,
     recoveryEnabled: Bool = false,
-    corpusArchiveStore: (any CorpusRecordingArchiveStore)? = nil,
-    corpusArchiveEnabled: Bool = false,
     executionProbe providedExecutionProbe: AudioLifecycleExecutionProbe? = nil,
     diagnostics providedDiagnostics: DiagnosticsRecorder? = nil,
     rejectedCapturedAudioRemoval: (
@@ -1194,17 +1051,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
     if let recoveryController {
       try? await recoveryController.refresh(isEnabled: recoveryEnabled)
     }
-    let corpusArchiveController = corpusArchiveStore.map { store in
-      CorpusRecordingArchiveController(
-        store: store,
-        diagnostics: diagnostics
-      )
-    }
-    if let corpusArchiveController {
-      await corpusArchiveController.refresh(
-        isEnabled: corpusArchiveEnabled
-      )
-    }
     if rejectedCapturedAudioRemoval != nil || ownershipTransferObserver != nil {
       let sleep =
         rejectedCleanupSleep ?? { delay in
@@ -1215,7 +1061,6 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
         eventBus: eventBus,
         diagnostics: diagnostics,
         failedAudioRecoveryController: recoveryController,
-        corpusRecordingArchiveController: corpusArchiveController,
         rejectedCapturedAudioRemoval: rejectedCapturedAudioRemoval ?? { capturedAudio in
           _ = try capturedAudio.removeManagedTemporaryFile()
         },
@@ -1229,8 +1074,7 @@ final class CapturedAudioProcessingQueueLifecycleTests: XCTestCase {
       sessionCoordinator: coordinator,
       eventBus: eventBus,
       diagnostics: diagnostics,
-      failedAudioRecoveryController: recoveryController,
-      corpusRecordingArchiveController: corpusArchiveController
+      failedAudioRecoveryController: recoveryController
     )
   }
 

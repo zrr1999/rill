@@ -1,8 +1,6 @@
 # Performance benchmarks
 
 Quality evaluation corpora and manual CE belong to [Evals](../Evals/README.md).
-Paired ASR performance reports use `mise exec -- uv run --locked --project tools rill-bench-asr --target METRIC`;
-see the [ASR run contract](../docs/asr-evaluation.md).
 
 The suite runs production Record code with synthetic, offline data. It does not
 read user clipboard contents, recordings, files, Keychain keys or network services.

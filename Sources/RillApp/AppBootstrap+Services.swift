@@ -30,7 +30,6 @@ struct PersistenceBackends {
   let residuePurger: (any StorageResiduePurging)?
   let temporaryFileCleanupService: RillTemporaryFileCleanupService
   let failedAudioRecoveryStore: (any FailedAudioRecoveryStore)?
-  let corpusRecordingArchiveStore: (any CorpusRecordingArchiveStore & CorpusRecordingArchiveReading)?
   let startupDiagnostic: DiagnosticEvent?
 }
 
@@ -157,7 +156,6 @@ struct RuntimeServices {
   let wakeWordCoordinator: WakeWordCoordinator?
   let cursorTextPreviewLifecycleCoordinator: CursorTextPreviewLifecycleCoordinator
   let failedAudioRecoveryController: FailedAudioRecoveryController?
-  let corpusRecordingArchiveController: CorpusRecordingArchiveController?
   let privacyRunGate: PrivacyRunGate
   let authorizeWorkflowRunAction:
     @Sendable (

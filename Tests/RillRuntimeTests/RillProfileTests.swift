@@ -24,7 +24,6 @@ final class RillProfileTests: XCTestCase {
       let root = URL.applicationSupportDirectory.appending(path: folder)
       XCTAssertEqual(try SQLitePersistenceStore.defaultDatabaseURL(profile: profile).path, root.appending(path: "rill.sqlite").path)
       XCTAssertEqual(try EncryptedFailedAudioRecoveryStore.defaultDirectoryURL(profile: profile).path, root.appending(path: "FailedAudioRecovery").path)
-      XCTAssertEqual(try EncryptedCorpusRecordingArchiveStore.defaultDirectoryURL(profile: profile).path, root.appending(path: "BenchmarkRecordings").path)
       let runtime = XDGWorkflowFileStore(profile: profile)
       XCTAssertEqual(runtime.configurationDirectoryURL.pathComponents.suffix(2), [xdg, "workflows"])
       XCTAssertEqual(runtime.stateDirectoryURL.pathComponents.suffix(2), [xdg, "workflows"])

@@ -107,51 +107,6 @@ extension SettingsView {
 
       Divider()
 
-      Toggle(
-        L10n.string(.settingsCorpusRecordingArchive, language: model.settings.language),
-        isOn: Binding(
-          get: { model.corpusArchive.isEnabled },
-          set: { model.corpusArchive.setEnabled($0) }
-        )
-      )
-      .disabled(
-        model.settings.isLoading
-          || model.corpusArchive.isUpdating
-      )
-
-      Text(
-        L10n.string(
-          .settingsCorpusRecordingArchiveDescription,
-          language: model.settings.language
-        )
-      )
-      .font(.caption)
-      .foregroundStyle(.secondary)
-
-      Button(
-        L10n.string(
-          .settingsCorpusRecordingArchiveClear,
-          language: model.settings.language
-        ),
-        role: .destructive
-      ) {
-        destructiveConfirmation = .corpusRecordingArchive
-      }
-      .disabled(model.corpusArchive.isUpdating)
-
-      Button(L10n.corpusArchive(.title, language: model.settings.language)) {
-        presentedSheet = .corpusArchive
-      }
-      .disabled(model.corpusArchive.isUpdating)
-
-      if let error = model.corpusArchive.error {
-        Label(error, systemImage: RillSystemSymbol.exclamationmarkTriangle.rawValue)
-          .font(.caption)
-          .foregroundStyle(.red)
-      }
-
-      Divider()
-
       RecordCapacityView(capacity: model.recordWorkspace.snapshot.capacity, language: model.settings.language) {
         model.clearRecordHistory()
       }

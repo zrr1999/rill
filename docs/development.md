@@ -100,7 +100,7 @@ RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script sc
 
 依赖真实键盘焦点或外部辅助功能窗口树的 XCTest 使用 `testDesktop…` 前缀，并在操作应用窗口前调用 `requireInteractiveDesktop()`。它用独立 AppKit panel 探测焦点，失败即记录测试失败，不能跳过后当作通过；探测成功后还须验证被测窗口实际取得焦点。
 
-性能对照使用同一机器和环境的基线与候选样本。质量评测、性能对照和 ASR 回放分别见 [Evals](../Evals/README.md)、[Benchmarks](../Benchmarks/README.md) 和 [ASR 评测](asr-evaluation.md)。原生交互验收见 [QA 清单](release-qa-checklist.md)。
+性能对照使用同一机器和环境的基线与候选样本。质量评测和性能对照分别见 [Evals](../Evals/README.md) 和 [Benchmarks](../Benchmarks/README.md)。原生交互验收见 [QA 清单](release-qa-checklist.md)。
 
 ## 质量检查与报告
 
@@ -110,7 +110,7 @@ RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script sc
 
 `Coverage` 作业负责采集覆盖率并上传到 Codecov。SonarQube Cloud 统一使用自动分析，通过 GitHub 集成读取源码并发布独立检查；源码与测试范围由根目录的 `.sonarcloud.properties` 配置。CI 和 CE 不再运行 SonarScanner，也不需要 `SONAR_TOKEN`。自动分析不接收覆盖率报告，覆盖率由 Codecov 和本地报告负责。
 
-[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验编辑距离评分函数的测试。复现命令见各作业及其引用的组合 Action。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
+[仓库持续评估](../.github/workflows/ce-repository-quality.yml) 每周或手动运行 Swift CodeQL、结构指标、外部链接、覆盖率、性能与变异测试。`reports` 作业生成重复代码、复杂度与外部链接报告；`mutation` 作业在独立 Python 环境中检验质量评分辅助函数的测试。复现命令见各作业及其引用的组合 Action。尚未建立预算的指标与变异结果用于审查，不设统一分数线。[模型持续评估](../.github/workflows/ce-quality.yml) 保留自己的触发条件，依赖明确配置的服务和固定合成用例；真实音频与设备验收仍按对应评测文档执行。
 
 ## GitHub Actions
 

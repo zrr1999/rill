@@ -75,15 +75,3 @@ make_receipt(context, products, PROJECT / ".artifacts/receipt.json", source_inpu
     with pytest.raises(subprocess.CalledProcessError):
         repository.release_products(path, checkout)
     assert diagnostic in capfd.readouterr().err
-
-
-@pytest.mark.parametrize("command", ["rill-replay-asr", "rill-replay-product"])
-def test_replay_entry_points_work_outside_the_checkout(command, tmp_path):
-    result = subprocess.run(
-        [str(Path(sys.executable).parent / command), "--help"],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "--build-receipt" in result.stdout

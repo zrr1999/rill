@@ -61,7 +61,7 @@ enum LaunchSmoke: String {
       recordGraphPersistenceStore: store, residuePurger: nil,
       temporaryFileCleanupService: RillTemporaryFileCleanupService(
         janitor: RillTemporaryFileJanitor(temporaryDirectory: directory)),
-      failedAudioRecoveryStore: nil, corpusRecordingArchiveStore: nil, startupDiagnostic: nil)
+      failedAudioRecoveryStore: nil, startupDiagnostic: nil)
     return AppBootstrap.makeContainer(persistence: persistence, isolated: true)
   }
 

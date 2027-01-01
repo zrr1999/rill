@@ -1,7 +1,6 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -512,90 +511,3 @@ class QualityEvaluationTests(unittest.TestCase):
             for path in (output / "summaries").iterdir():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertNotIn("PRIVATE", path.read_text())
-
-    def test_asr_cli_handles_paths_with_spaces(self):
-        with tempfile.TemporaryDirectory(prefix="asr cli ") as directory:
-            root = Path(directory)
-            cases = [
-                {
-                    "id": str(index),
-                    "audio_sha256": str(index) * 64,
-                    "split": "validation",
-                    "references": {"raw": "Rill"},
-                    "tags": ["fixture"],
-                }
-                for index in range(2)
-            ]
-            corpus = root / "corpus.json"
-            corpus.write_text(json.dumps({"schema_version": 1, "cases": cases}))
-            header = {
-                name: "fixture"
-                for name in (
-                    "run_id",
-                    "source_revision",
-                    "source_digest",
-                    "model_id",
-                    "model_revision",
-                    "configuration_digest",
-                    "device",
-                    "os_version",
-                )
-            }
-            header.update(schema_version=1, evidence_kind="synthetic")
-            rows = [
-                {
-                    "case_id": case["id"],
-                    "audio_sha256": case["audio_sha256"],
-                    "cache_state": "warm",
-                    "repetition": 1,
-                    "status": "ok",
-                    "texts": {"raw": "Rill"},
-                    "metrics": {"worker_request_ms": 100},
-                }
-                for case in cases
-            ]
-            run = root / "run.jsonl"
-            run.write_text("\n".join(json.dumps(value) for value in [header, *rows]))
-            for kind, script, extra in (
-                ("quality", "rill-eval-quality", ["asr"]),
-                ("performance", "rill-bench-asr", ["--target", "worker_request_ms"]),
-            ):
-                output = root / (kind + ".json")
-                result = subprocess.run(
-                    [
-                        str(Path(sys.executable).parent / script),
-                        *extra,
-                        "--corpus",
-                        str(corpus),
-                        "--baseline",
-                        str(run),
-                        "--candidate",
-                        str(run),
-                        "--output",
-                        str(output),
-                    ],
-                    cwd=root,
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(output.read_text())["decision"], "pass")
-            result = subprocess.run(
-                [
-                    str(Path(sys.executable).parent / "rill-accept-asr"),
-                    "--quality-report",
-                    str(root / "quality.json"),
-                    "--performance-report",
-                    str(root / "performance.json"),
-                    "--goal",
-                    "quality",
-                    "--output",
-                    str(root / "acceptance.json"),
-                ],
-                cwd=root,
-                capture_output=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            report = json.loads((root / "acceptance.json").read_text())
-            self.assertEqual(report["decision"], "incomplete")
-            self.assertIn("not_microphone_acceptance", report["incomplete"])

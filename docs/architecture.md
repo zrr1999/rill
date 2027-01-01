@@ -313,11 +313,9 @@ Temporary audio file removal, timeout isolation and retry cleanup are owned by `
 
 ### 评测、诊断和功能命令
 
-质量评测位于 `Evals/`，真实模型由每周或手动 CE 的 `RillQualityEvaluations` target 执行；性能工作负载位于 `Benchmarks/`，CodSpeed 仅报告 CPU simulation。 `tools/` 内部包的 `rill_dev.evaluation.run_data` 拥有原始回放数据的读取与配对，质量评分、性能比较和显式综合验收分别消费该数据。回放不依赖任何评分器；正常 CI 只验证评测工具和确定性契约。入口与报告见 [质量评测](../Evals/README.md)。源码指纹与 Release 产物验证仍由构建驱动拥有；评测工具通过其只读 JSON 命令读取结果，不导入构建脚本或维护第二份回执校验。
+质量评测位于 `Evals/`，真实模型由每周或手动 CE 的 `RillQualityEvaluations` target 执行；性能工作负载位于 `Benchmarks/`，CodSpeed 仅报告 CPU simulation。 `tools/` 内部包的 `rill_dev.evaluation.run_data` 拥有评测摘要文件的私有权限写入与源码指纹工具。正常 CI 只验证评测工具和确定性契约。入口与报告见 [质量评测](../Evals/README.md)。源码指纹与 Release 产物验证仍由构建驱动拥有；评测工具通过其只读 JSON 命令读取结果，不导入构建脚本或维护第二份回执校验。
 
-归档源码统一使用 Corpus 命名。现有 `BenchmarkRecordings` 目录、`audio.benchmark-archive-enabled` 设置值、`benchmark_recordings` / `benchmark_recordings_key` 加密上下文、验证标记和 `benchmark-recording.*` 诊断事件值是持久化身份，保留原值；这不是第二套运行时模型。
-
-`DiagnosticEventName` 是诊断生产端的固定事件类型；字符串只在 JSON/SQLite 边界出现，未知持久化事件转换为 invalid sentinel，保留旧格式兼容。敏感内容仍由既有清洗器限制。 `CorpusRecordingArchiveModel` 单独拥有设置写入、元数据选择、授权和导出任务； Platform 的 `CorpusExporter` 负责认证读取、私有暂存和原子发布。历史维护周期任务归 `RunHistoryModel`，时钟显式注入；测试控制 tick 和完成条件。设置可用性、LLM 验证及其代际取消归 `SettingsPersistenceModel`，工作流解释的任务、失效和回执校验归 `WorkflowLibraryModel`；视图直接发出功能命令，不再经过 AppModel 转发。
+`DiagnosticEventName` 是诊断生产端的固定事件类型；字符串只在 JSON/SQLite 边界出现，未知持久化事件转换为 invalid sentinel，保留旧格式兼容。敏感内容仍由既有清洗器限制。历史维护周期任务归 `RunHistoryModel`，时钟显式注入；测试控制 tick 和完成条件。设置可用性、LLM 验证及其代际取消归 `SettingsPersistenceModel`，工作流解释的任务、失效和回执校验归 `WorkflowLibraryModel`；视图直接发出功能命令，不再经过 AppModel 转发。
 
 语音资源准备与查询命令进一步收敛：`VoiceRunModel` 拥有唤醒词和本地 ASR 准备任务、取消与进度发布；模型切换和退出使旧任务失去发布资格。生产组合根完整注入唤醒词、TTS 选择、验证与播放服务，删除没有产品调用方的独立 TTS 下载入口。本地 ASR 准备只保留一个任务身份，取消后的工作仍由既有任务所有者保留；终止退出遵守原有非阻塞策略，不把取消或句柄释放当成底层推理已退出。
 

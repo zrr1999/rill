@@ -101,7 +101,6 @@ public final class AppModel {
   public let vocabulary: VocabularyLibraryModel
   public internal(set) var recordRetentionPeriod: HistoryRetentionPeriod = .defaultPeriod
 
-  public let corpusArchive: CorpusRecordingArchiveModel
   public var enabledManualWorkflows: [WorkflowDefinition] {
     enabledWorkflows(for: .manual)
   }
@@ -301,10 +300,6 @@ public final class AppModel {
     refreshFailedAudioRecoveryAction: @escaping @Sendable (Bool) async throws -> Void,
     loadFailedAudioRecoveryReceiptsAction:
       @escaping @Sendable () async throws -> [FailedAudioRecoveryReceipt],
-    clearCorpusRecordingArchiveAction: @escaping @Sendable () async throws -> Void,
-    refreshCorpusRecordingArchiveAction: @escaping @Sendable (Bool) async throws -> Void,
-    corpusArchiveReader: (any CorpusRecordingArchiveReading)?,
-    corpusExporter: (any CorpusExporting)?,
     authorizeWorkflowRunAction:
       @escaping @Sendable (
         WorkflowDefinition
@@ -444,10 +439,6 @@ public final class AppModel {
     self.clearFailedAudioRecoveryAction = clearFailedAudioRecoveryAction
     self.refreshFailedAudioRecoveryAction = refreshFailedAudioRecoveryAction
     self.loadFailedAudioRecoveryReceiptsAction = loadFailedAudioRecoveryReceiptsAction
-    self.corpusArchive = CorpusRecordingArchiveModel(
-      settings: settings, store: settingsStore,
-      reader: corpusArchiveReader, exporter: corpusExporter,
-      refresh: refreshCorpusRecordingArchiveAction, clear: clearCorpusRecordingArchiveAction)
     self.authorizeWorkflowRunAction = authorizeWorkflowRunAction
     self.readClipboardTextAction = readClipboardTextAction
     self.writeClipboardTextAction = writeClipboardTextAction
@@ -605,7 +596,6 @@ extension AppModel {
     hasBegunApplicationShutdown = true
     guard hasBegunApplicationShutdown, !oldValue else { return }
     history.hasBegunApplicationShutdown = true
-    corpusArchive.beginShutdown()
     iCloudSync?.beginShutdown()
     launcher.shutdown()
     settings.beginShutdown()
