@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
       app: ${{ steps.scope.outputs.app }}
       performance_workloads: ${{ steps.scope.outputs.performance_workloads }}
     steps:
@@ -34,36 +35,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
 
-      - name: Choose test and packaging scope
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          app=true
-          performance_workloads=true
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --name-only --no-renames -z "$PR_BASE...$PR_HEAD" > "$RUNNER_TEMP/changed-paths"
-            app=false
-            performance_workloads=false
-            count=0
-            while IFS= read -r -d '' path; do
-              count=$((count + 1))
-              case "$path" in
-                docs/*.md|CONTRIBUTING.md|zensical.toml|wrangler.toml) ;;
-                *) app=true ;;
-              esac
-              case "$path" in
-                Sources/RillCore/*|Sources/RillRecords/*|Sources/RillPersistence/*|Benchmarks/*|scripts/build_benchmarks.sh|.github/workflows/ci-tests.yml|.github/actions/preview-simulation/*) performance_workloads=true ;;
-              esac
-            done < "$RUNNER_TEMP/changed-paths"
-            if [[ "$count" == 0 ]]; then app=true; performance_workloads=true; fi
-          fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-          echo "performance_workloads=$performance_workloads" >> "$GITHUB_OUTPUT"
+      - id: scope
+        uses: $/.github/actions/detect-changes
 
   tool-tests:
     name: Development tool tests
@@ -313,6 +288,8 @@ jobs:
 
   coverage:
     name: Coverage
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: macos-26
     timeout-minutes: 45
     permissions:

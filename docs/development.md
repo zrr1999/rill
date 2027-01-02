@@ -114,7 +114,9 @@ RILL_LIFECYCLE_PROPERTY_TRIALS=200000 mise exec -- uv run --no-build --script sc
 
 ## GitHub Actions
 
-常规 CI 仅监听目标为 `main` 的 PR 和合并队列，不在合并后的 push 或手动事件中重复运行。合并队列事件执行干净的测试与打包检查；PR 在各检查成功后保存构建缓存，供同一 PR 的后续更新和重试恢复。缓存按测试或打包用途、工具链和依赖区分，失败时不写入缓存。CE 负责定时及手动持续评估，触发条件、并发组与权限独立配置。
+常规 CI 仅监听目标为 `main` 的 PR 和合并队列，不在合并后的 push 或手动事件中重复运行。需要构建时，合并队列使用干净环境，PR 在各检查成功后保存构建缓存，供同一 PR 的后续更新和重试恢复。缓存按测试或打包用途、工具链和依赖区分，失败时不写入缓存。CE 负责定时及手动持续评估，触发条件、并发组与权限独立配置。
+
+PR 和合并队列通过 `.github/actions/detect-changes/` 比较实际检出内容与事件基线。只新增或修改根目录的 `CONTRIBUTING.md` 和 `docs/` 下的普通指南时，保留文档站、安全、开发工具和汇总检查，跳过 macOS 构建、测试、覆盖率和性能任务。PR 同时跳过未签名 DMG。随应用分发的 `README.md`、输入法的 `docs/input-method-dependencies.md` 和发布清单仍保留应用构建。无法确认基线时运行完整检查。
 
 工作流负责触发条件、作业依赖、运行环境、权限和超时。检出仓库后，CI 和 CE 从 `.github/actions/` 引用共用步骤：`setup-tools` 准备工具与缓存，`audit-dependencies`、`coverage` 和 `preview-simulation` 分别执行依赖审计、覆盖率采集和预览性能测量。
 
