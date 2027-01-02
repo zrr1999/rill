@@ -857,6 +857,7 @@ extension SQLitePersistenceSession {
     after: RunHistorySortKey?,
     limit: Int
   ) throws -> [BrowseCandidate] {
+    guard limit > 0 else { return [] }
     func visibilityClause(alias: String?) -> String {
       let prefix = alias.map { "\($0)." } ?? ""
       let cutoffClause =
@@ -869,46 +870,61 @@ extension SQLitePersistenceSession {
     let historyVisibility = visibilityClause(alias: "h")
     let joinedReceiptVisibility = visibilityClause(alias: "r")
     let competingHistoryVisibility = visibilityClause(alias: "h2")
-    var sql = """
+    let receiptAfterClause = after == nil ? "" : " AND (timestamp < ? OR (timestamp = ? AND run_id > ?))"
+    let historyAfterClause =
+      after == nil
+      ? ""
+      : " AND (h.timestamp < ? OR (h.timestamp = ? AND COALESCE(h.run_id, h.id) > ?))"
+    let sql = """
       SELECT source_kind, entry_id, timestamp, write_ordinal,
              record_id, run_id, workflow_id, outcome, trigger_kind,
              is_stack_related, has_nonempty_final_text, protected_payload
       FROM (
-          SELECT 0 AS source_kind, run_id AS entry_id, timestamp, write_ordinal,
-                 NULL AS record_id, run_id, NULL AS workflow_id,
-                 NULL AS outcome, NULL AS trigger_kind,
-                 NULL AS is_stack_related, NULL AS has_nonempty_final_text,
-                 payload AS protected_payload
-          FROM workflow_run_receipts
-          WHERE \(receiptVisibility)
+          SELECT * FROM (
+              SELECT 0 AS source_kind, run_id AS entry_id, timestamp, write_ordinal,
+                     NULL AS record_id, run_id, NULL AS workflow_id,
+                     NULL AS outcome, NULL AS trigger_kind,
+                     NULL AS is_stack_related, NULL AS has_nonempty_final_text,
+                     payload AS protected_payload
+              FROM workflow_run_receipts
+              WHERE \(receiptVisibility)\(receiptAfterClause)
+              ORDER BY timestamp DESC, run_id ASC
+              LIMIT ?
+          )
           UNION ALL
-          SELECT 1 AS source_kind, COALESCE(h.run_id, h.id) AS entry_id,
-                 h.timestamp, h.write_ordinal,
-                 h.id AS record_id, h.run_id, h.workflow_id, h.outcome,
-                 h.trigger_kind, h.is_stack_related, h.has_nonempty_final_text,
-                 NULL AS protected_payload
-          FROM history_records AS h
-          WHERE \(historyVisibility)
-            AND NOT EXISTS (
-                SELECT 1
-                FROM workflow_run_receipts AS r
-                WHERE h.run_id IS NOT NULL AND r.run_id = h.run_id
-                  AND \(joinedReceiptVisibility)
-            )
-            AND (
-                h.run_id IS NULL
-                OR NOT EXISTS (
+          SELECT * FROM (
+              SELECT 1 AS source_kind, COALESCE(h.run_id, h.id) AS entry_id,
+                     h.timestamp, h.write_ordinal,
+                     h.id AS record_id, h.run_id, h.workflow_id, h.outcome,
+                     h.trigger_kind, h.is_stack_related, h.has_nonempty_final_text,
+                     NULL AS protected_payload
+              FROM history_records AS h
+              WHERE \(historyVisibility)
+                AND NOT EXISTS (
                     SELECT 1
-                    FROM history_records AS h2
-                    WHERE h2.run_id = h.run_id
-                      AND \(competingHistoryVisibility)
-                      AND (
-                          h2.timestamp > h.timestamp
-                          OR (h2.timestamp = h.timestamp AND h2.id < h.id)
-                      )
+                    FROM workflow_run_receipts AS r
+                    WHERE h.run_id IS NOT NULL AND r.run_id = h.run_id
+                      AND \(joinedReceiptVisibility)
                 )
-            )
+                AND (
+                    h.run_id IS NULL
+                    OR NOT EXISTS (
+                        SELECT 1
+                        FROM history_records AS h2
+                        WHERE h2.run_id = h.run_id
+                          AND \(competingHistoryVisibility)
+                          AND (
+                              h2.timestamp > h.timestamp
+                              OR (h2.timestamp = h.timestamp AND h2.id < h.id)
+                          )
+                    )
+                )\(historyAfterClause)
+              ORDER BY h.timestamp DESC, COALESCE(h.run_id, h.id) ASC
+              LIMIT ?
+          )
       ) AS timeline
+      ORDER BY timestamp DESC, entry_id ASC
+      LIMIT ?;
       """
     var bindings: [SQLiteBinding] = []
     func appendVisibilityBindings() {
@@ -918,17 +934,21 @@ extension SQLitePersistenceSession {
         bindings.append(.double(cutoff.timeIntervalSince1970))
       }
     }
-    appendVisibilityBindings()
-    appendVisibilityBindings()
-    appendVisibilityBindings()
-    appendVisibilityBindings()
-    if let after {
-      sql += " WHERE timestamp < ? OR (timestamp = ? AND entry_id > ?)"
+    func appendAfterBindings(_ after: RunHistorySortKey?) {
+      guard let after else { return }
       bindings.append(.double(after.timestamp.timeIntervalSince1970))
       bindings.append(.double(after.timestamp.timeIntervalSince1970))
       bindings.append(.text(after.entryID.uuidString))
     }
-    sql += " ORDER BY timestamp DESC, entry_id ASC;"
+    appendVisibilityBindings()
+    appendAfterBindings(after)
+    bindings.append(.int(Int64(limit)))
+    appendVisibilityBindings()
+    appendVisibilityBindings()
+    appendVisibilityBindings()
+    appendAfterBindings(after)
+    bindings.append(.int(Int64(limit)))
+    bindings.append(.int(Int64(limit)))
 
     let statement = try prepare(sql)
     defer { withExtendedLifetime(statement) {} }

@@ -70,20 +70,7 @@ struct DecisionScoreClient: Sendable {
     request.httpBody = body
     try Task.checkCancellation()
     do {
-      let (bytes, response) = try await session.bytes(for: request, delegate: NoDecisionRedirects())
-      defer { bytes.task.cancel() }
-      guard let http = response as? HTTPURLResponse else { throw DecisionRequestError.invalidResponse }
-      switch http.statusCode {
-      case 200: break
-      case 401, 403: throw DecisionRequestError.unauthorized
-      case 429, 529: throw DecisionRequestError.rateLimited
-      default: throw DecisionRequestError.unavailable
-      }
-      var data = Data()
-      for try await byte in bytes {
-        guard data.count < 256 * 1_024 else { throw DecisionRequestError.invalidResponse }
-        data.append(byte)
-      }
+      let data = try await Self.fetchValidatedResponseData(for: request, using: session)
       try Task.checkCancellation()
       return try Self.decode(data, questionIDs: Set(value.questions.keys), model: authorization.configuration.model)
     } catch is CancellationError {
@@ -93,6 +80,22 @@ struct DecisionScoreClient: Sendable {
     } catch {
       try Task.checkCancellation()
       throw DecisionRequestError.unavailable
+    }
+  }
+
+  private static func fetchValidatedResponseData(
+    for request: URLRequest,
+    using session: URLSession
+  ) async throws -> Data {
+    let delegate = DecisionDataDelegate()
+    let task = session.dataTask(with: request)
+    task.delegate = delegate
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        delegate.start(task: task, continuation: continuation)
+      }
+    } onCancel: {
+      delegate.cancel()
     }
   }
 
@@ -134,12 +137,148 @@ struct DecisionScoreClient: Sendable {
   }
 }
 
-private final class NoDecisionRedirects: NSObject, URLSessionTaskDelegate {
+private final class DecisionDataDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private static let maxResponseBytes = 256 * 1_024
+
+  private struct State {
+    var task: URLSessionDataTask?
+    var continuation: CheckedContinuation<Data, Error>?
+    var data = Data()
+    var cancelled = false
+    var finished = false
+  }
+
+  private let lock = NSLock()
+  private var state = State()
+
+  func start(
+    task: URLSessionDataTask,
+    continuation: CheckedContinuation<Data, Error>
+  ) {
+    let shouldCancel = lock.withLock { () -> Bool in
+      state.task = task
+      if state.cancelled || state.finished || Task.isCancelled {
+        state.finished = true
+        return true
+      }
+      state.continuation = continuation
+      return false
+    }
+    if shouldCancel {
+      task.cancel()
+      continuation.resume(throwing: CancellationError())
+      return
+    }
+    task.resume()
+  }
+
+  func cancel() {
+    let (taskToCancel, continuationToFail) = lock.withLock {
+      () -> (URLSessionDataTask?, CheckedContinuation<Data, Error>?) in
+      state.cancelled = true
+      guard !state.finished else { return (nil, nil) }
+      state.finished = true
+      let continuation = state.continuation
+      state.continuation = nil
+      return (state.task, continuation)
+    }
+    taskToCancel?.cancel()
+    continuationToFail?.resume(throwing: CancellationError())
+  }
+
+  private func failAndCancel(_ dataTask: URLSessionDataTask, error: Error) {
+    let continuationToFail = lock.withLock { () -> CheckedContinuation<Data, Error>? in
+      guard !state.finished else { return nil }
+      state.finished = true
+      let continuation = state.continuation
+      state.continuation = nil
+      return continuation
+    }
+    dataTask.cancel()
+    continuationToFail?.resume(throwing: error)
+  }
+
   func urlSession(
-    _: URLSession, task _: URLSessionTask,
-    willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest,
+    _: URLSession,
+    task _: URLSessionTask,
+    willPerformHTTPRedirection _: HTTPURLResponse,
+    newRequest _: URLRequest,
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     completionHandler(nil)
+  }
+
+  func urlSession(
+    _: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    guard let http = response as? HTTPURLResponse else {
+      failAndCancel(dataTask, error: DecisionRequestError.invalidResponse)
+      completionHandler(.cancel)
+      return
+    }
+    switch http.statusCode {
+    case 200:
+      if response.expectedContentLength > Int64(Self.maxResponseBytes) {
+        failAndCancel(dataTask, error: DecisionRequestError.invalidResponse)
+        completionHandler(.cancel)
+        return
+      }
+      if response.expectedContentLength > 0 {
+        lock.withLock {
+          if !state.finished {
+            state.data.reserveCapacity(Int(response.expectedContentLength))
+          }
+        }
+      }
+      completionHandler(.allow)
+    case 401, 403:
+      failAndCancel(dataTask, error: DecisionRequestError.unauthorized)
+      completionHandler(.cancel)
+    case 429, 529:
+      failAndCancel(dataTask, error: DecisionRequestError.rateLimited)
+      completionHandler(.cancel)
+    default:
+      failAndCancel(dataTask, error: DecisionRequestError.unavailable)
+      completionHandler(.cancel)
+    }
+  }
+
+  func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+    let (exceeded, continuationToFail) = lock.withLock {
+      () -> (Bool, CheckedContinuation<Data, Error>?) in
+      guard !state.finished else { return (false, nil) }
+      guard state.data.count + chunk.count <= Self.maxResponseBytes else {
+        state.finished = true
+        let continuation = state.continuation
+        state.continuation = nil
+        return (true, continuation)
+      }
+      state.data.append(chunk)
+      return (false, nil)
+    }
+    if exceeded {
+      dataTask.cancel()
+      continuationToFail?.resume(throwing: DecisionRequestError.invalidResponse)
+    }
+  }
+
+  func urlSession(_: URLSession, task _: URLSessionTask, didCompleteWithError error: Error?) {
+    let result: (CheckedContinuation<Data, Error>, Result<Data, Error>)? = lock.withLock {
+      guard !state.finished else { return nil }
+      state.finished = true
+      guard let continuation = state.continuation else { return nil }
+      state.continuation = nil
+      if let error {
+        return (continuation, .failure(error))
+      }
+      let completedData = state.data
+      state.data = Data()
+      return (continuation, .success(completedData))
+    }
+    guard let (continuation, outcome) = result else { return }
+    continuation.resume(with: outcome)
   }
 }

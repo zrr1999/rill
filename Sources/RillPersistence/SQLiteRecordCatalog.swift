@@ -12,7 +12,7 @@ extension SQLitePersistenceSession {
     guard let stored = try storedRecordGraphMetadata() else { return nil }
     let data = try localDataProtector.openBinary(
       stored.protectedGraph, context: Self.recordGraphProtectionContext)
-    guard let manifest = try? JSONDecoder().decode(RecordCatalogManifest.self, from: data),
+    guard let manifest = try? decoder.decode(RecordCatalogManifest.self, from: data),
       (2...4).contains(manifest.schemaVersion)
     else {
       return nil
@@ -61,10 +61,13 @@ extension SQLitePersistenceSession {
   }
 
   private func readRecordPayload(_ reference: RecordGraphPersistenceBlobReference) throws -> Data {
-    let statement = try prepare(
+    let statement = try prepareCached(
       "SELECT record_id, payload_kind, plaintext_size, payload FROM record_payload_blobs WHERE blob_id = ?;"
     )
-    defer { withExtendedLifetime(statement) {} }
+    defer {
+      sqlite3_reset(statement.sqliteStatement)
+      sqlite3_clear_bindings(statement.sqliteStatement)
+    }
 
     try bind([.text(reference.blobID.uuidString)], to: statement)
     guard sqlite3_step(statement.sqliteStatement) == SQLITE_ROW,
@@ -102,14 +105,22 @@ extension SQLitePersistenceSession {
       let wasCatalog: Bool
       if mutation.preservesManifest {
         wasCatalog = true
-      } else if let stored = try storedRecordGraphMetadata() {
-        let data = try localDataProtector.openBinary(
-          stored.protectedGraph, context: Self.recordGraphProtectionContext)
-        wasCatalog =
-          (2...4).contains(
-            (try? JSONDecoder().decode(RecordCatalogManifest.self, from: data).schemaVersion) ?? 0)
       } else {
-        wasCatalog = false
+        let probe = try prepareCached("SELECT 1 FROM record_catalog_nodes LIMIT 1;")
+        defer { sqlite3_reset(probe.sqliteStatement) }
+        let hasCatalogNodes = sqlite3_step(probe.sqliteStatement) == SQLITE_ROW
+        sqlite3_reset(probe.sqliteStatement)
+        if hasCatalogNodes {
+          wasCatalog = true
+        } else if let stored = try storedRecordGraphMetadata() {
+          let data = try localDataProtector.openBinary(
+            stored.protectedGraph, context: Self.recordGraphProtectionContext)
+          wasCatalog =
+            (2...4).contains(
+              (try? decoder.decode(RecordCatalogManifest.self, from: data).schemaVersion) ?? 0)
+        } else {
+          wasCatalog = false
+        }
       }
       let nextRevision = (storedRevision ?? 0) + 1
       let manifestData: Data?
@@ -118,76 +129,102 @@ extension SQLitePersistenceSession {
           throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
         }
         // Authenticate the small clock node instead of decrypting and decoding the entire manifest.
-        let clock = try prepare(
+        let clock = try prepareCached(
           "SELECT payload FROM record_catalog_nodes WHERE key = 'bufferClock/input-sequence';")
-        defer { withExtendedLifetime(clock) {} }
+        defer { sqlite3_reset(clock.sqliteStatement) }
 
         guard sqlite3_step(clock.sqliteStatement) == SQLITE_ROW,
           let sealed = try dataColumn(in: clock, index: 0, maximumByteCount: 256),
-          try JSONDecoder().decode(
+          try decoder.decode(
             UInt64.self,
             from: localDataProtector.openBinary(
               sealed, context: Self.catalogNodeContext("bufferClock/input-sequence"))) > 0
         else { throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot }
-        let update = try prepare("UPDATE record_graph_metadata SET revision = ? WHERE id = 1;")
-        defer { withExtendedLifetime(update) {} }
+        sqlite3_reset(clock.sqliteStatement)
+        let update = try prepareCached("UPDATE record_graph_metadata SET revision = ? WHERE id = 1;")
+        defer {
+          sqlite3_reset(update.sqliteStatement)
+          sqlite3_clear_bindings(update.sqliteStatement)
+        }
 
         try bind([.int(nextRevision)], to: update)
         try step(update, expecting: SQLITE_DONE)
         manifestData = nil
       } else {
-        let data = try JSONEncoder().encode(mutation.manifest)
+        let data = try encoder.encode(mutation.manifest)
         manifestData = data
         let sealed = try localDataProtector.sealBinary(
           data, context: Self.recordGraphProtectionContext)
         try upsertRecordGraphMetadata(protectedGraph: sealed, revision: nextRevision)
       }
-      for key in mutation.removedKeys {
-        let statement = try prepare("DELETE FROM record_catalog_nodes WHERE key = ?;")
-        defer { withExtendedLifetime(statement) {} }
-
-        try bind([.text(key)], to: statement)
-        try step(statement, expecting: SQLITE_DONE)
+      if !mutation.removedKeys.isEmpty {
+        let statement = try prepareCached("DELETE FROM record_catalog_nodes WHERE key = ?;")
+        defer {
+          sqlite3_reset(statement.sqliteStatement)
+          sqlite3_clear_bindings(statement.sqliteStatement)
+        }
+        for key in mutation.removedKeys {
+          sqlite3_reset(statement.sqliteStatement)
+          try bind([.text(key)], to: statement)
+          try step(statement, expecting: SQLITE_DONE)
+        }
       }
-      for node in mutation.upserts {
-        if mutation.preservesManifest, node.kind == .activity {
-          let existing = try prepare(
+      if !mutation.upserts.isEmpty {
+        let existingStatement: Statement? =
+          mutation.preservesManifest && mutation.upserts.contains(where: { $0.kind == .activity })
+          ? try prepareCached(
             "SELECT 1 FROM record_catalog_nodes WHERE key = ? AND kind = ? AND identifier = ?;")
-          defer { withExtendedLifetime(existing) {} }
-
-          try bind([.text(node.key), .text(node.kind.rawValue), .text(node.id)], to: existing)
-          guard sqlite3_step(existing.sqliteStatement) == SQLITE_ROW else {
-            throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
-          }
-        }
-        guard node.id.utf8.count <= 128, node.value.count <= RecordCatalogNode.maximumValueByteCount else {
-          throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
-        }
-        let sealed = try localDataProtector.sealBinary(
-          node.value, context: Self.catalogNodeContext(node.key))
-        let statement = try prepare(
+          : nil
+        let statement = try prepareCached(
           """
           INSERT INTO record_catalog_nodes (key, kind, identifier, payload) VALUES (?, ?, ?, ?)
           ON CONFLICT(key) DO UPDATE SET payload = excluded.payload;
           """)
-        defer { withExtendedLifetime(statement) {} }
-
-        try bind(
-          [.text(node.key), .text(node.kind.rawValue), .text(node.id), .blob(sealed)], to: statement
-        )
-        try step(statement, expecting: SQLITE_DONE)
-        let readback = try prepare(
+        let readback = try prepareCached(
           "SELECT payload FROM record_catalog_nodes WHERE key = ? AND kind = ? AND identifier = ?;")
-        defer { withExtendedLifetime(readback) {} }
-
-        try bind([.text(node.key), .text(node.kind.rawValue), .text(node.id)], to: readback)
-        guard sqlite3_step(readback.sqliteStatement) == SQLITE_ROW,
-          let persisted = try dataColumn(
-            in: readback, index: 0, maximumByteCount: 4 * 1_024 * 1_024),
-          try localDataProtector.openBinary(persisted, context: Self.catalogNodeContext(node.key))
-            == node.value
-        else {
-          throw SQLitePersistenceError.clipboardPersistenceUnavailable
+        defer {
+          if let existingStatement {
+            sqlite3_reset(existingStatement.sqliteStatement)
+            sqlite3_clear_bindings(existingStatement.sqliteStatement)
+          }
+          sqlite3_reset(statement.sqliteStatement)
+          sqlite3_clear_bindings(statement.sqliteStatement)
+          sqlite3_reset(readback.sqliteStatement)
+          sqlite3_clear_bindings(readback.sqliteStatement)
+        }
+        for node in mutation.upserts {
+          if let existingStatement, node.kind == .activity {
+            sqlite3_reset(existingStatement.sqliteStatement)
+            try bind(
+              [.text(node.key), .text(node.kind.rawValue), .text(node.id)],
+              to: existingStatement
+            )
+            guard sqlite3_step(existingStatement.sqliteStatement) == SQLITE_ROW else {
+              throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
+            }
+            sqlite3_reset(existingStatement.sqliteStatement)
+          }
+          guard node.id.utf8.count <= 128, node.value.count <= RecordCatalogNode.maximumValueByteCount else {
+            throw SQLitePersistenceError.clipboardPersistenceInvalidWriteSnapshot
+          }
+          let sealed = try localDataProtector.sealBinary(
+            node.value, context: Self.catalogNodeContext(node.key))
+          sqlite3_reset(statement.sqliteStatement)
+          try bind(
+            [.text(node.key), .text(node.kind.rawValue), .text(node.id), .blob(sealed)], to: statement
+          )
+          try step(statement, expecting: SQLITE_DONE)
+          sqlite3_reset(readback.sqliteStatement)
+          try bind([.text(node.key), .text(node.kind.rawValue), .text(node.id)], to: readback)
+          guard sqlite3_step(readback.sqliteStatement) == SQLITE_ROW,
+            let persisted = try dataColumn(
+              in: readback, index: 0, maximumByteCount: 4 * 1_024 * 1_024),
+            try localDataProtector.openBinary(persisted, context: Self.catalogNodeContext(node.key))
+              == node.value
+          else {
+            throw SQLitePersistenceError.clipboardPersistenceUnavailable
+          }
+          sqlite3_reset(readback.sqliteStatement)
         }
       }
       for id in mutation.removedPayloadBlobIDs { try deleteRecordPayloadBlob(blobID: id) }
@@ -205,11 +242,15 @@ extension SQLitePersistenceSession {
       }
       if let utterance = mutation.catalogedUtterance {
         let recordKey = "record/\(utterance.recordID.description)"
-        let bindFact = try prepare(
+        let bindFact = try prepareCached(
           """
           UPDATE voice_utterance_facts SET record_key = ?, cataloged = 1
           WHERE run_id = ? AND (record_key IS NULL OR record_key = ?);
           """)
+        defer {
+          sqlite3_reset(bindFact.sqliteStatement)
+          sqlite3_clear_bindings(bindFact.sqliteStatement)
+        }
         try bind([.text(recordKey), .text(utterance.runID.uuidString), .text(recordKey)], to: bindFact)
         try step(bindFact, expecting: SQLITE_DONE)
         guard sqlite3_changes(sqlite3_db_handle(bindFact.sqliteStatement)) == 1 else {
@@ -248,10 +289,10 @@ extension SQLitePersistenceSession {
   }
 
   private func catalogPayloadReferences() throws -> [RecordGraphPersistenceBlobReference] {
-    let statement = try prepare(
+    let statement = try prepareCached(
       "SELECT blob_id, record_id, payload_kind, plaintext_size FROM record_payload_blobs ORDER BY blob_id;"
     )
-    defer { withExtendedLifetime(statement) {} }
+    defer { sqlite3_reset(statement.sqliteStatement) }
 
     let limits = RecordStorageLimits.productDefault
     var result: [RecordGraphPersistenceBlobReference] = []
@@ -295,7 +336,7 @@ extension SQLitePersistenceSession {
       Int64(exactly: (fact.createdAt.timeIntervalSince1970 * 1000).rounded()) != nil
     else { throw VoiceUtteranceFactError.tooLarge }
     let body = StoredVoiceUtterance(fact)
-    let encodedBody = try JSONEncoder().encode(body)
+    let encodedBody = try encoder.encode(body)
     guard encodedBody.count <= 4 * 1_024 * 1_024 else { throw VoiceUtteranceFactError.tooLarge }
     try withImmediateTransaction {
       try checkCancellation()
@@ -385,7 +426,7 @@ extension SQLitePersistenceSession {
     guard bodyData.count == sqlite3_column_int64(statement.sqliteStatement, 2),
       audio.count == sqlite3_column_int64(statement.sqliteStatement, 3)
     else { throw SQLitePersistenceError.clipboardPersistenceUnavailable }
-    let stored = try JSONDecoder().decode(StoredVoiceUtterance.self, from: bodyData)
+    let stored = try decoder.decode(StoredVoiceUtterance.self, from: bodyData)
     let fact = stored.fact(runID: runID, audio: audio)
     guard fact.runID == runID, fact.provenance.workflowRunID == runID else {
       throw SQLitePersistenceError.clipboardPersistenceUnavailable

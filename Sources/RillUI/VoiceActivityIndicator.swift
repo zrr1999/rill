@@ -141,6 +141,8 @@ private struct VoiceActivityLayerMeter: NSViewRepresentable {
 
 @MainActor
 private final class VoiceActivityMeterView: NSView {
+  private static let linearTiming = CAMediaTimingFunction(name: .linear)
+
   private var barLayers: [CAGradientLayer] = []
   private var levels: [Float] = []
   private var barWidth: CGFloat = 0
@@ -148,6 +150,8 @@ private final class VoiceActivityMeterView: NSView {
   private var minHeight: CGFloat = 0
   private var maxHeight: CGFloat = 0
   private var lastLayoutBounds = NSRect.zero
+  private var lastAccentColor: NSColor?
+  private var lastBarCount = 0
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -219,9 +223,13 @@ private final class VoiceActivityMeterView: NSView {
       layer?.addSublayer(barLayer)
       return barLayer
     }
+    lastBarCount = 0
   }
 
   private func updateColors(_ accentColor: NSColor) {
+    guard lastBarCount != barLayers.count || lastAccentColor != accentColor else { return }
+    lastBarCount = barLayers.count
+    lastAccentColor = accentColor
     for (index, barLayer) in barLayers.enumerated() {
       let denominator = Double(max(barLayers.count - 1, 1))
       let opacity = 0.48 + (Double(index) / denominator) * 0.34
@@ -236,6 +244,20 @@ private final class VoiceActivityMeterView: NSView {
   private func applyLevels(animated: Bool) {
     guard !barLayers.isEmpty else { return }
 
+    struct AnimationSample {
+      let fromHeight: CGFloat
+      let toHeight: CGFloat
+      let fromOpacity: Float
+      let toOpacity: Float
+    }
+
+    var animations: [AnimationSample] = []
+    if animated {
+      animations.reserveCapacity(barLayers.count)
+    }
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     for (index, barLayer) in barLayers.enumerated() {
       let level = index < levels.count ? levels[index] : 0
       let height = minHeight + CGFloat(level) * (maxHeight - minHeight)
@@ -246,34 +268,45 @@ private final class VoiceActivityMeterView: NSView {
       )
       let targetOpacity = Float(VoiceActivityIndicator.barOpacity(for: level))
 
-      let currentHeight = barLayer.presentation()?.bounds.height ?? barLayer.bounds.height
-      let currentOpacity = barLayer.presentation()?.opacity ?? barLayer.opacity
+      if animated {
+        let presentation = barLayer.presentation()
+        animations.append(
+          AnimationSample(
+            fromHeight: presentation?.bounds.height ?? barLayer.bounds.height,
+            toHeight: height,
+            fromOpacity: presentation?.opacity ?? barLayer.opacity,
+            toOpacity: targetOpacity
+          )
+        )
+      }
 
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
       barLayer.bounds = targetBounds
       barLayer.position = targetPosition
       barLayer.cornerRadius = min(2, barWidth / 2, height / 2)
       barLayer.opacity = targetOpacity
-      CATransaction.commit()
+    }
+    CATransaction.commit()
 
-      guard animated else {
+    guard animated else {
+      for barLayer in barLayers {
         barLayer.removeAllAnimations()
-        continue
       }
+      return
+    }
 
+    for (barLayer, sample) in zip(barLayers, animations) {
       let heightAnimation = CABasicAnimation(keyPath: "bounds.size.height")
-      heightAnimation.fromValue = currentHeight
-      heightAnimation.toValue = height
+      heightAnimation.fromValue = sample.fromHeight
+      heightAnimation.toValue = sample.toHeight
       heightAnimation.duration = VoiceActivityIndicator.meterAnimationDuration
-      heightAnimation.timingFunction = CAMediaTimingFunction(name: .linear)
+      heightAnimation.timingFunction = Self.linearTiming
       barLayer.add(heightAnimation, forKey: "meter.height")
 
       let opacityAnimation = CABasicAnimation(keyPath: "opacity")
-      opacityAnimation.fromValue = currentOpacity
-      opacityAnimation.toValue = targetOpacity
+      opacityAnimation.fromValue = sample.fromOpacity
+      opacityAnimation.toValue = sample.toOpacity
       opacityAnimation.duration = VoiceActivityIndicator.meterAnimationDuration
-      opacityAnimation.timingFunction = CAMediaTimingFunction(name: .linear)
+      opacityAnimation.timingFunction = Self.linearTiming
       barLayer.add(opacityAnimation, forKey: "meter.opacity")
     }
   }

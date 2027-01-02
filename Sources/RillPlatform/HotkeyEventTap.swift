@@ -521,96 +521,103 @@ extension HotkeyEventTap {
       return Unmanaged.passUnretained(event)
     }
 
-    if withLock({ draftEditorActive && pushToTalkRecognizer.activeGesture == nil }) {
+    if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown || type == .scrollWheel {
+      withLock {
+        guard !(draftEditorActive && pushToTalkRecognizer.activeGesture == nil) else { return }
+        doubleCommandTapRecognizer.reset()
+      }
       return Unmanaged.passUnretained(event)
     }
+
     let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-    if handleRecordPanelShortcutRecordingCommitKey(
-      type: type,
-      keyCode: keyCode
-    ) {
-      return nil
-    }
-    let shouldOpenRecordPanel = handleDoubleCommandPanelShortcut(
-      type: type,
-      keyCode: keyCode,
-      flags: event.flags,
-      at: monotonicClock.now
-    )
-    if shouldOpenRecordPanel {
-      emit(.recordPanelRequested)
-    }
-
-    let escapeHandling = handleLiveAudioEscape(
-      type: type,
-      keyCode: keyCode,
-      flags: event.flags
-    )
-    switch escapeHandling {
-    case .passThrough:
-      break
-    case .swallow(let runID):
-      if let runID {
-        emit(.liveAudioCancellationRequested(runID))
+    let flags = event.flags
+    let outcome = withLock { () -> (first: Event?, second: Event?, swallow: Bool) in
+      if draftEditorActive && pushToTalkRecognizer.activeGesture == nil {
+        return (nil, nil, false)
       }
-      return nil
-    }
-
-    let pushToTalkHandling = handlePushToTalk(type: type, keyCode: keyCode, flags: event.flags)
-    switch pushToTalkHandling {
-    case .passThrough:
-      break
-    case .swallow(let emittedEvent):
-      if let emittedEvent {
-        emit(emittedEvent)
+      if handleRecordPanelShortcutRecordingCommitKeyLocked(type: type, keyCode: keyCode) {
+        return (nil, nil, true)
       }
-      return nil
-    }
+      var firstEvent: Event?
+      if isRecordPanelShortcutRouteEnabled, recordPanelHotkeyBinding == .doubleCommand {
+        if doubleCommandTapRecognizer.handle(
+          type: type,
+          keyCode: keyCode,
+          flags: flags,
+          at: monotonicClock.now
+        ) {
+          firstEvent = .recordPanelRequested
+        }
+      } else {
+        doubleCommandTapRecognizer.reset()
+      }
 
-    let screenshot = withLock {
-      guard let screenshotBinding, !draftEditorActive, recordPanelShortcutRecordingSuspensions.isEmpty,
+      switch liveAudioEscapeRecognizer.handle(type: type, keyCode: keyCode, flags: flags) {
+      case .passThrough:
+        break
+      case .swallow(let runID):
+        return (firstEvent, runID.map { .liveAudioCancellationRequested($0) }, true)
+      }
+
+      let pushToTalkHandling: PushToTalkGestureRecognizerOutput
+      if draftEditorActive || !recordPanelShortcutRecordingSuspensions.isEmpty,
+        pushToTalkRecognizer.activeGesture == nil
+      {
+        // The app-local recorder must receive ordinary key events so
+        // it can reject reserved voice chords with its normal feedback.
+        // Only an already-latched voice gesture may continue through
+        // this gate, because its release is required to stop capture.
+        pushToTalkHandling = .passThrough
+      } else {
+        pushToTalkHandling = pushToTalkRecognizer.handle(type: type, keyCode: keyCode, flags: flags)
+      }
+      switch pushToTalkHandling {
+      case .passThrough:
+        break
+      case .swallow(let emittedEvent):
+        return (firstEvent, emittedEvent, true)
+      }
+
+      if let screenshotBinding, !draftEditorActive, recordPanelShortcutRecordingSuspensions.isEmpty,
         screenshotBinding != bufferOutputBinding, screenshotBinding != recordPanelHotkeyBinding
-      else {
+      {
+        if case .swallow(let shouldEmit) = screenshotRecognizer.handle(
+          type: type, keyCode: keyCode, flags: flags, binding: screenshotBinding)
+        {
+          return (firstEvent, shouldEmit ? .screenshotRequested : nil, true)
+        }
+      } else {
         screenshotRecognizer.reset()
-        return RecordPanelShortcutRecognizerOutput.passThrough
       }
-      return screenshotRecognizer.handle(type: type, keyCode: keyCode, flags: event.flags, binding: screenshotBinding)
-    }
-    if case .swallow(let shouldEmit) = screenshot {
-      if shouldEmit { emit(.screenshotRequested) }
-      return nil
-    }
 
-    let bufferHandling = withLock {
-      guard !draftEditorActive, recordPanelShortcutRecordingSuspensions.isEmpty,
+      if !draftEditorActive, recordPanelShortcutRecordingSuspensions.isEmpty,
         bufferOutputBinding != recordPanelHotkeyBinding
-      else {
+      {
+        if case .swallow(let shouldEmit) = bufferOutputRecognizer.handle(
+          type: type, keyCode: keyCode, flags: flags, binding: bufferOutputBinding)
+        {
+          return (firstEvent, shouldEmit ? .recordBufferOutputRequested : nil, true)
+        }
+      } else {
         bufferOutputRecognizer.reset()
-        return RecordPanelShortcutRecognizerOutput.passThrough
       }
-      return bufferOutputRecognizer.handle(type: type, keyCode: keyCode, flags: event.flags, binding: bufferOutputBinding)
-    }
-    if case .swallow(let shouldEmit) = bufferHandling {
-      if shouldEmit { emit(.recordBufferOutputRequested) }
-      return nil
+
+      if isRecordPanelShortcutRouteEnabled {
+        if case .swallow(let shouldEmit) = recordPanelShortcutRecognizer.handle(
+          type: type, keyCode: keyCode, flags: flags, binding: recordPanelHotkeyBinding)
+        {
+          return (firstEvent, shouldEmit ? .recordPanelRequested : nil, true)
+        }
+      } else {
+        recordPanelShortcutRecognizer.reset()
+      }
+
+      return (firstEvent, nil, false)
     }
 
-    let recordPanelHandling = handleRecordPanelShortcut(
-      type: type,
-      keyCode: keyCode,
-      flags: event.flags
-    )
-    switch recordPanelHandling {
-    case .passThrough:
-      break
-    case .swallow(let shouldEmit):
-      if shouldEmit {
-        emit(.recordPanelRequested)
-      }
-      return nil
-    }
-
-    return Unmanaged.passUnretained(event)
+    if let first = outcome.first { emit(first) }
+    if let second = outcome.second { emit(second) }
+    return outcome.swallow ? nil : Unmanaged.passUnretained(event)
   }
 
   private func handleLiveAudioEscape(
@@ -688,26 +695,33 @@ extension HotkeyEventTap {
     keyCode: CGKeyCode
   ) -> Bool {
     withLock {
-      guard type == .keyDown || type == .keyUp else { return false }
-      let matchingSuspensions =
-        recordPanelShortcutRecordingCommitKeyCodes
-        .compactMap { suspensionID, commitKeyCode in
-          commitKeyCode == keyCode ? suspensionID : nil
-        }
-      guard !matchingSuspensions.isEmpty else { return false }
-
-      if type == .keyUp {
-        for suspensionID in matchingSuspensions {
-          recordPanelShortcutRecordingCommitKeyCodes.removeValue(
-            forKey: suspensionID
-          )
-          recordPanelShortcutRecordingSuspensions.remove(suspensionID)
-        }
-        recordPanelShortcutRecognizer.reset()
-        doubleCommandTapRecognizer.reset()
-      }
-      return true
+      handleRecordPanelShortcutRecordingCommitKeyLocked(type: type, keyCode: keyCode)
     }
+  }
+
+  private func handleRecordPanelShortcutRecordingCommitKeyLocked(
+    type: CGEventType,
+    keyCode: CGKeyCode
+  ) -> Bool {
+    guard type == .keyDown || type == .keyUp else { return false }
+    let matchingSuspensions =
+      recordPanelShortcutRecordingCommitKeyCodes
+      .compactMap { suspensionID, commitKeyCode in
+        commitKeyCode == keyCode ? suspensionID : nil
+      }
+    guard !matchingSuspensions.isEmpty else { return false }
+
+    if type == .keyUp {
+      for suspensionID in matchingSuspensions {
+        recordPanelShortcutRecordingCommitKeyCodes.removeValue(
+          forKey: suspensionID
+        )
+        recordPanelShortcutRecordingSuspensions.remove(suspensionID)
+      }
+      recordPanelShortcutRecognizer.reset()
+      doubleCommandTapRecognizer.reset()
+    }
+    return true
   }
 
   private func emit(_ event: Event) {

@@ -120,7 +120,7 @@ struct RillApplication: App {
       globalInputCapability: model.globalInputCapability,
       systemClipboardCaptureEnabled: model.settings.systemClipboardCaptureEnabled,
       clipboardCaptureState: model.systemClipboardCaptureControlSnapshot.state,
-      recordCount: model.recordCount
+      recordCount: model.hasRecords ? 1 : 0
     )
   }
 }

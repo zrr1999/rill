@@ -1,8 +1,16 @@
 import Foundation
 
+private enum CatalogLocales {
+  static let english = Locale(identifier: "en")
+  static let simplifiedChinese = Locale(identifier: "zh-Hans")
+}
+
 extension AppLanguage {
   var locale: Locale {
-    Locale(identifier: self == .english ? "en" : "zh-Hans")
+    switch self {
+    case .english: CatalogLocales.english
+    case .simplifiedChinese: CatalogLocales.simplifiedChinese
+    }
   }
 
   var localizationBundle: Bundle {

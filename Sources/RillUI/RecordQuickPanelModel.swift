@@ -79,14 +79,31 @@ public enum RecordSemanticPanelState: Equatable {
 public final class RecordQuickPanelModel {
   public var pasteTargetName: String?
   public private(set) var collections: [RecordCollection] = []
-  public private(set) var collectionID: RecordCollectionID?
+  public private(set) var collectionID: RecordCollectionID? {
+    didSet { refreshSelectableResults() }
+  }
 
-  public private(set) var searchText = ""
-  public private(set) var pinnedOnly = false
-  public private(set) var currentAppOnly = false
-  public private(set) var kind: RecordPayloadKind?
-  public private(set) var selectedID: RecordID?
-  public private(set) var results: [RecordSummary] = []
+  public private(set) var searchText = "" {
+    didSet { refreshSelectableResults() }
+  }
+  public private(set) var pinnedOnly = false {
+    didSet { refreshSelectableResults() }
+  }
+  public private(set) var currentAppOnly = false {
+    didSet { refreshSelectableResults() }
+  }
+  public private(set) var kind: RecordPayloadKind? {
+    didSet { refreshSelectableResults() }
+  }
+  public private(set) var selectedID: RecordID? {
+    didSet { refreshSelectedRecord() }
+  }
+  public private(set) var results: [RecordSummary] = [] {
+    didSet { refreshAdditionalSemanticResults() }
+  }
+  public private(set) var additionalSemanticResults: [RecordSummary] = []
+  public private(set) var selectableResults: [RecordSummary] = []
+  public private(set) var selectedRecord: RecordSummary?
   public private(set) var capacity = RecordCapacity(count: 0, byteCount: 0)
   public private(set) var isSearching = false
   public private(set) var isPreviewVisible = false
@@ -97,7 +114,9 @@ public final class RecordQuickPanelModel {
   public let buffers: RecordBufferModel
   public let cleanup: RecordCleanupModel
   public let jev: RecordJevPanelModel?
-  public private(set) var semanticResults: [RecordSummary] = []
+  public private(set) var semanticResults: [RecordSummary] = [] {
+    didSet { refreshAdditionalSemanticResults() }
+  }
   public private(set) var semanticState: RecordSemanticPanelState = .idle
   public private(set) var semanticProgress: RecordSemanticSearchProgress?
   public private(set) var semanticLimitedRecordCount = 0
@@ -105,7 +124,13 @@ public final class RecordQuickPanelModel {
   private var semanticRequestID: UUID?
   private var semanticTasks: [UUID: Task<Void, Never>] = [:]
   private let store: RecordStore
-  private var sourceBundleIdentifier: String?
+  private var sourceBundleIdentifier: String? {
+    didSet {
+      if currentAppOnly {
+        refreshSelectableResults()
+      }
+    }
+  }
   private var observationTask: Task<Void, Never>?
   private var searchTask: Task<Void, Never>?
   private var previewTask: Task<Void, Never>?
@@ -116,7 +141,9 @@ public final class RecordQuickPanelModel {
   private var searchRevision: UInt64?
   private var catalogRevision: UInt64?
   private var searchCursor: RecordSearchCursor?
-  private var resultsQuery: RecordQuery?
+  private var resultsQuery: RecordQuery? {
+    didSet { refreshSelectableResults() }
+  }
 
   public init(
     store: RecordStore,
@@ -269,11 +296,6 @@ public final class RecordQuickPanelModel {
   public var canSearchByMeaning: Bool {
     semanticSearch != nil && kind != .image && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-  public var additionalSemanticResults: [RecordSummary] {
-    let existing = Set(results.map(\.id))
-    return semanticResults.filter { !existing.contains($0.id) }
-  }
-
   private var currentQuery: RecordQuery {
     RecordQuery(
       text: searchText, collectionID: collectionID, sourceBundleIdentifier: currentAppOnly ? sourceBundleIdentifier : nil,
@@ -282,8 +304,30 @@ public final class RecordQuickPanelModel {
 
   // Keep the previous page visible while typing, but never submit it for a different query.
   var resultsMatchQuery: Bool { resultsQuery == currentQuery }
-  public var selectableResults: [RecordSummary] { resultsMatchQuery ? results + additionalSemanticResults : [] }
-  public var selectedRecord: RecordSummary? { selectableResults.first { $0.id == selectedID } }
+
+  private func refreshAdditionalSemanticResults() {
+    let existing = Set(results.map(\.id))
+    let updated = semanticResults.filter { !existing.contains($0.id) }
+    if additionalSemanticResults != updated {
+      additionalSemanticResults = updated
+    }
+    refreshSelectableResults()
+  }
+
+  private func refreshSelectableResults() {
+    let updated = resultsMatchQuery ? results + additionalSemanticResults : []
+    if selectableResults != updated {
+      selectableResults = updated
+    }
+    refreshSelectedRecord()
+  }
+
+  private func refreshSelectedRecord() {
+    let updated = selectableResults.first { $0.id == selectedID }
+    if selectedRecord != updated {
+      selectedRecord = updated
+    }
+  }
 
   public func cancelSemanticSearch() {
     jev?.invalidate()

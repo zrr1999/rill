@@ -9,6 +9,8 @@ package struct WakePhraseMatch: Sendable, Equatable {
 /// transcript. Matching ignores punctuation, symbols, whitespace, case, width,
 /// and diacritics, but deliberately does not use fuzzy or phonetic guessing.
 package enum WakePhraseMatcher {
+  private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
   private struct ComparableText {
     var scalars: [Unicode.Scalar]
     var sourceEnds: [String.Index]
@@ -64,7 +66,7 @@ package enum WakePhraseMatcher {
         .precomposedStringWithCompatibilityMapping
         .folding(
           options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-          locale: Locale(identifier: "en_US_POSIX")
+          locale: Self.posixLocale
         )
       for scalar in normalized.unicodeScalars where !isIgnored(scalar) {
         result.scalars.append(scalar)

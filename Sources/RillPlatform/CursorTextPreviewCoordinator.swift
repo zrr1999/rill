@@ -307,6 +307,11 @@ public actor CursorTextPreviewCoordinator {
       )
       return false
     }
+    if current.previewText == text {
+      current.lastWriteAt = now()
+      transaction = current
+      return true
+    }
 
     let prefixLength = Self.commonPrefixUTF16Length(current.previewText, text)
     let replacedSuffixRange = NSRange(
@@ -423,20 +428,23 @@ public actor CursorTextPreviewCoordinator {
 
   static func commonPrefixUTF16Length(_ lhs: String, _ rhs: String) -> Int {
     var length = 0
-    var left = lhs.makeIterator()
-    var right = rhs.makeIterator()
-    while let leftCharacter = left.next(), let rightCharacter = right.next(),
-      leftCharacter == rightCharacter
-    {
-      length += String(leftCharacter).utf16.count
+    var left = lhs.startIndex
+    var right = rhs.startIndex
+    while left < lhs.endIndex, right < rhs.endIndex, lhs[left] == rhs[right] {
+      let nextLeft = lhs.index(after: left)
+      length += lhs.utf16.distance(from: left, to: nextLeft)
+      left = nextLeft
+      right = rhs.index(after: right)
     }
     return length
   }
 
   static func utf16Suffix(_ text: String, from offset: Int) -> String {
-    let units = Array(text.utf16)
-    guard offset < units.count else { return "" }
-    return String(decoding: units[offset...], as: UTF16.self)
+    guard offset > 0 else { return text }
+    let utf16 = text.utf16
+    guard offset < utf16.count else { return "" }
+    let start = utf16.index(utf16.startIndex, offsetBy: offset)
+    return String(utf16[start...]) ?? String(decoding: Array(utf16.dropFirst(offset)), as: UTF16.self)
   }
 }
 
@@ -464,6 +472,7 @@ final class SystemCursorTextPreviewTarget: CursorTextPreviewTarget, @unchecked S
     let element = unsafeDowncast(focusedValue, to: AXUIElement.self)
     var processIdentifier: pid_t = 0
     guard AXUIElementGetPid(element, &processIdentifier) == .success else { return nil }
+    _ = AXUIElementSetMessagingTimeout(element, 0.04)
     let subrole = copyString(kAXSubroleAttribute as CFString, from: element)
     guard subrole != "AXSecureTextField" else { return nil }
     return SystemCursorTextPreviewTarget(
@@ -603,14 +612,14 @@ final class SystemCursorTextPreviewTarget: CursorTextPreviewTarget, @unchecked S
   }
 
   private static func utf16Substring(_ text: String, in range: NSRange) -> String? {
-    let units = Array(text.utf16)
+    let utf16 = text.utf16
     guard range.location >= 0,
       range.length >= 0,
-      range.location + range.length <= units.count
+      range.location + range.length <= utf16.count
     else { return nil }
-    return String(
-      decoding: units[range.location..<(range.location + range.length)],
-      as: UTF16.self
-    )
+    let start = utf16.index(utf16.startIndex, offsetBy: range.location)
+    let end = utf16.index(start, offsetBy: range.length)
+    return String(utf16[start..<end])
+      ?? String(decoding: Array(utf16[start..<end]), as: UTF16.self)
   }
 }

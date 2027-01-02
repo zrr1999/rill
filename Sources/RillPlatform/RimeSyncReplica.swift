@@ -25,6 +25,30 @@ public final class RimeSyncReplica: ICloudSyncReplica {
   private nonisolated static let limit = 64 * 1_024 * 1_024
   private var snapshots: [String: (URL, String)] = [:]
   private var lastExport: ExportState?
+  private var cachedExports: [URL: CachedExport] = [:]
+  private var cachedInstallation: CachedInstallation?
+
+  private struct FileStamp: Equatable, Sendable {
+    let dev: dev_t
+    let ino: ino_t
+    let mtimeSec: Int
+    let mtimeNsec: Int
+    let ctimeSec: Int
+    let ctimeNsec: Int
+    let size: off_t
+  }
+
+  private struct CachedExport: Sendable {
+    let stamp: FileStamp
+    let owner: UUID
+    let id: String
+    let fingerprint: String
+  }
+
+  private struct CachedInstallation: Sendable {
+    let stamp: FileStamp
+    let uuid: UUID
+  }
 
   private struct ExportState: Equatable, Sendable {
     let installation: UUID
@@ -133,17 +157,36 @@ public final class RimeSyncReplica: ICloudSyncReplica {
 
   public func index() async throws -> [String: String] {
     let exchange = exchange
-    snapshots = try await Self.perform {
-      let own = try exchange.installation()
+    let previousCache = cachedExports
+    let previousInstallation = cachedInstallation
+    let (indexed, updatedCache, updatedInstallation) = try await Self.perform {
+      let (own, installationCache) = try Self.cachedInstallationID(
+        in: exchange, cached: previousInstallation)
       return try exchange.withLock {
         var result: [String: (URL, String)] = [:]
+        var nextCache: [URL: CachedExport] = [:]
         for url in try Self.snapshotFiles(in: exchange, owner: own) {
+          if let stamp = Self.regularFileStamp(at: url, limit: Self.limit),
+            let cached = previousCache[url], cached.stamp == stamp, cached.owner == own
+          {
+            result[cached.id] = (url, cached.fingerprint)
+            nextCache[url] = cached
+            continue
+          }
           let snapshot = try Self.snapshot(at: url, owner: own)
-          result[snapshot.id] = (url, ICloudSyncEncoding.fingerprint(snapshot.bytes))
+          let fingerprint = ICloudSyncEncoding.fingerprint(snapshot.bytes)
+          result[snapshot.id] = (url, fingerprint)
+          if let stamp = Self.regularFileStamp(at: url, limit: Self.limit) {
+            nextCache[url] = CachedExport(
+              stamp: stamp, owner: own, id: snapshot.id, fingerprint: fingerprint)
+          }
         }
-        return result
+        return (result, nextCache, installationCache)
       }
     }
+    snapshots = indexed
+    cachedExports = updatedCache
+    cachedInstallation = updatedInstallation
     return snapshots.mapValues { $0.1 }
   }
 
@@ -159,12 +202,21 @@ public final class RimeSyncReplica: ICloudSyncReplica {
 
   public func contains(_ localID: String) async throws -> Bool {
     // Empty or temporarily missing exports do not delete another Mac's words.
-    try localID.hasPrefix(exchange.installation().uuidString + ".")
+    let (own, updatedInstallation) = try Self.cachedInstallationID(
+      in: exchange, cached: cachedInstallation)
+    cachedInstallation = updatedInstallation
+    return localID.hasPrefix(own.uuidString + ".")
   }
 
   public func validateUpload(_ localID: String, fingerprint: String?) async throws {
-    guard let fingerprint else { throw ICloudSyncError.conflict }
-    _ = try await read(localID, matching: fingerprint)
+    guard let fingerprint, let (url, _) = snapshots[localID] else { throw ICloudSyncError.conflict }
+    let exchange = exchange
+    try await Self.perform {
+      let snapshot = try exchange.withLock { try Self.snapshot(at: url, owner: exchange.installation()) }
+      guard snapshot.id == localID, ICloudSyncEncoding.fingerprint(snapshot.bytes) == fingerprint else {
+        throw ICloudSyncError.conflict
+      }
+    }
   }
 
   public func apply(_ body: Data?, id: String, localID: String?) async throws -> (id: String, fingerprint: String)? {
@@ -211,6 +263,40 @@ public final class RimeSyncReplica: ICloudSyncReplica {
     return item
   }
 
+  private nonisolated static func cachedInstallationID(
+    in exchange: RimeDictionaryExchange, cached: CachedInstallation?
+  ) throws -> (UUID, CachedInstallation?) {
+    let url = exchange.profile.appendingPathComponent("installation.yaml")
+    if let stamp = regularFileStamp(at: url, limit: limit), let cached, cached.stamp == stamp {
+      return (cached.uuid, cached)
+    }
+    let uuid = try exchange.installation()
+    let updated = regularFileStamp(at: url, limit: limit).map {
+      CachedInstallation(stamp: $0, uuid: uuid)
+    }
+    return (uuid, updated)
+  }
+
+  private nonisolated static func regularFileStamp(at url: URL, limit: Int) -> FileStamp? {
+    var info = stat()
+    guard lstat(url.path, &info) == 0,
+      (info.st_mode & S_IFMT) == S_IFREG,
+      info.st_size >= 0, info.st_size <= off_t(limit)
+    else { return nil }
+    return FileStamp(
+      dev: info.st_dev,
+      ino: info.st_ino,
+      mtimeSec: info.st_mtimespec.tv_sec,
+      mtimeNsec: info.st_mtimespec.tv_nsec,
+      ctimeSec: info.st_ctimespec.tv_sec,
+      ctimeNsec: info.st_ctimespec.tv_nsec,
+      size: info.st_size
+    )
+  }
+
+  private nonisolated static let dbNamePrefix = Array("#@/db_name\t".utf8)
+  private nonisolated static let userdbSuffix = Array(".userdb".utf8)
+
   private nonisolated static func validate(_ item: Snapshot) throws {
     let name = item.dictionary
     guard !name.isEmpty, !name.hasPrefix("."), name.utf8.count <= 128,
@@ -218,8 +304,24 @@ public final class RimeSyncReplica: ICloudSyncReplica {
       item.bytes.count <= limit, let text = String(data: item.bytes, encoding: .utf8)
     else { throw ICloudSyncError.invalidData }
     // librime selects the destination from embedded metadata, not the filename.
-    let names = text.split(separator: "\n").filter { $0.hasPrefix("#@/db_name\t") }
-    guard names.count == 1, names[0] == "#@/db_name\t" + name || names[0] == "#@/db_name\t" + name + ".userdb"
-    else { throw ICloudSyncError.invalidData }
+    let exact = Array(name.utf8)
+    let withSuffix = exact + userdbSuffix
+    var matchCount = 0
+    let utf8 = text.utf8
+    var lineStart = utf8.startIndex
+    while lineStart < utf8.endIndex {
+      let lineEnd = utf8[lineStart...].firstIndex(of: 0x0A) ?? utf8.endIndex
+      let line = utf8[lineStart..<lineEnd]
+      if line.starts(with: dbNamePrefix) {
+        let value = line.dropFirst(dbNamePrefix.count)
+        guard value.elementsEqual(exact) || value.elementsEqual(withSuffix) else {
+          throw ICloudSyncError.invalidData
+        }
+        matchCount += 1
+        if matchCount > 1 { throw ICloudSyncError.invalidData }
+      }
+      lineStart = lineEnd < utf8.endIndex ? utf8.index(after: lineEnd) : utf8.endIndex
+    }
+    guard matchCount == 1 else { throw ICloudSyncError.invalidData }
   }
 }

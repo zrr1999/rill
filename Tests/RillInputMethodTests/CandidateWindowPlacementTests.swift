@@ -58,11 +58,16 @@ struct CandidateWindowPlacementTests {
     #expect(panel.frame.minX == frame.minX + 14)
     #expect(panel.frame.width > frame.width)
     #expect(panel.frame.height < frame.height)
+    #expect(panel.frame.height == stack.fittingSize.height)
     #expect(panel.presentations == 1)
+    let narrowFrameUpdates = panel.frameUpdates
+    window.show(choices(["输入法候选窗口"], selected: 0), at: caret.offsetBy(dx: 14, dy: 0))
+    #expect(panel.frameUpdates == narrowFrameUpdates)
     window.hide()
     window.show(choices(["你", "呢"], selected: 0), at: caret)
     #expect(panel.presentations == 2)
     #expect(panel.frame == frame)
+    #expect(panel.frame.height == stack.fittingSize.height)
   }
 
   @Test @MainActor func emptyCandidatesDismissOnceWithoutQueryingTheClient() throws {

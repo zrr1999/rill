@@ -11,7 +11,7 @@ struct RecordSearchMatcher: Sendable {
     keywords = text.split(whereSeparator: \.isWhitespace).map(String.init)
     guard query.matching == .approximate, text.utf8.count <= 160,
       text.unicodeScalars.allSatisfy(\.isASCII), !text.contains("://"), !text.hasPrefix("/"),
-      text.contains(" ") || text.range(of: "[0-9]{3,}", options: .regularExpression) == nil
+      text.contains(" ") || !SearchText.containsThreeConsecutiveASCIIDigits(text)
     else {
       words = []
       canApproximate = false

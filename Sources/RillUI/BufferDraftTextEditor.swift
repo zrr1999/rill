@@ -38,7 +38,10 @@ struct BufferDraftTextEditor: NSViewRepresentable {
     view.string = session.text
     view.delegate = context.coordinator
     view.onSubmit = { [weak model] in model?.send() }
-    view.onFocusChanged = { [weak session] focused in session?.isFocused = focused }
+    view.onFocusChanged = { [weak session] focused in
+      guard let session, session.isFocused != focused else { return }
+      session.isFocused = focused
+    }
     view.onCompositionEnded = { [weak coordinator = context.coordinator, weak view] in
       if let view { coordinator?.changed(view) }
     }
@@ -74,8 +77,15 @@ struct BufferDraftTextEditor: NSViewRepresentable {
 
     func changed(_ view: NSTextView) {
       guard !isUpdating else { return }
-      session.hasMarkedText = view.hasMarkedText()
-      session.selection = .init(location: view.selectedRange().location, length: view.selectedRange().length)
+      let hasMarkedText = view.hasMarkedText()
+      if session.hasMarkedText != hasMarkedText {
+        session.hasMarkedText = hasMarkedText
+      }
+      let selectedRange = view.selectedRange()
+      let selection = BufferTextRange(location: selectedRange.location, length: selectedRange.length)
+      if session.selection != selection {
+        session.selection = selection
+      }
       model.edit(view.string, sessionID: session.id)
     }
 
@@ -83,16 +93,25 @@ struct BufferDraftTextEditor: NSViewRepresentable {
       if let view = notification.object as? NSTextView { changed(view) }
     }
 
-    func textDidBeginEditing(_ notification: Notification) { session.isFocused = true }
+    func textDidBeginEditing(_ notification: Notification) {
+      if !session.isFocused { session.isFocused = true }
+    }
     func textDidEndEditing(_ notification: Notification) {
-      session.isFocused = false
+      if session.isFocused { session.isFocused = false }
       if let view = notification.object as? NSTextView { changed(view) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
       guard !isUpdating, let view = notification.object as? NSTextView else { return }
-      session.selection = .init(location: view.selectedRange().location, length: view.selectedRange().length)
-      session.hasMarkedText = view.hasMarkedText()
+      let selectedRange = view.selectedRange()
+      let selection = BufferTextRange(location: selectedRange.location, length: selectedRange.length)
+      if session.selection != selection {
+        session.selection = selection
+      }
+      let hasMarkedText = view.hasMarkedText()
+      if session.hasMarkedText != hasMarkedText {
+        session.hasMarkedText = hasMarkedText
+      }
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -101,7 +120,7 @@ struct BufferDraftTextEditor: NSViewRepresentable {
       else { return false }
       if selector == #selector(NSResponder.cancelOperation(_:)) {
         textView.window?.makeFirstResponder(nil)
-        session.isFocused = false
+        if session.isFocused { session.isFocused = false }
         return true
       }
       return false

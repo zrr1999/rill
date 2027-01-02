@@ -37,10 +37,14 @@ extension SQLitePersistenceSession {
   }
 
   func memories() throws -> [LongTermMemory] {
-    try readMemories().map { memory in
+    let list = try readMemories()
+    guard !list.isEmpty else { return [] }
+    let sourceIDs = Array(Set(list.flatMap { $0.sources.map(\.sourceID.uuidString) }))
+    let existingSourceIDs = try existingHistorySourceIDs(sourceIDs)
+    return list.map { memory in
       var memory = memory
-      memory.sourceHistoryDeleted = try memory.sources.allSatisfy {
-        try historyRecords(sourceID: $0.sourceID).isEmpty
+      memory.sourceHistoryDeleted = memory.sources.allSatisfy {
+        !existingSourceIDs.contains($0.sourceID.uuidString)
       }
       return memory
     }
@@ -49,7 +53,7 @@ extension SQLitePersistenceSession {
   func saveMemory(_ memory: LongTermMemory, expectedRevision: Int64) throws {
     guard memory.isValid else { throw ContextCorrectionError.invalidReference }
     try withImmediateTransaction {
-      let existing = try readMemories().first { $0.id == memory.id }
+      let existing = try readMemory(id: memory.id)
       guard let existing, existing.revision == expectedRevision,
         memory.sources == existing.sources, memory.scope == existing.scope,
         memory.evidenceKind == existing.evidenceKind
@@ -57,7 +61,7 @@ extension SQLitePersistenceSession {
       var updated = memory
       updated.revision = existing.revision + 1
       if updated.confirmed, updated.state == .active, let replacedID = updated.replacesMemoryID,
-        var replaced = try readMemories().first(where: { $0.id == replacedID })
+        var replaced = try readMemory(id: replacedID)
       {
         guard !replaced.locked, replaced.scope == updated.scope else { throw ContextCorrectionError.invalidReference }
         replaced.state = .archived
@@ -71,7 +75,7 @@ extension SQLitePersistenceSession {
 
   func deleteMemory(id: UUID, expectedRevision: Int64) throws {
     try withImmediateTransaction {
-      guard let memory = try readMemories().first(where: { $0.id == id }),
+      guard let memory = try readMemory(id: id),
         memory.revision == expectedRevision
       else { throw ContextCorrectionError.staleSource }
       for source in memory.sources {
@@ -385,6 +389,54 @@ extension SQLitePersistenceSession {
         .int(version.revision), skipped.map(SQLiteBinding.text) ?? .null,
         .text(version.sourceID.uuidString), .int(version.revision),
       ])
+  }
+
+  private func readMemory(id: UUID) throws -> LongTermMemory? {
+    let statement = try prepare("SELECT id, payload FROM context_memories WHERE id = ?;")
+    defer { withExtendedLifetime(statement) {} }
+
+    try bind([.text(id.uuidString)], to: statement)
+    guard try memoryHasRow(statement) else { return nil }
+    guard let rowID = textColumn(in: statement, index: 0), let payload = textColumn(in: statement, index: 1) else {
+      throw ContextCorrectionError.invalidReference
+    }
+    let memory = try decoder.decode(
+      LongTermMemory.self,
+      from: Data(openString(payload, context: LocalDataProtectionContext(namespace: "context-memory", recordID: rowID, field: "payload")).utf8))
+    guard memory.id == id, rowID == id.uuidString, memory.isValid else { throw ContextCorrectionError.invalidReference }
+    return memory
+  }
+
+  private func existingHistorySourceIDs(_ sourceIDs: [String]) throws -> Set<String> {
+    guard !sourceIDs.isEmpty else { return [] }
+    let generation = try currentRunHistoryWriteGeneration().value
+    var existing: Set<String> = []
+    let chunkSize = 500
+    var start = 0
+    while start < sourceIDs.count {
+      let end = min(sourceIDs.count, start + chunkSize)
+      let chunk = sourceIDs[start..<end]
+      let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+      let statement = try prepare(
+        """
+        SELECT DISTINCT COALESCE(run_id, id)
+        FROM history_records
+        WHERE write_generation = ? AND COALESCE(run_id, id) IN (\(placeholders));
+        """
+      )
+      defer { withExtendedLifetime(statement) {} }
+
+      var bindings: [SQLiteBinding] = [.int(generation)]
+      bindings.append(contentsOf: chunk.map(SQLiteBinding.text))
+      try bind(bindings, to: statement)
+      while try memoryHasRow(statement) {
+        if let value = textColumn(in: statement, index: 0) {
+          existing.insert(value)
+        }
+      }
+      start = end
+    }
+    return existing
   }
 
   private func readMemories() throws -> [LongTermMemory] {

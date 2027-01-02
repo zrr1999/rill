@@ -133,6 +133,15 @@ final class LocalDataProtectionTests: XCTestCase {
     assertProtectionError(.invalidEnvelopeEncoding) {
       _ = try protector.open("rill:v1:AA==\n", context: context)
     }
+    assertProtectionError(.invalidEnvelopeEncoding) {
+      _ = try protector.open("rill:v1:AA=", context: context)
+    }
+    assertProtectionError(.invalidEnvelopeEncoding) {
+      _ = try protector.open("rill:v1:AB==", context: context)
+    }
+    assertProtectionError(.invalidEnvelopeEncoding) {
+      _ = try protector.open("rill:v1:AAB=", context: context)
+    }
     assertProtectionError(.malformedSealedBox) {
       _ = try protector.open(
         "rill:v1:\(Data([0x00]).base64EncodedString())",

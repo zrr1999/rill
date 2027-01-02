@@ -900,10 +900,10 @@ struct SQLitePersistenceSession {
   }
 
   func storedRecordGraphMetadata() throws -> StoredRecordGraphMetadata? {
-    let statement = try prepare(
+    let statement = try prepareCached(
       "SELECT revision, payload FROM record_graph_metadata WHERE id = 1;"
     )
-    defer { withExtendedLifetime(statement) {} }
+    defer { sqlite3_reset(statement.sqliteStatement) }
 
     switch sqlite3_step(statement.sqliteStatement) {
     case SQLITE_DONE:
@@ -927,8 +927,8 @@ struct SQLitePersistenceSession {
   }
 
   func storedRecordGraphRevision() throws -> Int64? {
-    let statement = try prepare("SELECT revision FROM record_graph_metadata WHERE id = 1;")
-    defer { withExtendedLifetime(statement) {} }
+    let statement = try prepareCached("SELECT revision FROM record_graph_metadata WHERE id = 1;")
+    defer { sqlite3_reset(statement.sqliteStatement) }
 
     switch sqlite3_step(statement.sqliteStatement) {
     case SQLITE_DONE:
@@ -1085,7 +1085,7 @@ struct SQLitePersistenceSession {
     protectedGraph: Data,
     revision: Int64
   ) throws {
-    let statement = try prepare(
+    let statement = try prepareCached(
       """
       INSERT INTO record_graph_metadata (id, revision, payload)
       VALUES (1, ?, ?)
@@ -1094,21 +1094,27 @@ struct SQLitePersistenceSession {
           payload = excluded.payload;
       """
     )
-    defer { withExtendedLifetime(statement) {} }
+    defer {
+      sqlite3_reset(statement.sqliteStatement)
+      sqlite3_clear_bindings(statement.sqliteStatement)
+    }
 
     try bind([.int(revision), .blob(protectedGraph)], to: statement)
     try step(statement, expecting: SQLITE_DONE)
   }
 
   func insertRecordPayloadBlob(_ blob: PreparedRecordPayloadBlob) throws {
-    let statement = try prepare(
+    let statement = try prepareCached(
       """
       INSERT INTO record_payload_blobs (
           blob_id, record_id, payload_kind, payload, plaintext_size, state_id
       ) VALUES (?, ?, ?, ?, ?, 1);
       """
     )
-    defer { withExtendedLifetime(statement) {} }
+    defer {
+      sqlite3_reset(statement.sqliteStatement)
+      sqlite3_clear_bindings(statement.sqliteStatement)
+    }
 
     try bind(
       [
@@ -1128,8 +1134,11 @@ struct SQLitePersistenceSession {
   }
 
   func deleteRecordPayloadBlob(blobID: UUID) throws {
-    let statement = try prepare("DELETE FROM record_payload_blobs WHERE blob_id = ?;")
-    defer { withExtendedLifetime(statement) {} }
+    let statement = try prepareCached("DELETE FROM record_payload_blobs WHERE blob_id = ?;")
+    defer {
+      sqlite3_reset(statement.sqliteStatement)
+      sqlite3_clear_bindings(statement.sqliteStatement)
+    }
 
     try bind([.text(blobID.uuidString)], to: statement)
     try step(statement, expecting: SQLITE_DONE)
@@ -1540,6 +1549,17 @@ struct SQLitePersistenceSession {
   func prepare(_ sql: String) throws -> Statement {
     do {
       return try database.makeStatement(sql: sql)
+    } catch let error as DatabaseError {
+      throw SQLitePersistenceError.preparingStatement(error.message ?? "Unable to prepare SQL.")
+    }
+  }
+
+  func prepareCached(_ sql: String) throws -> Statement {
+    do {
+      let statement = try database.cachedStatement(sql: sql)
+      sqlite3_reset(statement.sqliteStatement)
+      sqlite3_clear_bindings(statement.sqliteStatement)
+      return statement
     } catch let error as DatabaseError {
       throw SQLitePersistenceError.preparingStatement(error.message ?? "Unable to prepare SQL.")
     }

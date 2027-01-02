@@ -33,6 +33,8 @@ public final class VoiceRunModel {
   @ObservationIgnored var liveSubtitleMeterRefreshGeneration = 0
   var updateLiveSubtitlePanelAction: (@MainActor (LiveSubtitleSnapshot?, AppLanguage) -> Void)?
   var updateLiveAudioCancellationAction: (@MainActor (UUID?) -> Void)?
+  @ObservationIgnored var hasSyncedLiveAudioCancellation = false
+  @ObservationIgnored var lastLiveAudioCancellationRunID: UUID?
 
   let prepareLocalSpeech: @Sendable (LocalSpeechSettings, @escaping @Sendable (Progress) -> Void) async throws -> String
   let releaseLocalSpeech: @Sendable () -> Void

@@ -11,6 +11,7 @@ extension VoiceRunModel {
 
   public func installLiveAudioCancellationAction(_ action: @escaping @MainActor (UUID?) -> Void) {
     updateLiveAudioCancellationAction = action
+    hasSyncedLiveAudioCancellation = false
     syncLiveAudioCancellation()
   }
 
@@ -19,6 +20,11 @@ extension VoiceRunModel {
       LiveSubtitlePresentationPolicy.isAudioCaptureActive(phase: snapshot.phase)
         ? snapshot.runID : nil
     }
+    if hasSyncedLiveAudioCancellation, lastLiveAudioCancellationRunID == runID {
+      return
+    }
+    hasSyncedLiveAudioCancellation = true
+    lastLiveAudioCancellationRunID = runID
     updateLiveAudioCancellationAction?(runID)
   }
 }

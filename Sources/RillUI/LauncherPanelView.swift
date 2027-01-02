@@ -2,6 +2,29 @@ import AppKit
 import RillCore
 import SwiftUI
 
+@MainActor
+private enum LauncherApplicationIconCache {
+  private static let capacity = 256
+  private static var iconsByPath: [String: NSImage] = [:]
+  private static var insertionOrder: ArraySlice<String> = []
+
+  static func icon(forPath path: String) -> NSImage {
+    if let cached = iconsByPath[path] {
+      return cached
+    }
+    let image = NSWorkspace.shared.icon(forFile: path)
+    iconsByPath[path] = image
+    insertionOrder.append(path)
+    while iconsByPath.count > capacity, let oldest = insertionOrder.popFirst() {
+      iconsByPath.removeValue(forKey: oldest)
+    }
+    if insertionOrder.startIndex > max(128, insertionOrder.count) {
+      insertionOrder = Array(insertionOrder)[...]
+    }
+    return image
+  }
+}
+
 package struct LauncherPanelView: View {
   private let launcher: LauncherModel
   private let settings: SettingsPersistenceModel
@@ -146,7 +169,7 @@ package struct LauncherPanelView: View {
   private func icon(_ entry: LauncherEntry) -> some View {
     switch entry.target {
     case .application(let app):
-      Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+      Image(nsImage: LauncherApplicationIconCache.icon(forPath: app.url.path))
         .resizable().scaledToFit().frame(width: 30, height: 30).accessibilityHidden(true)
     case .project(let project, _, _):
       let symbol: RillSystemSymbol = project.remoteAuthority != nil ? .network : (project.isWorkspace ? .doc : .folder)
@@ -204,17 +227,5 @@ package struct LauncherPanelView: View {
     }
     .font(.callout)
     .padding(.horizontal, 18).frame(minHeight: 56)
-  }
-}
-
-private extension LauncherEntry {
-  var detail: String {
-    switch target {
-    case .application(let app): return (app.url.path as NSString).abbreviatingWithTildeInPath
-    case .project(let project, _, _):
-      if let name = project.remoteName { return name + " · " + project.path }
-      let home = FileManager.default.homeDirectoryForCurrentUser.path
-      return project.path.hasPrefix(home + "/") ? "~" + project.path.dropFirst(home.count) : project.path
-    }
   }
 }

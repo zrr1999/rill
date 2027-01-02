@@ -1,5 +1,96 @@
 import Foundation
 
+/// Fixed-capacity FIFO circular buffer for audio samples, avoiding O(n)
+/// prefix shifts on continuous streaming appends.
+package struct FloatRingBuffer: Sendable {
+  private var storage: [Float] = []
+  private var head = 0
+  package private(set) var count = 0
+  package let capacity: Int
+
+  package init(capacity: Int) {
+    precondition(capacity >= 0)
+    self.capacity = capacity
+  }
+
+  package var isEmpty: Bool { count == 0 }
+
+  @discardableResult
+  package mutating func append(_ samples: [Float]) -> Int {
+    guard capacity > 0 else { return samples.count }
+    guard !samples.isEmpty else { return 0 }
+
+    if samples.count >= capacity {
+      let droppedBefore = count
+      let tailStart = samples.count - capacity
+      storage = Array(samples[tailStart...])
+      head = 0
+      count = capacity
+      return droppedBefore + tailStart
+    }
+
+    if storage.count < capacity {
+      if storage.isEmpty {
+        storage.reserveCapacity(capacity)
+      }
+      if count + samples.count <= capacity {
+        storage.append(contentsOf: samples)
+        count += samples.count
+        return 0
+      }
+      storage.append(contentsOf: repeatElement(0, count: capacity - storage.count))
+    }
+
+    let total = count + samples.count
+    let overflow = max(0, total - capacity)
+    let writeStart = (head + count) % capacity
+    let firstChunk = min(samples.count, capacity - writeStart)
+    storage.replaceSubrange(writeStart..<(writeStart + firstChunk), with: samples[0..<firstChunk])
+    let secondChunk = samples.count - firstChunk
+    if secondChunk > 0 {
+      storage.replaceSubrange(0..<secondChunk, with: samples[firstChunk..<samples.count])
+    }
+
+    if overflow > 0 {
+      head = (head + overflow) % capacity
+      count = capacity
+    } else {
+      count = total
+    }
+    return overflow
+  }
+
+  package func suffixArray(fromOffset offset: Int) -> [Float] {
+    guard offset >= 0, offset < count else { return [] }
+    let resultCount = count - offset
+    if storage.count < capacity {
+      return Array(storage[offset..<(offset + resultCount)])
+    }
+    let start = (head + offset) % capacity
+    let firstChunk = min(resultCount, capacity - start)
+    let secondChunk = resultCount - firstChunk
+    var result: [Float] = []
+    result.reserveCapacity(resultCount)
+    result.append(contentsOf: storage[start..<(start + firstChunk)])
+    if secondChunk > 0 {
+      result.append(contentsOf: storage[0..<secondChunk])
+    }
+    return result
+  }
+
+  package func copyAll() -> [Float] {
+    suffixArray(fromOffset: 0)
+  }
+
+  package mutating func removeAll(keepingCapacity: Bool) {
+    head = 0
+    count = 0
+    if !keepingCapacity || storage.count < capacity {
+      storage.removeAll(keepingCapacity: keepingCapacity)
+    }
+  }
+}
+
 public enum SharedVoiceInputMetadata {
   public static let handoffID = "rill.voiceInput.handoffID"
 }
@@ -118,7 +209,7 @@ public actor SharedVoiceInputHub {
   private var producerTask: Task<Void, Never>?
   private var producerGeneration: UInt64 = 0
   private var producerChannel: SharedVoiceInputChannel?
-  private var ringSamples: [Float] = []
+  private var ringSamples = FloatRingBuffer(capacity: SharedVoiceInputHub.ringCapacity)
   private var ringStartSampleIndex: Int64 = 0
   private var nextSampleIndex: Int64 = 0
   private var handoffs: [UUID: Handoff] = [:]
@@ -136,7 +227,6 @@ public actor SharedVoiceInputHub {
       )
     activityStreamValue = activityStream
     self.activityContinuation = activityContinuation
-    ringSamples.reserveCapacity(Self.ringCapacity)
   }
 
   public nonisolated func activityStream() -> AsyncStream<SharedVoiceInputActivity> {
@@ -177,7 +267,7 @@ public actor SharedVoiceInputHub {
     if let replayStart, replayStart < nextSampleIndex {
       let offset = Int(replayStart - ringStartSampleIndex)
       if offset >= 0, offset < ringSamples.count {
-        let samples = Array(ringSamples[offset...])
+        let samples = ringSamples.suffixArray(fromOffset: offset)
         if case .dropped = continuation.yield(
           SharedVoiceInputFrame(samples: samples, startSampleIndex: replayStart)
         ) {
@@ -324,10 +414,8 @@ public actor SharedVoiceInputHub {
   }
 
   private func appendToRing(_ samples: [Float]) {
-    ringSamples.append(contentsOf: samples)
-    let overflow = ringSamples.count - Self.ringCapacity
+    let overflow = ringSamples.append(samples)
     if overflow > 0 {
-      ringSamples.removeFirst(overflow)
       ringStartSampleIndex += Int64(overflow)
     }
   }

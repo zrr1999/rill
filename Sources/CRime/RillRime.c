@@ -124,34 +124,53 @@ char *rill_rime_take_commit(RillRimeSession s) {
     return text;
 }
 void rill_rime_free_text(char *text) { free(text); }
+int rill_rime_read_commit(
+    RillRimeSession s,
+    void *ctx,
+    void (*callback)(void *ctx, const char *text)
+) {
+    if (!api || !callback) return 0;
+    RIME_STRUCT(RimeCommit, commit);
+    if (!api->get_commit(s, &commit)) return 0;
+    callback(ctx, commit.text ? commit.text : "");
+    api->free_commit(&commit);
+    return 1;
+}
 RillRimeState *rill_rime_state(RillRimeSession s) {
     if (!api) return NULL;
     RIME_STRUCT(RimeContext, context);
     if (!api->get_context(s, &context)) return NULL;
     RillRimeState *state = calloc(1, sizeof(*state));
     if (!state) { api->free_context(&context); return NULL; }
-    state->preedit = strdup(context.composition.preedit ? context.composition.preedit : "");
-    if (!state->preedit) { api->free_context(&context); free(state); return NULL; }
+    const char *preedit = context.composition.preedit;
+    if (preedit && preedit[0] != '\0') {
+        state->preedit = strdup(preedit);
+        if (!state->preedit) { api->free_context(&context); free(state); return NULL; }
+    }
     state->cursor = context.composition.cursor_pos;
     state->selected = context.menu.highlighted_candidate_index;
     state->count = context.menu.num_candidates;
     state->page = context.menu.page_no;
     state->last_page = context.menu.is_last_page;
-    state->candidates = calloc((size_t)state->count, sizeof(RillRimeCandidate));
-    if (state->count && !state->candidates) {
-        state->count = 0; api->free_context(&context); rill_rime_free_state(state); return NULL;
-    }
-    for (int i = 0; i < state->count; ++i) {
-        state->candidates[i].text = strdup(context.menu.candidates[i].text);
-        state->candidates[i].comment = strdup(context.menu.candidates[i].comment ? context.menu.candidates[i].comment : "");
-        if (!state->candidates[i].text || !state->candidates[i].comment) {
-            api->free_context(&context); rill_rime_free_state(state); return NULL;
+    if (state->count > 0) {
+        state->candidates = calloc((size_t)state->count, sizeof(RillRimeCandidate));
+        if (!state->candidates) {
+            state->count = 0; api->free_context(&context); rill_rime_free_state(state); return NULL;
         }
-    }
-    RIME_STRUCT(RimeStatus, status);
-    if (api->get_status(s, &status)) {
-        state->ascii_mode = status.is_ascii_mode;
-        api->free_status(&status);
+        for (int i = 0; i < state->count; ++i) {
+            const char *text = context.menu.candidates[i].text;
+            const char *comment = context.menu.candidates[i].comment;
+            state->candidates[i].text = strdup(text ? text : "");
+            if (!state->candidates[i].text) {
+                api->free_context(&context); rill_rime_free_state(state); return NULL;
+            }
+            if (comment && comment[0] != '\0') {
+                state->candidates[i].comment = strdup(comment);
+                if (!state->candidates[i].comment) {
+                    api->free_context(&context); rill_rime_free_state(state); return NULL;
+                }
+            }
+        }
     }
     api->free_context(&context);
     return state;
@@ -165,4 +184,48 @@ void rill_rime_free_state(RillRimeState *state) {
     free(state->candidates);
     free(state->preedit);
     free(state);
+}
+int rill_rime_read_state(
+    RillRimeSession s,
+    void *ctx,
+    void (*callback)(void *ctx, const RillRimeState *state)
+) {
+    if (!api || !callback) return 0;
+    RIME_STRUCT(RimeContext, context);
+    if (!api->get_context(s, &context)) return 0;
+    RillRimeState state = {0};
+    const char *preedit = context.composition.preedit;
+    if (preedit && preedit[0] != '\0') {
+        state.preedit = (char *)preedit;
+    }
+    state.cursor = context.composition.cursor_pos;
+    state.selected = context.menu.highlighted_candidate_index;
+    state.count = context.menu.num_candidates;
+    state.page = context.menu.page_no;
+    state.last_page = context.menu.is_last_page;
+
+    RillRimeCandidate stack_candidates[32];
+    RillRimeCandidate *heap_candidates = NULL;
+    if (state.count > 0) {
+        if (state.count <= 32) {
+            state.candidates = stack_candidates;
+        } else {
+            heap_candidates = calloc((size_t)state.count, sizeof(RillRimeCandidate));
+            if (!heap_candidates) {
+                api->free_context(&context);
+                return 0;
+            }
+            state.candidates = heap_candidates;
+        }
+        for (int i = 0; i < state.count; ++i) {
+            const char *text = context.menu.candidates[i].text;
+            const char *comment = context.menu.candidates[i].comment;
+            state.candidates[i].text = (char *)(text ? text : "");
+            state.candidates[i].comment = (comment && comment[0] != '\0') ? (char *)comment : NULL;
+        }
+    }
+    callback(ctx, &state);
+    free(heap_candidates);
+    api->free_context(&context);
+    return 1;
 }

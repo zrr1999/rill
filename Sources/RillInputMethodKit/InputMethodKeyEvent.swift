@@ -49,7 +49,7 @@ struct InputMethodKeyEvent {
         flags.intersection([.control, .option, .command]).isEmpty
         ? event.characters ?? event.charactersIgnoringModifiers
         : event.charactersIgnoringModifiers
-      if let special = Self.specialKeys[event.keyCode] {
+      if let special = Self.specialKey(for: event.keyCode) {
         key = special
       } else if let character = characters?.unicodeScalars.first {
         var value = character.value
@@ -68,9 +68,22 @@ struct InputMethodKeyEvent {
     self.modifiers = modifiers
   }
 
-  private static let specialKeys: [UInt16: Int32] = [
-    36: 0xff0d, 76: 0xff0d, 48: 0xff09, 51: 0xff08, 53: 0xff1b,
-    117: 0xffff, 123: 0xff51, 124: 0xff53, 125: 0xff54, 126: 0xff52,
-    115: 0xff50, 119: 0xff57, 116: 0xff55, 121: 0xff56,
-  ]
+  private static func specialKey(for keyCode: UInt16) -> Int32? {
+    switch keyCode {
+    case 36, 76: 0xff0d
+    case 48: 0xff09
+    case 51: 0xff08
+    case 53: 0xff1b
+    case 117: 0xffff
+    case 123: 0xff51
+    case 124: 0xff53
+    case 125: 0xff54
+    case 126: 0xff52
+    case 115: 0xff50
+    case 119: 0xff57
+    case 116: 0xff55
+    case 121: 0xff56
+    default: nil
+    }
+  }
 }

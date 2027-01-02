@@ -1,14 +1,25 @@
 -- Use Wanxiang's spelling table only to look up candidates.
 -- The composition, caret, English lookup and raw commits all keep the typed code.
 local correction = {}
-local rules, longest = {}, 0
+local rev_trie, longest = {}, 0
+local byte, sub, find, max = string.byte, string.sub, string.find, math.max
 local file = io.open(rime_api.get_user_data_dir() .. "/lua/data/typo_pinyin.txt", "r")
 if file then
     for line in file:lines() do
         local spelling, typo = line:match("^([a-z]+)\t([a-z]+)%s*$")
         if spelling and #spelling <= 16 and #typo <= 16 and spelling ~= typo then
-            rules[typo] = spelling
-            longest = math.max(longest, #typo)
+            local node = rev_trie
+            for i = #typo, 1, -1 do
+                local b = byte(typo, i)
+                local child = node[b]
+                if not child then
+                    child = {}
+                    node[b] = child
+                end
+                node = child
+            end
+            node[0] = spelling
+            longest = max(longest, #typo)
         end
     end
     file:close()
@@ -17,18 +28,32 @@ end
 -- Match on the original letters only. Replaying the whole segment makes edits
 -- deterministic and prevents a replacement from triggering another rule.
 local function alternative(input)
-    local parts, start = {}, 1
-    for last = 1, #input do
-        for first = last, math.max(start, last - longest + 1), -1 do
-            local spelling = rules[input:sub(first, last)]
+    local parts, start = nil, 1
+    local len = #input
+    for last = 1, len do
+        local node = rev_trie
+        local limit = max(start, last - longest + 1)
+        for first = last, limit, -1 do
+            node = node[byte(input, first)]
+            if not node then break end
+            local spelling = node[0]
             if spelling then
-                parts[#parts + 1] = input:sub(start, first - 1) .. spelling
+                if not parts then parts = {} end
+                if first > start then
+                    parts[#parts + 1] = sub(input, start, first - 1)
+                end
+                parts[#parts + 1] = spelling
                 start = last + 1
                 break
             end
         end
     end
-    if start > 1 then return table.concat(parts) .. input:sub(start) end
+    if start > 1 then
+        if start <= len then
+            parts[#parts + 1] = sub(input, start)
+        end
+        return table.concat(parts)
+    end
 end
 
 local function hasTranslator(config, name)
@@ -77,7 +102,7 @@ end
 
 function correction.func(input, segment, env)
     if not env.lookup or not segment:has_tag("abc") or not env.engine.context:get_option("corrector")
-        or #input > 64 or not input:match("^[a-z]+$") then return end
+        or #input > 64 or #input == 0 or find(input, "[^a-z]") then return end
     local spelling = alternative(input)
     if not spelling then return end
 

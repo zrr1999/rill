@@ -33,11 +33,32 @@ public struct InputMethodAppearance: Codable, Sendable, Equatable {
   }
 
   public func candidateLabel(at index: Int) -> String? {
-    showsNumbers ? numberFormat.replacingOccurrences(of: "{n}", with: String(index + 1)) : nil
+    guard showsNumbers else { return nil }
+    let number = String(index + 1)
+    guard let range = numberFormat.range(of: "{n}") else { return numberFormat }
+    var result = String()
+    result.reserveCapacity(numberFormat.count - 3 + number.count)
+    result.append(contentsOf: numberFormat[..<range.lowerBound])
+    result.append(number)
+    result.append(contentsOf: numberFormat[range.upperBound...])
+    return result
   }
 
   public func candidateTitle(at index: Int, text: String, comment: String) -> String {
-    [candidateLabel(at: index), text, comment]
-      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")
+    let label = candidateLabel(at: index)
+    var result = String()
+    result.reserveCapacity((label?.count ?? 0) + text.count + comment.count + 4)
+    if let label, !label.isEmpty {
+      result.append(label)
+    }
+    if !text.isEmpty {
+      if !result.isEmpty { result.append("  ") }
+      result.append(text)
+    }
+    if !comment.isEmpty {
+      if !result.isEmpty { result.append("  ") }
+      result.append(comment)
+    }
+    return result
   }
 }

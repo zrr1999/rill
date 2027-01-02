@@ -81,6 +81,7 @@ extension L10n {
 
   static func inputMethodChanges(from installed: UInt, through bundled: UInt, language: AppLanguage) -> [String] {
     let changes: [(build: UInt, key: String)] = [
+      (12, "inputMethod.changes.warmSessionAndCandidateRefresh"),
       (11, "inputMethod.changes.pinyin"),
       (10, "inputMethod.changes.typingLatency"),
       (9, "inputMethod.changes.directInput"),

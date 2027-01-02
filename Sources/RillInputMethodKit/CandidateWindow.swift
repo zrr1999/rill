@@ -3,10 +3,46 @@ import RillInputMethodContracts
 
 extension NSScreen: CandidateWindowPlacement.Screen {}
 
+private final class LazyScreen: CandidateWindowPlacement.Screen {
+  private let screen: NSScreen
+  let frame: CGRect
+  private var cachedVisibleFrame: CGRect?
+
+  init(_ screen: NSScreen) {
+    self.screen = screen
+    self.frame = screen.frame
+  }
+
+  var visibleFrame: CGRect {
+    if let cachedVisibleFrame { return cachedVisibleFrame }
+    let resolved = screen.visibleFrame
+    cachedVisibleFrame = resolved
+    return resolved
+  }
+}
+
 @MainActor
 final class CandidateWindow {
+  private struct RowState {
+    var title: String
+    var accessibilityLabel: String
+    var toolTip: String
+    var isSelected: Bool
+    var fontGeneration: UInt
+    var intrinsicSize: CGSize
+  }
+
   private let panel: NSPanel
   private var placement = CandidateWindowPlacement()
+  private var cachedScreens: [LazyScreen]?
+  private var defaultObservers: [NSObjectProtocol] = []
+  private var workspaceObservers: [NSObjectProtocol] = []
+  private var cachedFontName: String?
+  private var cachedFontSize: Double = 0
+  private var cachedFont: NSFont?
+  private var fontGeneration: UInt = 0
+  private var rowStates: [RowState] = []
+  var isVisible: Bool { panel.isVisible }
   var selected: ((Int) -> Void)?
 
   init(
@@ -22,6 +58,25 @@ final class CandidateWindow {
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isReleasedWhenClosed = false
+    defaultObservers.append(
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.cachedScreens = nil }
+      })
+    workspaceObservers.append(
+      NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.cachedScreens = nil }
+      })
+  }
+
+  isolated deinit {
+    for observer in defaultObservers { NotificationCenter.default.removeObserver(observer) }
+    for observer in workspaceObservers {
+      NSWorkspace.shared.notificationCenter.removeObserver(observer)
+    }
   }
 
   func show(
@@ -36,9 +91,16 @@ final class CandidateWindow {
     }
     // Querying the input client can block. Direct input needs no window geometry.
     let position = caret()
+    let screens =
+      cachedScreens
+      ?? {
+        let current = NSScreen.screens.map(LazyScreen.init)
+        cachedScreens = current
+        return current
+      }()
     guard
       let anchor = placement.resolve(
-        position, screens: NSScreen.screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation())
+        position, screens: screens, fallbackCaret: fallbackCaret, pointerLocation: pointerLocation())
     else {
       hide()
       return
@@ -52,9 +114,19 @@ final class CandidateWindow {
     if stack.superview == nil || isScrolling != scrolls {
       install(size: size, scrolls: scrolls)
     }
-    if scrolls { stack.setFrameSize(fittingSize) }
+    if scrolls && stack.frame.size != fittingSize { stack.setFrameSize(fittingSize) }
+    let previousFrame = panel.frame
     let frame = anchor.frame(for: size)
-    if panel.frame != frame { panel.setFrame(frame, display: true) }
+    let sizeChanged = previousFrame.size != frame.size
+    if previousFrame != frame {
+      panel.setFrame(frame, display: false)
+      if sizeChanged {
+        panel.contentView?.needsDisplay = true
+        panel.invalidateShadow()
+      }
+    } else if !panel.isVisible {
+      panel.contentView?.needsDisplay = true
+    }
     if scrolls {
       panel.contentView?.layoutSubtreeIfNeeded()
       stack.layoutSubtreeIfNeeded()
@@ -75,44 +147,111 @@ final class CandidateWindow {
     return stack
   }()
 
-  private func updateRows(
-    _ snapshot: RimeSession.Snapshot, appearance: InputMethodAppearance, in visible: NSRect
-  ) -> NSSize {
+  private func resolvedFont(for appearance: InputMethodAppearance) -> NSFont {
+    if let cachedFont, cachedFontName == appearance.fontName, cachedFontSize == appearance.fontSize {
+      return cachedFont
+    }
+    cachedFontName = appearance.fontName
+    cachedFontSize = appearance.fontSize
     let font =
       appearance.fontName.flatMap { NSFont(name: $0, size: appearance.fontSize) }
       ?? .systemFont(ofSize: appearance.fontSize)
+    cachedFont = font
+    fontGeneration &+= 1
+    return font
+  }
+
+  private func updateRows(
+    _ snapshot: RimeSession.Snapshot, appearance: InputMethodAppearance, in visible: NSRect
+  ) -> NSSize {
+    let font = resolvedFont(for: appearance)
+    let usesDefaultLabels =
+      appearance.showsNumbers == InputMethodAppearance.defaults.showsNumbers
+      && appearance.numberFormat == InputMethodAppearance.defaults.numberFormat
     var preferredWidth: CGFloat = 120
+    var totalHeight: CGFloat = 0
+    let count = snapshot.candidates.count
     let rows = stack.arrangedSubviews
-    for extra in rows.dropFirst(snapshot.candidates.count) { extra.removeFromSuperview() }
+    var contentChanged = rows.count != count
+    if rows.count > count {
+      for extra in rows.dropFirst(count) { extra.removeFromSuperview() }
+      rowStates.removeSubrange(count..<rowStates.count)
+    }
     stack.selectedButton = nil
     for (index, candidate) in snapshot.candidates.enumerated() {
+      let title = appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment)
+      let accessibilityLabel =
+        usesDefaultLabels
+        ? title
+        : InputMethodAppearance.defaults.candidateTitle(
+          at: index, text: candidate.text, comment: candidate.comment)
+      let isSelected = index == snapshot.selected
       let button: NSButton
-      if index < rows.count, let row = rows[index] as? NSButton {
+      let rowSize: CGSize
+      if index < rows.count, let row = rows[index] as? NSButton, index < rowStates.count {
         button = row
+        var state = rowStates[index]
+        var metricsChanged = false
+        if state.title != title {
+          button.title = title
+          state.title = title
+          metricsChanged = true
+          contentChanged = true
+        }
+        if state.fontGeneration != fontGeneration {
+          button.font = font
+          state.fontGeneration = fontGeneration
+          metricsChanged = true
+          contentChanged = true
+        }
+        if state.isSelected != isSelected {
+          button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
+          button.setAccessibilitySelected(isSelected)
+          state.isSelected = isSelected
+          contentChanged = true
+        }
+        if state.accessibilityLabel != accessibilityLabel {
+          button.setAccessibilityLabel(accessibilityLabel)
+          state.accessibilityLabel = accessibilityLabel
+        }
+        if state.toolTip != candidate.text {
+          button.toolTip = candidate.text
+          state.toolTip = candidate.text
+        }
+        if metricsChanged {
+          state.intrinsicSize = button.intrinsicContentSize
+        }
+        rowStates[index] = state
+        rowSize = state.intrinsicSize
       } else {
-        button = NSButton(title: "", target: self, action: #selector(choose(_:)))
+        button = NSButton(title: title, target: self, action: #selector(choose(_:)))
         button.tag = index
         button.isBordered = false
         button.alignment = .left
         button.cell?.lineBreakMode = .byTruncatingTail
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.font = font
+        button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
+        button.setAccessibilityLabel(accessibilityLabel)
+        button.setAccessibilitySelected(isSelected)
+        button.toolTip = candidate.text
         stack.addArrangedSubview(button)
         button.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -18).isActive = true
+        rowSize = button.intrinsicContentSize
+        rowStates.append(
+          RowState(
+            title: title, accessibilityLabel: accessibilityLabel, toolTip: candidate.text,
+            isSelected: isSelected, fontGeneration: fontGeneration, intrinsicSize: rowSize))
+        contentChanged = true
       }
-      button.title = appearance.candidateTitle(at: index, text: candidate.text, comment: candidate.comment)
-      button.font = font
-      let isSelected = index == snapshot.selected
       if isSelected { stack.selectedButton = button }
-      button.contentTintColor = isSelected ? .alternateSelectedControlTextColor : .labelColor
-      button.setAccessibilityLabel(
-        InputMethodAppearance.defaults.candidateTitle(
-          at: index, text: candidate.text, comment: candidate.comment))
-      button.setAccessibilitySelected(isSelected)
-      button.toolTip = candidate.text
-      preferredWidth = max(preferredWidth, button.intrinsicContentSize.width + 18)
+      preferredWidth = max(preferredWidth, rowSize.width + 18)
+      totalHeight += rowSize.height
     }
-    stack.needsDisplay = true
-    return NSSize(width: min(preferredWidth, 560, visible.width - 16), height: stack.fittingSize.height)
+    if contentChanged { stack.needsDisplay = true }
+    let spacing = CGFloat(max(0, count - 1)) * stack.spacing
+    let fittingHeight = stack.edgeInsets.top + stack.edgeInsets.bottom + totalHeight + spacing
+    return NSSize(width: min(preferredWidth, 560, visible.width - 16), height: fittingHeight)
   }
 
   private func install(size: NSSize, scrolls: Bool) {
@@ -145,6 +284,7 @@ final class CandidateWindow {
   func hide() {
     if panel.isVisible { panel.orderOut(nil) }
     placement.reset()
+    cachedScreens = nil
   }
   @objc private func choose(_ sender: NSButton) { selected?(sender.tag) }
 }

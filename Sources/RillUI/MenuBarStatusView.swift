@@ -355,6 +355,7 @@ public struct MenuBarStatusView: View {
 
   public var body: some View {
     Group {
+      let panelState = self.panelState
       if !model.isApplicationShuttingDown {
         Button {
           openMainWindow()
@@ -421,13 +422,13 @@ public struct MenuBarStatusView: View {
         Divider()
       }
 
-      statusHeader
+      statusHeader(panelState: panelState)
 
       if !model.isApplicationShuttingDown {
         Divider()
 
         Button {
-          copyLastCompletedText()
+          copyLastCompletedText(panelState: panelState)
         } label: {
           Label(
             L10n.string(.menuCopyLastResult, language: model.settings.language),
@@ -449,7 +450,7 @@ public struct MenuBarStatusView: View {
         .accessibilityIdentifier("menu.voice-input")
 
         Menu {
-          clipboardMenu
+          clipboardMenu(panelState: panelState)
         } label: {
           Label(
             panelState.clipboardMenuTitle,
@@ -501,7 +502,7 @@ public struct MenuBarStatusView: View {
   }
 
   @ViewBuilder
-  private var statusHeader: some View {
+  private func statusHeader(panelState: MenuBarOperationPanelState) -> some View {
     if model.isApplicationShuttingDown {
       Label(
         L10n.string(.applicationShutdownTitle, language: model.settings.language),
@@ -585,7 +586,7 @@ public struct MenuBarStatusView: View {
     )
   }
 
-  private func copyLastCompletedText() {
+  private func copyLastCompletedText(panelState: MenuBarOperationPanelState) {
     guard let text = panelState.trimmedLastResult else { return }
     model.copyTextToClipboard(text)
   }
@@ -643,7 +644,7 @@ private extension MenuBarStatusView {
   }
 
   @ViewBuilder
-  var clipboardMenu: some View {
+  func clipboardMenu(panelState: MenuBarOperationPanelState) -> some View {
     Label(
       panelState.clipboardCaptureStatusTitle,
       systemImage: panelState.clipboardCaptureStatusSystemImage

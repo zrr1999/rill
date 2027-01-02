@@ -85,6 +85,9 @@ public final class AppModel {
   public var recordCount: Int {
     recordWorkspace.snapshot.records.count
   }
+  public var hasRecords: Bool {
+    recordWorkspace.hasRecords
+  }
   public internal(set) var systemClipboardCaptureControlSnapshot =
     SystemClipboardCaptureControlSnapshot(
       revision: 0,
@@ -138,7 +141,7 @@ public final class AppModel {
     }
   }
   public var canDeliverNextRecord: Bool {
-    recordCount > 0 && permissionSnapshot.accessibility == .granted
+    hasRecords && permissionSnapshot.accessibility == .granted
   }
   public var hasActiveOrQueuedVoiceRun: Bool {
     self.voice.isRunning || (voice.audioProcessingQueueSnapshot?.isVisible ?? false)

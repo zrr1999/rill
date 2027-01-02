@@ -112,6 +112,14 @@ final class SpeechWorkerStreamingPreviewSession:
     var terminalError: Error?
     var finishSent = false
     var pendingVoiceActivity: [SpeechWorkerVADActivity] = []
+    var cachedConfirmedInput = ""
+    var cachedConfirmedNonEmpty = false
+    var hasCachedConfirmedNonEmpty = false
+    var cachedCurrentCompleted = ""
+    var cachedCurrentConfirmed = ""
+    var cachedCurrentProvisional = ""
+    var cachedCurrentSanitized = ""
+    var hasCachedCurrentSanitized = false
   }
 
   private let workerSession: SpeechWorkerStreamingSession
@@ -145,7 +153,32 @@ final class SpeechWorkerStreamingPreviewSession:
 
   var providesVoiceActivity: Bool { true }
   var hasConfirmedText: Bool {
-    !QwenStreamingText.sanitize(lock.withLock { state.confirmed }).isEmpty
+    enum Lookup {
+      case cached(Bool)
+      case compute(String)
+    }
+
+    let lookup: Lookup = lock.withLock {
+      if state.hasCachedConfirmedNonEmpty, state.cachedConfirmedInput == state.confirmed {
+        return .cached(state.cachedConfirmedNonEmpty)
+      }
+      return .compute(state.confirmed)
+    }
+
+    switch lookup {
+    case .cached(let value):
+      return value
+    case .compute(let confirmed):
+      let nonEmpty = !QwenStreamingText.sanitize(confirmed).isEmpty
+      lock.withLock {
+        if state.confirmed == confirmed {
+          state.cachedConfirmedInput = confirmed
+          state.cachedConfirmedNonEmpty = nonEmpty
+          state.hasCachedConfirmedNonEmpty = true
+        }
+      }
+      return nonEmpty
+    }
   }
 
   deinit {
@@ -259,13 +292,61 @@ final class SpeechWorkerStreamingPreviewSession:
     lock.withLock { state.terminalError = error }
   }
 
+  private static func assembledRawText(
+    completed: String,
+    confirmed: String,
+    provisional: String
+  ) -> String {
+    if !completed.isEmpty { return completed }
+    if confirmed.isEmpty { return provisional }
+    if provisional.isEmpty { return confirmed }
+    return confirmed + " " + provisional
+  }
+
   private func currentText() -> String {
-    let rawText = lock.withLock {
-      if !state.completed.isEmpty { return state.completed }
-      if state.confirmed.isEmpty { return state.provisional }
-      if state.provisional.isEmpty { return state.confirmed }
-      return state.confirmed + " " + state.provisional
+    enum Lookup {
+      case cached(String)
+      case compute(completed: String, confirmed: String, provisional: String)
     }
-    return QwenStreamingText.sanitize(rawText)
+
+    let lookup: Lookup = lock.withLock {
+      if state.hasCachedCurrentSanitized,
+        state.cachedCurrentCompleted == state.completed,
+        state.cachedCurrentConfirmed == state.confirmed,
+        state.cachedCurrentProvisional == state.provisional
+      {
+        return .cached(state.cachedCurrentSanitized)
+      }
+      return .compute(
+        completed: state.completed,
+        confirmed: state.confirmed,
+        provisional: state.provisional
+      )
+    }
+
+    switch lookup {
+    case .cached(let cached):
+      return cached
+    case .compute(let completed, let confirmed, let provisional):
+      let rawText = Self.assembledRawText(
+        completed: completed,
+        confirmed: confirmed,
+        provisional: provisional
+      )
+      let sanitized = QwenStreamingText.sanitize(rawText)
+      lock.withLock {
+        if state.completed == completed,
+          state.confirmed == confirmed,
+          state.provisional == provisional
+        {
+          state.cachedCurrentCompleted = completed
+          state.cachedCurrentConfirmed = confirmed
+          state.cachedCurrentProvisional = provisional
+          state.cachedCurrentSanitized = sanitized
+          state.hasCachedCurrentSanitized = true
+        }
+      }
+      return sanitized
+    }
   }
 }

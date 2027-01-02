@@ -8691,6 +8691,23 @@
         }
       }
     },
+    "inputMethod.changes.warmSessionAndCandidateRefresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps Rime dictionaries warm between pauses and speeds up candidate window updates and spelling rules."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入停顿期间保持 Rime 词库热驻，并进一步加快候选窗刷新与纠错匹配。"
+          }
+        }
+      }
+    },
     "inputMethod.chooseApps": {
       "extractionState": "manual",
       "localizations": {
