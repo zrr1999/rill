@@ -107,11 +107,38 @@ public extension LiveSubtitleSnapshot {
   }
 
   static func joinedDisplayText(_ parts: [String]) -> String {
-    parts
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-      .joined(separator: " ")
-      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    var totalUTF8Count = 0
+    for part in parts {
+      totalUTF8Count += part.utf8.count
+    }
+    guard totalUTF8Count > 0 else { return "" }
+
+    var result = ""
+    result.reserveCapacity(totalUTF8Count)
+    var pendingSpace = false
+
+    for part in parts {
+      if !result.isEmpty {
+        pendingSpace = true
+      }
+      for scalar in part.unicodeScalars {
+        let isWhitespace =
+          scalar.value <= 0x7F
+          ? (scalar.value == 0x20 || (scalar.value >= 0x09 && scalar.value <= 0x0D))
+          : scalar.properties.isWhitespace
+        if isWhitespace {
+          if !result.isEmpty {
+            pendingSpace = true
+          }
+          continue
+        }
+        if pendingSpace {
+          result.append(" ")
+          pendingSpace = false
+        }
+        result.unicodeScalars.append(scalar)
+      }
+    }
+    return result
   }
 }

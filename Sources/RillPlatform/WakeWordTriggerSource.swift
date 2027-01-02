@@ -82,7 +82,7 @@ public actor WakeWordTriggerSource: TriggerSource {
   private var activeRecognitionID: UUID?
   private var queuedRecognition: PendingRecognition?
   private var candidate: Candidate?
-  private var preRoll: [Float] = []
+  private var preRoll = FloatRingBuffer(capacity: Timing.preRollSampleCount)
   private var pendingCommands: [UUID: String] = [:]
   private var suspensionReasons: Set<WakeWordSuspensionReason> = []
   private var status = WakeWordListeningStatus.disabled
@@ -111,7 +111,6 @@ public actor WakeWordTriggerSource: TriggerSource {
       )
     statusStreamValue = statusStream
     self.statusContinuation = statusContinuation
-    preRoll.reserveCapacity(Timing.preRollSampleCount)
   }
 
   public nonisolated func stream() -> AsyncStream<WorkflowTriggerEvent> {
@@ -268,7 +267,7 @@ public actor WakeWordTriggerSource: TriggerSource {
         + SharedVoiceInputFrame.sampleRate
     )
     do {
-      try writer.append(preRoll)
+      try writer.append(preRoll.copyAll())
       try writer.append(samples)
       candidate = Candidate(
         writer: writer,
@@ -535,11 +534,7 @@ public actor WakeWordTriggerSource: TriggerSource {
 
   private func appendToPreRoll(_ samples: [Float]) {
     guard !samples.isEmpty else { return }
-    preRoll.append(contentsOf: samples)
-    let overflow = preRoll.count - Timing.preRollSampleCount
-    if overflow > 0 {
-      preRoll.removeFirst(overflow)
-    }
+    preRoll.append(samples)
   }
 
   private func publish(_ status: WakeWordListeningStatus) {

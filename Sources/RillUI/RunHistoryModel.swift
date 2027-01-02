@@ -43,6 +43,7 @@ public final class RunHistoryModel {
   public internal(set) var lastPreservedActiveRecordCount = 0
   var historyLoadGeneration = 0
   var runReceiptLoadGeneration = 0
+  var runReceiptLoadTask: Task<Void, Never>?
   public internal(set) var runReceiptLoadState: HistoryLoadState = .loaded
   var historyProjectionLoadTasks: [UUID: Task<Void, Never>] = [:]
   var historyRetentionRerunRequested = false

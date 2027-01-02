@@ -82,6 +82,21 @@ struct InputMethodUpdateProgress: View {
   }
 }
 
+@MainActor
+private enum ApplicationDisplayNameCache {
+  private static var cache: [String: String] = [:]
+
+  static func name(for identifier: String) -> String {
+    if let cached = cache[identifier] { return cached }
+    let resolved =
+      NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)?.deletingPathExtension()
+      .lastPathComponent ?? identifier
+    if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+    cache[identifier] = resolved
+    return resolved
+  }
+}
+
 struct InputMethodSettingsView: View {
   @Bindable var input: InputMethodFeatureModel
   var language: AppLanguage
@@ -89,8 +104,7 @@ struct InputMethodSettingsView: View {
   let accessibilityFocus: AccessibilityFocusState<SettingsSection?>.Binding
 
   private func applicationName(_ identifier: String) -> String {
-    NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)?.deletingPathExtension()
-      .lastPathComponent ?? identifier
+    ApplicationDisplayNameCache.name(for: identifier)
   }
 
   var body: some View {
@@ -167,7 +181,7 @@ struct InputMethodSettingsView: View {
           }
         }
       }
-      let suggestions = input.state.suggestions.filter { $0.status != .ignored }.sorted { $0.count > $1.count }
+      let suggestions = input.visibleSuggestions
       if let lastID = suggestions.last?.id {
         // A grouped Form lays out every direct row when opening settings, even below the fold.
         LazyVStack(spacing: RillSpacing.dense) {

@@ -91,12 +91,15 @@ public final class RimeEngine {
       return
     }
     rill_rime_clear(id)
+    if let retiringSession {
+      rill_rime_destroy_session(retiringSession)
+    }
     retiringSession = id
     refreshWhenIdle()
   }
 
   @objc private func refreshWhenIdle() {
-    guard observing, activeSessions == 0, idleTask == nil, retiringSession != nil || exchange.hasRequest else { return }
+    guard observing, activeSessions == 0, idleTask == nil, exchange.hasRequest else { return }
     // IMK can briefly have no sessions while focus moves between clients.
     idleTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(1))
@@ -153,24 +156,51 @@ final class RimeSession {
   isolated deinit { engine.closeSession(id) }
 
   func snapshot() -> Snapshot? {
-    guard id != 0, let pointer = rill_rime_state(id) else { return nil }
-    defer { rill_rime_free_state(pointer) }
-    let state = pointer.pointee
-    let text = state.preedit.map { String(cString: $0) } ?? ""
-    let prefix = String(decoding: text.utf8.prefix(max(0, Int(state.cursor))), as: UTF8.self)
-    let candidates = (0..<Int(state.count)).map { index -> Candidate in
-      let candidate = state.candidates[index]
-      return Candidate(
-        text: String(cString: candidate.text), comment: String(cString: candidate.comment))
+    guard id != 0 else { return nil }
+    var result: Snapshot?
+    let ok = withUnsafeMutablePointer(to: &result) { context in
+      rill_rime_read_state(id, context) { rawContext, rawState in
+        guard let rawContext, let rawState else { return }
+        let state = rawState.pointee
+        let text = state.preedit.map { String(cString: $0) } ?? ""
+        var remainingUTF8 = max(0, Int(state.cursor))
+        var caretUTF16 = 0
+        if remainingUTF8 > 0 {
+          for scalar in text.unicodeScalars {
+            let utf8Count = scalar.utf8.count
+            guard remainingUTF8 >= utf8Count else { break }
+            remainingUTF8 -= utf8Count
+            caretUTF16 += scalar.utf16.count
+          }
+        }
+        var candidates: [Candidate] = []
+        if state.count > 0, let rawCandidates = state.candidates {
+          candidates.reserveCapacity(Int(state.count))
+          for index in 0..<Int(state.count) {
+            let candidate = rawCandidates[index]
+            candidates.append(
+              Candidate(
+                text: String(cString: candidate.text),
+                comment: candidate.comment.map { String(cString: $0) } ?? ""))
+          }
+        }
+        rawContext.assumingMemoryBound(to: Snapshot?.self).pointee = Snapshot(
+          preedit: text, caretUTF16: caretUTF16, candidates: candidates,
+          selected: Int(state.selected))
+      }
     }
-    return Snapshot(
-      preedit: text, caretUTF16: prefix.utf16.count, candidates: candidates,
-      selected: Int(state.selected))
+    return ok != 0 ? result : nil
   }
 
   func takeCommit() -> String? {
-    guard id != 0, let pointer = rill_rime_take_commit(id) else { return nil }
-    defer { rill_rime_free_text(pointer) }
-    return String(cString: pointer)
+    guard id != 0 else { return nil }
+    var committed: String?
+    let ok = withUnsafeMutablePointer(to: &committed) { context in
+      rill_rime_read_commit(id, context) { rawContext, rawText in
+        guard let rawContext, let rawText else { return }
+        rawContext.assumingMemoryBound(to: String?.self).pointee = String(cString: rawText)
+      }
+    }
+    return ok != 0 ? committed : nil
   }
 }

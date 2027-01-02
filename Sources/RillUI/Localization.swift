@@ -1,5 +1,15 @@
 import Foundation
 import RillCore
+import Synchronization
+
+private struct FormattingLocaleCacheKey: Hashable, Sendable {
+  let language: AppLanguage
+  let regionIdentifier: String
+}
+
+private enum FormattingLocaleCache {
+  static let storage = Mutex<[FormattingLocaleCacheKey: Locale]>([:])
+}
 
 public enum AppLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
   case english
@@ -22,7 +32,24 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
     return .english
   }
 
-  public var formattingLocale: Locale { formattingLocale(region: .current) }
+  public var formattingLocale: Locale {
+    let region = Locale.current
+    let key = FormattingLocaleCacheKey(language: self, regionIdentifier: region.identifier)
+    if let cached = FormattingLocaleCache.storage.withLock({ $0[key] }) {
+      return cached
+    }
+    let computed = formattingLocale(region: region)
+    return FormattingLocaleCache.storage.withLock { cache in
+      if let existing = cache[key] {
+        return existing
+      }
+      if cache.count >= 64 {
+        cache.removeAll(keepingCapacity: true)
+      }
+      cache[key] = computed
+      return computed
+    }
+  }
 
   public func formattingLocale(region: Locale) -> Locale {
     var components = Locale.Components(locale: region)

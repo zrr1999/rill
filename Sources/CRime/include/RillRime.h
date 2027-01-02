@@ -27,6 +27,16 @@ int rill_rime_select(RillRimeSession session, int index);
 void rill_rime_commit_composition(RillRimeSession session);
 void rill_rime_clear(RillRimeSession session);
 char *rill_rime_take_commit(RillRimeSession session);
+int rill_rime_read_commit(
+    RillRimeSession session,
+    void *context,
+    void (*callback)(void *context, const char *text)
+);
 RillRimeState *rill_rime_state(RillRimeSession session);
+int rill_rime_read_state(
+    RillRimeSession session,
+    void *context,
+    void (*callback)(void *context, const RillRimeState *state)
+);
 void rill_rime_free_state(RillRimeState *state);
 void rill_rime_free_text(char *text);

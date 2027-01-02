@@ -28,6 +28,7 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
   private var pending: [(Element, EventBusAdmission)] = []
   private var bufferedElements: [Element] = []
   private var bufferedHeadIndex = 0
+  private var bufferedDiagnosticCount = 0
   private var replaceableStateIndex: Int?
   private var replaceableStateKey: EventBusStateProjectionKey?
   private var waiter: CheckedContinuation<Element?, Never>?
@@ -41,6 +42,13 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
     self.capacity = capacity
     self.diagnosticCapacity = diagnosticCapacity
     self.coalescingDisposition = coalescingDisposition
+  }
+
+  private func isDiagnostic(_ element: Element) -> Bool {
+    if case .diagnostic = coalescingDisposition(element) {
+      return true
+    }
+    return false
   }
 
   var pendingCount: Int { lock.withLock { pending.count } }
@@ -57,13 +65,14 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
       let disposition = coalescingDisposition(element)
       if case .diagnostic = disposition {
         // Keep the buffered head while reliable publishers wait for admission.
-        guard pending.isEmpty else { return nil }
-        let indices = (bufferedHeadIndex..<bufferedElements.count).filter {
-          if case .diagnostic = coalescingDisposition(bufferedElements[$0]) { return true }
-          return false
-        }
-        if indices.count >= diagnosticCapacity, let oldest = indices.first {
+        guard pending.isEmpty, diagnosticCapacity > 0 else { return nil }
+        if bufferedDiagnosticCount >= diagnosticCapacity,
+          let oldest = (bufferedHeadIndex..<bufferedElements.endIndex).first(where: {
+            isDiagnostic(bufferedElements[$0])
+          })
+        {
           bufferedElements.remove(at: oldest)
+          bufferedDiagnosticCount -= 1
           if let index = replaceableStateIndex, index > oldest { replaceableStateIndex = index - 1 }
         }
       }
@@ -95,6 +104,7 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
         }
       case .diagnostic:
         bufferedElements.append(element)
+        bufferedDiagnosticCount += 1
         replaceableStateIndex = nil
         replaceableStateKey = nil
       case .boundary:
@@ -122,7 +132,11 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
         var immediateResult: Element??
         lock.withLock {
           if bufferedHeadIndex < bufferedElements.endIndex {
-            immediateResult = .some(bufferedElements[bufferedHeadIndex])
+            let dequeued = bufferedElements[bufferedHeadIndex]
+            immediateResult = .some(dequeued)
+            if isDiagnostic(dequeued) {
+              bufferedDiagnosticCount -= 1
+            }
             if replaceableStateIndex == bufferedHeadIndex {
               replaceableStateIndex = nil
               replaceableStateKey = nil
@@ -132,6 +146,9 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
             if !pending.isEmpty {
               let (element, admission) = pending.removeFirst()
               bufferedElements.append(element)
+              if isDiagnostic(element) {
+                bufferedDiagnosticCount += 1
+              }
               replaceableStateIndex = nil
               replaceableStateKey = nil
               admission.resume()
@@ -160,6 +177,7 @@ private final class EventBusBufferedChannel<Element: Sendable>: @unchecked Senda
       pending.removeAll()
       bufferedElements.removeAll(keepingCapacity: false)
       bufferedHeadIndex = 0
+      bufferedDiagnosticCount = 0
       replaceableStateIndex = nil
       replaceableStateKey = nil
       let waiter = waiter
@@ -295,6 +313,7 @@ public actor EventBus {
 
   public func publish(_ event: RillEvent) async {
     let admissions = enqueue(event)
+    guard !admissions.isEmpty else { return }
     if event.retainsDeliveryAfterCancellation {
       // The caller joins this task: shutdown keeps consumers alive until every
       // producer has delivered its terminal state, even if its run was cancelled.

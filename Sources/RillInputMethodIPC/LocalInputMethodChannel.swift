@@ -26,6 +26,9 @@ public final class LocalInputMethodChannel {
   private var stopped = false
   private var ownsPath = false
   private var connections: [String: Connection] = [:]
+  private let encoder = JSONEncoder()
+  private let decoder = JSONDecoder()
+  private var readBuffer = [UInt8](repeating: 0, count: 8_196)
 
   @MainActor private final class Connection {
     let id = UUID()
@@ -102,10 +105,13 @@ public final class LocalInputMethodChannel {
 
   @discardableResult
   public func send(_ message: InputMethodMessage, to destination: String) -> Bool {
-    guard !stopped, isLocal(destination), let payload = try? JSONEncoder().encode(message),
-      payload.count <= 8_192
-    else { return false }
-    guard let connection = connections[destination] else {
+    guard !stopped else { return false }
+    let existing = connections[destination]
+    if existing == nil {
+      guard isLocal(destination) else { return false }
+    }
+    guard let payload = try? encoder.encode(message), payload.count <= 8_192 else { return false }
+    guard let connection = existing else {
       if !host, destination == directoryPath + "/host.sock" { connect(destination) }
       return false
     }
@@ -115,7 +121,12 @@ public final class LocalInputMethodChannel {
       return false
     }
     let count = UInt32(payload.count)
-    let frame = Data([UInt8(count >> 24), UInt8((count >> 16) & 255), UInt8((count >> 8) & 255), UInt8(count & 255)]) + payload
+    var frame = Data(capacity: 4 + payload.count)
+    frame.append(UInt8(count >> 24))
+    frame.append(UInt8((count >> 16) & 255))
+    frame.append(UInt8((count >> 8) & 255))
+    frame.append(UInt8(count & 255))
+    frame.append(payload)
     let sent = frame.withUnsafeBytes { Darwin.send(connection.descriptor, $0.baseAddress, $0.count, MSG_DONTWAIT) }
     if sent == frame.count { return true }
     // A partial frame cannot be abandoned and followed by another frame on this stream.
@@ -162,6 +173,7 @@ public final class LocalInputMethodChannel {
   }
 
   private func connect(_ destination: String) {
+    guard access(destination, F_OK) == 0 else { return }
     if ownsPath {
       unlink(path)
       ownsPath = false
@@ -245,7 +257,7 @@ public final class LocalInputMethodChannel {
         if connection.bytes.count >= length + 4 {
           let payload = Data(connection.bytes.dropFirst(4).prefix(length))
           connection.bytes.removeFirst(length + 4)
-          guard let message = try? JSONDecoder().decode(InputMethodMessage.self, from: payload), message.version == 1 else {
+          guard let message = try? decoder.decode(InputMethodMessage.self, from: payload), message.version == 1 else {
             disconnect(peer)
             return
           }
@@ -254,15 +266,22 @@ public final class LocalInputMethodChannel {
           continue
         }
       }
-      var bytes = [UInt8](repeating: 0, count: 8_196 - connection.bytes.count)
-      let received = recv(connection.descriptor, &bytes, bytes.count, MSG_DONTWAIT)
+      let available = 8_196 - connection.bytes.count
+      if available <= 0 {
+        disconnect(peer)
+        return
+      }
+      let count = min(readBuffer.count, available)
+      let received = readBuffer.withUnsafeMutableBytes { buffer in
+        recv(connection.descriptor, buffer.baseAddress, count, MSG_DONTWAIT)
+      }
       if received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return }
       if received < 0 && errno == EINTR { continue }
       guard received > 0 else {
         disconnect(peer)
         return
       }
-      connection.bytes.append(contentsOf: bytes.prefix(received))
+      connection.bytes.append(contentsOf: readBuffer[0..<received])
     }
     // Bound each callback, including messages already buffered in user space.
     Task { [weak self] in

@@ -10,6 +10,7 @@ import RillCore
 @Observable
 public final class RecordWorkspaceModel {
   public private(set) var snapshot = RecordCatalogSnapshot.empty
+  public private(set) var hasRecords = false
   private var index = RecordWorkspaceIndex()
   @ObservationIgnored private var pendingIndex: (revision: UInt64, task: Task<RecordWorkspaceIndex, Never>)?
   @ObservationIgnored private var filteredRecords: (query: RecordQuery, records: [RecordSummary])?
@@ -253,14 +254,22 @@ public final class RecordWorkspaceModel {
       if snapshot.revision > self.snapshot.revision || self.snapshot.collections.isEmpty {
         index = prepared
         filteredRecords = nil
-        self.snapshot = snapshot
+        updateSnapshot(snapshot)
       }
     }
     // A failed admission can set this flag without a new graph revision.
     if snapshot.capacity.admissionWasLimited, !self.snapshot.capacity.admissionWasLimited {
-      self.snapshot = snapshot
+      updateSnapshot(snapshot)
     }
     repairSelection()
+  }
+
+  private func updateSnapshot(_ snapshot: RecordCatalogSnapshot) {
+    self.snapshot = snapshot
+    let nonEmpty = !snapshot.records.isEmpty
+    if hasRecords != nonEmpty {
+      hasRecords = nonEmpty
+    }
   }
 
   public func cancelNavigation() {

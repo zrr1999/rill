@@ -21,7 +21,7 @@ public actor RecordSemanticSearch {
   private let store: RecordStore
   private let embedder: any RecordEmbeddingProvider
   private var cache: [RecordID: Cached] = [:]
-  private var cacheOrder: [RecordID] = []
+  private var cacheOrder: ArraySlice<RecordID> = []
   private var cacheBytes = 0
   private var isClosed = false
   private var observationTask: Task<Void, Never>?
@@ -211,6 +211,7 @@ public actor RecordSemanticSearch {
   }
 
   private func prune(_ snapshot: RecordCatalogSnapshot) {
+    guard !cache.isEmpty else { return }
     let tags = Dictionary(uniqueKeysWithValues: snapshot.records.map { ($0.id, $0.metadata.tags) })
     for id in cache.keys.filter({ tags[$0] != cache[$0]?.tags }) { removeCached(id) }
     cacheOrder.removeAll { cache[$0] == nil }
@@ -293,7 +294,7 @@ public actor RecordSemanticSearch {
       $0.asciiValue == nil || (!$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "_")
     }
     return Set(
-      tokens.filter { $0.range(of: "[0-9]{3,}", options: .regularExpression) != nil }.map(
+      tokens.filter { SearchText.containsThreeConsecutiveASCIIDigits($0) }.map(
         String.init))
   }
 
@@ -314,11 +315,14 @@ public actor RecordSemanticSearch {
       cacheOrder.removeAll { $0 == record.id }
     }
     let item = Cached(tags: record.metadata.tags, embedding: embedding)
-    while cacheBytes + item.byteCount > 128 * 1_024 * 1_024, !cacheOrder.isEmpty {
-      removeCached(cacheOrder.removeFirst())
+    while cacheBytes + item.byteCount > 128 * 1_024 * 1_024, let oldest = cacheOrder.popFirst() {
+      removeCached(oldest)
     }
     cache[record.id] = item
     cacheOrder.append(record.id)
     cacheBytes += item.byteCount
+    if cacheOrder.startIndex > max(256, cacheOrder.count) {
+      cacheOrder = Array(cacheOrder)[...]
+    }
   }
 }

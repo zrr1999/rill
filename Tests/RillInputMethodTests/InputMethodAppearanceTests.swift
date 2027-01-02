@@ -169,4 +169,28 @@ struct InputMethodAppearanceTests {
     try JSONEncoder().encode(future).write(to: file)
     #expect(throws: InputMethodAppearance.ValidationError.unsupportedVersion) { try store.load() }
   }
+
+  @Test @MainActor func observerSkipsUnchangedFilesAndReloadsReplacementsAndDeletions() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("appearance.json")
+    let store = InputMethodAppearanceStore(file: file)
+    let observer = InputMethodAppearanceObserver(store: store)
+    #expect(observer.appearance == .defaults)
+
+    var custom = InputMethodAppearance.defaults
+    custom.fontSize = 26
+    custom.showsNumbers = false
+    try store.save(custom)
+    observer.reload()
+    #expect(observer.appearance == custom)
+
+    observer.reload()
+    #expect(observer.appearance == custom)
+
+    try FileManager.default.removeItem(at: file)
+    observer.reload()
+    #expect(observer.appearance == .defaults)
+  }
 }

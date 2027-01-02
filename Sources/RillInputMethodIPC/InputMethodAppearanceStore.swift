@@ -1,7 +1,13 @@
+import Darwin
 import Foundation
 import RillInputMethodContracts
 
 public struct InputMethodAppearanceStore: Sendable {
+  public enum FileStamp: Equatable, Sendable {
+    case missing
+    case present(dev: dev_t, ino: ino_t, mtimeSec: Int, mtimeNsec: Int, size: off_t)
+  }
+
   public static let didChange = Notification.Name("dev.zrr.inputmethod.Rill.appearanceChanged")
   private let file: URL
 
@@ -10,6 +16,20 @@ public struct InputMethodAppearanceStore: Sendable {
       .appendingPathComponent("input-method-appearance.json")
   ) {
     self.file = file
+  }
+
+  public func currentStamp() -> FileStamp? {
+    var info = stat()
+    if stat(file.path, &info) != 0 {
+      return errno == ENOENT ? .missing : nil
+    }
+    return .present(
+      dev: info.st_dev,
+      ino: info.st_ino,
+      mtimeSec: info.st_mtimespec.tv_sec,
+      mtimeNsec: info.st_mtimespec.tv_nsec,
+      size: info.st_size
+    )
   }
 
   public func load() throws -> InputMethodAppearance {

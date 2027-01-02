@@ -28,7 +28,7 @@ struct InputMethodUpdateTests {
     func preedit(_ id: RillRimeSession) -> String? {
       guard let state = rill_rime_state(id) else { return nil }
       defer { rill_rime_free_state(state) }
-      return state.pointee.preedit.map { String(cString: $0) }
+      return state.pointee.preedit.map { String(cString: $0) } ?? ""
     }
     let firstID: RillRimeSession
     do {
@@ -64,6 +64,40 @@ struct InputMethodUpdateTests {
     }
     #expect(!exchange.hasRequest)
     #expect(preedit(nextID) == nil)
+  }
+
+  @MainActor
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["RILL_IME_VALIDATION_BUNDLE"] != nil))
+  func idleClientsWithoutSyncRetainWarmSessionPastOneSecond() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["RILL_IME_VALIDATION_BUNDLE"])
+    let contents = URL(fileURLWithPath: path).appendingPathComponent("Contents")
+    let files = FileManager.default
+    let profile = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.copyItem(at: contents.appendingPathComponent("Resources/DefaultProfile"), to: profile)
+    defer { try? files.removeItem(at: profile) }
+    let engine = try RimeEngine(library: contents.appendingPathComponent("Frameworks/librime.1.dylib"), directory: profile)
+    defer { engine.shutdown() }
+    engine.observeSyncRequests()
+    func preedit(_ id: RillRimeSession) -> String? {
+      guard let state = rill_rime_state(id) else { return nil }
+      defer { rill_rime_free_state(state) }
+      return state.pointee.preedit.map { String(cString: $0) } ?? ""
+    }
+    let firstID: RillRimeSession
+    do {
+      let first = RimeSession(engine: engine)
+      firstID = first.id
+      try #require(firstID != 0)
+      for key in "ni".utf8 { _ = rill_rime_process_key(firstID, Int32(key), 0) }
+      withExtendedLifetime(first) {}
+    }
+    #expect(engine.activeSessions == 0)
+    try await Task.sleep(for: .milliseconds(1_200))
+    #expect(preedit(firstID) == "")
+    let second = RimeSession(engine: engine)
+    #expect(second.id != 0 && second.id != firstID)
+    #expect(preedit(firstID) == nil)
+    withExtendedLifetime(second) {}
   }
 
   @MainActor @Test func engineStartupYieldsWhileWaitingAndHonorsDeadline() async throws {

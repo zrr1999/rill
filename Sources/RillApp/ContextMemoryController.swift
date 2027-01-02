@@ -243,7 +243,8 @@ final class ContextMemoryController {
           await self.model?.contextMemory?.refresh()
           return
         }
-        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        let remaining = max(15.0, 5.0 * 60.0 - IdleMemoryScheduler.idleSeconds)
+        do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
       }
     }
   }

@@ -169,6 +169,7 @@ public final class SystemClipboardPort: Sendable {
   private let imageProcessingGate: (@Sendable () async -> Void)?
   private let writerInstanceID = UUID()
   private var ownedChangeCounts: [Int: Date] = [:]
+  private var lastDecodedMetadata: (changeCount: Int, metadata: PasteboardMetadata?)?
   private var snapshotFlight: SnapshotFlight?
   private let reads = BoundedOperation(maxConcurrentOperations: 2)
   private let readQueue = DispatchQueue(label: "dev.zrr.Rill.pasteboard-read", qos: .userInitiated)
@@ -281,9 +282,23 @@ public final class SystemClipboardPort: Sendable {
   }
 
   private func metadata(for expected: Int) async -> PasteboardMetadata? {
-    guard pasteboard.types?.contains(Self.metadataType) == true else { return nil }
+    if let cached = lastDecodedMetadata, cached.changeCount == expected {
+      return cached.metadata
+    }
+    guard pasteboard.types?.contains(Self.metadataType) == true else {
+      lastDecodedMetadata = (expected, nil)
+      return nil
+    }
     let limits = temporaryPreservationLimits
-    return try? await read(generation: expected) { Self.decodedMetadata(from: $0, limits: limits) }
+    do {
+      let decoded = try await read(generation: expected) { Self.decodedMetadata(from: $0, limits: limits) }
+      if pasteboard.changeCount == expected {
+        lastDecodedMetadata = (expected, decoded)
+      }
+      return decoded
+    } catch {
+      return nil
+    }
   }
 
   public func currentDescriptor() async -> SystemClipboardDescriptor {
@@ -390,6 +405,7 @@ public final class SystemClipboardPort: Sendable {
     else { return false }
     pasteboard.prepareForNewContents(with: .currentHostOnly)
     guard pasteboard.writeObjects([item]) else { return false }
+    lastDecodedMetadata = nil
     markOwnedChangeCount(pasteboard.changeCount)
     return true
   }
@@ -410,6 +426,7 @@ public final class SystemClipboardPort: Sendable {
     guard pasteboard.changeCount == generation, pasteboard.writeObjects([item]) else {
       throw ConditionalWriteError.itemsUnavailable
     }
+    lastDecodedMetadata = nil
     markOwnedChangeCount(generation)
   }
 
@@ -435,6 +452,7 @@ public final class SystemClipboardPort: Sendable {
       limits: temporaryPreservationLimits
     )
     let changeCount = pasteboard.changeCount
+    lastDecodedMetadata = nil
     markOwnedChangeCount(changeCount)
     return changeCount
   }
@@ -509,15 +527,22 @@ public final class SystemClipboardPort: Sendable {
       to: pasteboard
     )
     let restoredChangeCount = pasteboard.changeCount
+    lastDecodedMetadata = nil
     guard wroteContents else {
       return .writeFailed(retryChangeCount: restoredChangeCount)
     }
+    let preservedContents = transaction.preservedContents
     do {
       guard
-        try contentsMatch(
-          transaction.preservedContents,
-          ifChangeCountIs: restoredChangeCount
-        )
+        try await read(
+          generation: restoredChangeCount,
+          { board in
+            try Self.contentsMatch(
+              preservedContents,
+              on: board,
+              ifChangeCountIs: restoredChangeCount
+            )
+          })
       else {
         return .writeFailed(retryChangeCount: restoredChangeCount)
       }
@@ -691,8 +716,9 @@ public final class SystemClipboardPort: Sendable {
   /// a second complete archive here would double the transaction's bounded
   /// memory footprint at the exact point where the original archive is
   /// necessarily still alive.
-  private func contentsMatch(
+  private nonisolated static func contentsMatch(
     _ expectedContents: PreservedPasteboardContents,
+    on pasteboard: NSPasteboard,
     ifChangeCountIs expectedChangeCount: Int
   ) throws -> Bool {
     guard pasteboard.changeCount == expectedChangeCount else {

@@ -11,7 +11,12 @@ import RillKnowledge
 @Observable
 public final class InputMethodFeatureModel {
   let appearance = InputMethodAppearanceModel()
-  public private(set) var state = TypingVocabularyState()
+  public private(set) var state = TypingVocabularyState() {
+    didSet {
+      visibleSuggestions = Self.filteredSuggestions(from: state.suggestions)
+    }
+  }
+  private(set) var visibleSuggestions: [TypingVocabularySuggestion] = []
   public private(set) var isReady = false
   public private(set) var isInstalling = false
   private let update: (@MainActor (InputMethodUpdate) async throws -> Void)?
@@ -119,10 +124,12 @@ public final class InputMethodFeatureModel {
           self?.receive(message, sender: sender)
         }
         self.isReady = true
-        self.maintenance = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) {
+        let timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) {
           [weak self] _ in
           Task { @MainActor [weak self] in await self?.expireSuggestions() }
         }
+        timer.tolerance = 300
+        self.maintenance = timer
         self.persist()
       } catch is CancellationError {
       } catch { self?.error = L10n.resource("inputMethod.error.learningUnavailable") }
@@ -297,18 +304,21 @@ public final class InputMethodFeatureModel {
 
   private func policy() -> InputMethodLearningPolicy {
     var allowed = state.enabled && isReady && !stopped ? state.allowedApplications : []
-    if secureInputEnabled() { allowed = [] }
-    if let privacy = try? privacy() {
-      for rule in privacy.sensitiveAppRules
-      where rule.enabled
-        && (rule.blocksSelectedText || rule.blocksWorkflowCapture || rule.blocksClipboardHistory)
-      {
-        allowed = allowed.filter {
-          $0.caseInsensitiveCompare(rule.bundleIdentifier) != .orderedSame
+    if !allowed.isEmpty {
+      if secureInputEnabled() {
+        allowed = []
+      } else if let privacy = try? privacy() {
+        for rule in privacy.sensitiveAppRules
+        where rule.enabled
+          && (rule.blocksSelectedText || rule.blocksWorkflowCapture || rule.blocksClipboardHistory)
+        {
+          allowed = allowed.filter {
+            $0.caseInsensitiveCompare(rule.bundleIdentifier) != .orderedSame
+          }
         }
+      } else {
+        allowed = []
       }
-    } else {
-      allowed = []
     }
     if allowed != publishedApplications {
       policyRevision = UUID()
@@ -336,19 +346,30 @@ public final class InputMethodFeatureModel {
   }
 
   private func persist() {
-    do {
-      let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
-      writes.replace(
-        for: .inputMethodLearning, debounce: .milliseconds(150),
-        operation: { [settings] in
-          try await settings.setString(encoded, forKey: .inputMethodLearning)
-        },
-        completion: { [weak self] result in
-          if case .failure(let error) = result, !(error is CancellationError) {
-            self?.error = L10n.resource("inputMethod.error.settingsUnsaved")
-          }
-        })
-    } catch { self.error = L10n.resource("inputMethod.error.settingsUnsaved") }
+    let snapshot = state
+    writes.replace(
+      for: .inputMethodLearning, debounce: .milliseconds(150),
+      operation: { [settings] in
+        let encoded = try await Self.encodeState(snapshot)
+        try await settings.setString(encoded, forKey: .inputMethodLearning)
+      },
+      completion: { [weak self] result in
+        if case .failure(let error) = result, !(error is CancellationError) {
+          self?.error = L10n.resource("inputMethod.error.settingsUnsaved")
+        }
+      })
+  }
+
+  @concurrent
+  private static func encodeState(_ state: TypingVocabularyState) async throws -> String {
+    try Task.checkCancellation()
+    return String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+  }
+
+  private static func filteredSuggestions(
+    from suggestions: [TypingVocabularySuggestion]
+  ) -> [TypingVocabularySuggestion] {
+    suggestions.filter { $0.status != .ignored }.sorted { $0.count > $1.count }
   }
 
   private func finishMutation(_ id: UUID) {
@@ -366,28 +387,30 @@ public final class InputMethodFeatureModel {
 
   private func reconcileConfirmations() async throws {
     let persistedIDs = try await ownedRuleIDs()
-    for index in state.suggestions.indices where !busyIDs.contains(state.suggestions[index].id) {
-      let id = state.suggestions[index].id
-      if state.suggestions[index].status == .confirmed {
-        if state.suggestions[index].ownsConfirmedRule,
-          let ruleID = state.suggestions[index].confirmedRuleID, !persistedIDs.contains(ruleID)
+    var updated = state
+    for index in updated.suggestions.indices where !busyIDs.contains(updated.suggestions[index].id) {
+      let id = updated.suggestions[index].id
+      if updated.suggestions[index].status == .confirmed {
+        if updated.suggestions[index].ownsConfirmedRule,
+          let ruleID = updated.suggestions[index].confirmedRuleID, !persistedIDs.contains(ruleID)
         {
-          state.suggestions[index].status = .pending
-          state.suggestions[index].confirmedRuleID = nil
-          state.suggestions[index].ownsConfirmedRule = false
+          updated.suggestions[index].status = .pending
+          updated.suggestions[index].confirmedRuleID = nil
+          updated.suggestions[index].ownsConfirmedRule = false
         }
         continue
       }
-      guard state.suggestions[index].status == .pending else { continue }
+      guard updated.suggestions[index].status == .pending else { continue }
       if persistedIDs.contains(id) {
-        state.suggestions[index].status = .confirmed
-        state.suggestions[index].confirmedRuleID = id
-        state.suggestions[index].ownsConfirmedRule = true
+        updated.suggestions[index].status = .confirmed
+        updated.suggestions[index].confirmedRuleID = id
+        updated.suggestions[index].ownsConfirmedRule = true
       } else {
-        state.suggestions[index].confirmedRuleID = nil
-        state.suggestions[index].ownsConfirmedRule = false
+        updated.suggestions[index].confirmedRuleID = nil
+        updated.suggestions[index].ownsConfirmedRule = false
       }
     }
+    if updated != state { state = updated }
   }
 
   private func expireSuggestions() async {

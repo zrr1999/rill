@@ -397,6 +397,8 @@ extension AppModel {
 
   func loadRunReceipts(requiredRunIDs additionalRunIDs: Set<UUID> = []) {
     guard !hasBegunApplicationShutdown else { return }
+    self.history.runReceiptLoadTask?.cancel()
+    self.history.runReceiptLoadTask = nil
     self.history.runReceiptLoadGeneration += 1
     let generation = self.history.runReceiptLoadGeneration
     guard let runReceiptRepository else {
@@ -412,7 +414,12 @@ extension AppModel {
     let taskID = UUID()
     let task = Task { @MainActor [weak self, runReceiptRepository] in
       guard let self else { return }
-      defer { self.finishHistoryProjectionLoadTask(id: taskID) }
+      defer {
+        self.finishHistoryProjectionLoadTask(id: taskID)
+        if self.history.runReceiptLoadGeneration == generation {
+          self.history.runReceiptLoadTask = nil
+        }
+      }
       guard !Task.isCancelled,
         !self.hasBegunApplicationShutdown,
         self.history.runReceiptLoadGeneration == generation
@@ -448,6 +455,7 @@ extension AppModel {
         self.history.runReceiptLoadState = .failed(.repositoryUnavailable)
       }
     }
+    self.history.runReceiptLoadTask = task
     self.history.historyProjectionLoadTasks[taskID] = task
   }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public enum VocabularyRuleKind: String, Codable, Sendable, Equatable {
   case mapping
@@ -256,6 +257,113 @@ public enum VocabularyRuleApplicator {
       }
   }
 
+  private struct RegexCacheKey: Hashable, Sendable {
+    let pattern: String
+    let caseSensitive: Bool
+  }
+
+  private struct CompiledRegex: @unchecked Sendable {
+    let value: NSRegularExpression
+  }
+
+  private struct RegexCache: Sendable {
+    private static let capacity = 256
+    private var entries: [RegexCacheKey: CompiledRegex] = [:]
+    private var insertionOrder: [RegexCacheKey] = []
+    private var evictCursor = 0
+
+    mutating func regex(for key: RegexCacheKey) throws -> NSRegularExpression {
+      if let cached = entries[key] {
+        return cached.value
+      }
+      let options: NSRegularExpression.Options = key.caseSensitive ? [] : [.caseInsensitive]
+      let compiled = try NSRegularExpression(pattern: key.pattern, options: options)
+      if insertionOrder.count < Self.capacity {
+        insertionOrder.append(key)
+      } else {
+        entries.removeValue(forKey: insertionOrder[evictCursor])
+        insertionOrder[evictCursor] = key
+        evictCursor = (evictCursor + 1) % Self.capacity
+      }
+      entries[key] = CompiledRegex(value: compiled)
+      return compiled
+    }
+  }
+
+  private static let regexCache = Mutex(RegexCache())
+
+  private static func replacingASCIIExactPhrase(
+    in text: String,
+    pattern: String,
+    replacement: String,
+    caseSensitive: Bool
+  ) -> (text: String, matchCount: Int)? {
+    var textCopy = text
+    var patternCopy = pattern
+    return textCopy.withUTF8 { textBytes in
+      patternCopy.withUTF8 { patternBytes in
+        for byte in patternBytes where byte >= 0x80 { return nil }
+        for byte in textBytes where byte >= 0x80 { return nil }
+        let needleCount = patternBytes.count
+        let hayCount = textBytes.count
+        guard needleCount > 0, hayCount >= needleCount else {
+          return (text, 0)
+        }
+
+        @inline(__always)
+        func asciiEqual(_ a: UInt8, _ b: UInt8) -> Bool {
+          if a == b { return true }
+          guard !caseSensitive else { return false }
+          let lowerA = (a >= 0x41 && a <= 0x5A) ? (a | 0x20) : a
+          let lowerB = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+          return lowerA == lowerB
+        }
+
+        let firstTarget = patternBytes[0]
+        let limit = hayCount - needleCount
+        var cursor = 0
+        var matchCount = 0
+        var outputBytes: [UInt8] = []
+        let replacementUTF8 = replacement.utf8
+
+        var index = 0
+        while index <= limit {
+          if asciiEqual(textBytes[index], firstTarget) {
+            var matched = true
+            var inner = 1
+            while inner < needleCount {
+              if !asciiEqual(textBytes[index + inner], patternBytes[inner]) {
+                matched = false
+                break
+              }
+              inner += 1
+            }
+            if matched {
+              if matchCount == 0 {
+                outputBytes.reserveCapacity(hayCount + replacementUTF8.count)
+              }
+              if cursor < index {
+                outputBytes.append(contentsOf: textBytes[cursor..<index])
+              }
+              outputBytes.append(contentsOf: replacementUTF8)
+              matchCount += 1
+              index += needleCount
+              cursor = index
+              continue
+            }
+          }
+          index += 1
+        }
+
+        guard matchCount > 0 else { return (text, 0) }
+        if cursor < hayCount {
+          outputBytes.append(contentsOf: textBytes[cursor..<hayCount])
+        }
+        return (String(decoding: outputBytes, as: UTF8.self), matchCount)
+      }
+    }
+  }
+
   private static func replacing(
     in text: String,
     with rule: VocabularyRule
@@ -270,6 +378,17 @@ public enum VocabularyRuleApplicator {
       )
     }
 
+    if rule.matchMode == .exactPhrase,
+      let fastResult = replacingASCIIExactPhrase(
+        in: text,
+        pattern: rule.pattern,
+        replacement: rule.replacement,
+        caseSensitive: rule.caseSensitive
+      )
+    {
+      return .success(fastResult)
+    }
+
     let pattern: String
     switch rule.matchMode {
     case .exactPhrase:
@@ -281,8 +400,10 @@ public enum VocabularyRuleApplicator {
     }
 
     do {
-      let options: NSRegularExpression.Options = rule.caseSensitive ? [] : [.caseInsensitive]
-      let regex = try NSRegularExpression(pattern: pattern, options: options)
+      let key = RegexCacheKey(pattern: pattern, caseSensitive: rule.caseSensitive)
+      let regex = try regexCache.withLock { cache in
+        try cache.regex(for: key)
+      }
       let range = NSRange(text.startIndex..<text.endIndex, in: text)
       let matches = regex.matches(in: text, options: [], range: range)
       guard !matches.isEmpty else {

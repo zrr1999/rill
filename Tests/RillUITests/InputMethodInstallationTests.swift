@@ -177,6 +177,9 @@ struct InputMethodInstallationTests {
   }
 
   @Test func updateNotesOnlyIncludeChangesSinceTheInstalledBuild() {
+    let warm = L10n.inputMethodChanges(from: 11, through: 12, language: .simplifiedChinese)
+    #expect(warm.count == 1)
+    #expect(warm.first?.contains("词库") == true)
     let pinyin = L10n.inputMethodChanges(from: 10, through: 11, language: .simplifiedChinese)
     #expect(pinyin.count == 1)
     #expect(pinyin.first?.contains("八股文") == true)

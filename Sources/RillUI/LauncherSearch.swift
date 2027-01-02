@@ -22,6 +22,7 @@ extension LauncherTarget {
 /// The record store keeps its own matching policy, filters and cache.
 struct LauncherEntry: Identifiable, Sendable {
   let target: LauncherTarget
+  let detail: String
   private let names: [String]
   private let initials: String
   private let approximation: SearchApproximation
@@ -44,6 +45,20 @@ struct LauncherEntry: Identifiable, Sendable {
 
   private init(target: LauncherTarget, stem: String, context: String = "") throws {
     self.target = target
+    switch target {
+    case .application(let app):
+      detail = (app.url.path as NSString).abbreviatingWithTildeInPath
+    case .project(let project, _, _):
+      if let name = project.remoteName {
+        detail = name + " · " + project.path
+      } else {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        detail =
+          project.path.hasPrefix(home + "/")
+          ? "~" + project.path.dropFirst(home.count)
+          : project.path
+      }
+    }
     self.context = SearchText.fold(context)
     var aliases = Set([target.title, stem])
     let parts = stem.split { !$0.isLetter && !$0.isNumber }

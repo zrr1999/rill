@@ -77,10 +77,14 @@ enum RecordingInteractionCueToneRenderer {
 /// boundary, allowing microphone startup to follow the audible start cue.
 @MainActor
 public final class RecordingInteractionCuePlayer {
+  private static let idleStopDelay: Duration = .seconds(3)
+
   private let engine = AVAudioEngine()
   private let player = AVAudioPlayerNode()
   private let buffers: [RecordingInteractionCue: AVAudioPCMBuffer]
   private var activePlayback: RecordingCuePlayback?
+  private var idleStopTask: Task<Void, Never>?
+  private var playbackGeneration: UInt64 = 0
 
   public init() {
     let format = AVAudioFormat(
@@ -107,7 +111,14 @@ public final class RecordingInteractionCuePlayer {
   @discardableResult
   public func play(_ cue: RecordingInteractionCue) -> RecordingCuePlayback? {
     guard let buffer = buffers[cue] else { return nil }
-    stop()
+    idleStopTask?.cancel()
+    idleStopTask = nil
+    playbackGeneration &+= 1
+    let generation = playbackGeneration
+    player.stop()
+    activePlayback?.finish()
+    activePlayback = nil
+
     if !engine.isRunning {
       do {
         try engine.start()
@@ -118,17 +129,42 @@ public final class RecordingInteractionCuePlayer {
 
     let playback = RecordingCuePlayback()
     activePlayback = playback
-    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
       playback.finish()
+      Task { @MainActor [weak self] in
+        self?.handlePlaybackCompleted(generation: generation)
+      }
     }
     player.play()
     return playback
   }
 
   public func stop() {
+    idleStopTask?.cancel()
+    idleStopTask = nil
+    playbackGeneration &+= 1
     player.stop()
     activePlayback?.finish()
     activePlayback = nil
+    scheduleIdleEngineStop(generation: playbackGeneration)
+  }
+
+  private func handlePlaybackCompleted(generation: UInt64) {
+    guard generation == playbackGeneration else { return }
+    activePlayback = nil
+    scheduleIdleEngineStop(generation: generation)
+  }
+
+  private func scheduleIdleEngineStop(generation: UInt64) {
+    idleStopTask?.cancel()
+    idleStopTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.idleStopDelay)
+      guard !Task.isCancelled, let self, self.playbackGeneration == generation else { return }
+      self.idleStopTask = nil
+      if self.engine.isRunning {
+        self.engine.stop()
+      }
+    }
   }
 
   private static func makeBuffer(

@@ -102,10 +102,11 @@ public struct DiagnosticsView: View {
     )
   }
 
-  @ViewBuilder
   private func timelineRows(_ entries: [DiagnosticTimelineEntry]) -> some View {
-    ForEach(entries) { entry in
-      DiagnosticEventRow(model: model, entry: entry)
+    LazyVStack(alignment: .leading, spacing: 12) {
+      ForEach(entries) { entry in
+        DiagnosticEventRow(model: model, entry: entry)
+      }
     }
   }
 

@@ -45,17 +45,27 @@ public struct LocalDataProtectionContext: Sendable, Equatable, Hashable {
     self.field = field
   }
 
+  private static let contextHeader = Data("rill:local-data-context:v1".utf8)
+
   public func associatedData() -> Data {
-    var data = Data("rill:local-data-context:v1".utf8)
-    for component in [namespace, recordID, field] {
-      let componentData = Data(component.utf8)
-      var length = UInt64(componentData.count).bigEndian
-      Swift.withUnsafeBytes(of: &length) { bytes in
-        data.append(contentsOf: bytes)
-      }
-      data.append(componentData)
-    }
+    var data = Data()
+    data.reserveCapacity(
+      Self.contextHeader.count + 24 + namespace.utf8.count + recordID.utf8.count + field.utf8.count
+    )
+    data.append(contentsOf: Self.contextHeader)
+    appendLengthPrefixed(namespace, to: &data)
+    appendLengthPrefixed(recordID, to: &data)
+    appendLengthPrefixed(field, to: &data)
     return data
+  }
+
+  private func appendLengthPrefixed(_ component: String, to data: inout Data) {
+    let utf8 = component.utf8
+    var length = UInt64(utf8.count).bigEndian
+    Swift.withUnsafeBytes(of: &length) { bytes in
+      data.append(contentsOf: bytes)
+    }
+    data.append(contentsOf: utf8)
   }
 }
 
@@ -137,16 +147,60 @@ public struct AESGCMDataProtector: LocalDataProtector {
       throw LocalDataProtectionError.unsupportedEnvelopeVersion(String(components[1]))
     }
 
-    let encodedPayload = String(components[2])
+    let payload = components[2]
     guard
-      !encodedPayload.isEmpty,
-      let combined = Data(base64Encoded: encodedPayload, options: []),
-      combined.base64EncodedString() == encodedPayload
+      Self.isCanonicalBase64(payload.utf8),
+      let combined = Data(base64Encoded: String(payload), options: [])
     else {
       throw LocalDataProtectionError.invalidEnvelopeEncoding
     }
 
     return try openCombined(combined, context: context)
+  }
+
+  private static func isCanonicalBase64(_ utf8: Substring.UTF8View) -> Bool {
+    let count = utf8.count
+    guard count > 0, count.isMultiple(of: 4) else { return false }
+
+    @inline(__always)
+    func sextetValue(_ byte: UInt8) -> UInt8? {
+      switch byte {
+      case UInt8(ascii: "A")...UInt8(ascii: "Z"): byte - UInt8(ascii: "A")
+      case UInt8(ascii: "a")...UInt8(ascii: "z"): byte - UInt8(ascii: "a") + 26
+      case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0") + 52
+      case UInt8(ascii: "+"): 62
+      case UInt8(ascii: "/"): 63
+      default: nil
+      }
+    }
+
+    var index = utf8.startIndex
+    var offset = 0
+    var secondLastSextet: UInt8 = 0
+    var thirdLastSextet: UInt8 = 0
+
+    while offset < count - 2 {
+      guard let value = sextetValue(utf8[index]) else { return false }
+      if offset == count - 3 {
+        thirdLastSextet = value
+      }
+      utf8.formIndex(after: &index)
+      offset += 1
+    }
+
+    let secondLastByte = utf8[index]
+    utf8.formIndex(after: &index)
+    let lastByte = utf8[index]
+
+    if secondLastByte == UInt8(ascii: "=") {
+      return lastByte == UInt8(ascii: "=") && (thirdLastSextet & 0x0F) == 0
+    }
+    guard let value = sextetValue(secondLastByte) else { return false }
+    secondLastSextet = value
+    if lastByte == UInt8(ascii: "=") {
+      return (secondLastSextet & 0x03) == 0
+    }
+    return sextetValue(lastByte) != nil
   }
 
   public func sealBinary(
@@ -187,7 +241,7 @@ public struct AESGCMDataProtector: LocalDataProtector {
     guard payloadStart < envelope.endIndex else {
       throw LocalDataProtectionError.malformedSealedBox
     }
-    return try openCombined(Data(envelope[payloadStart...]), context: context)
+    return try openCombined(envelope[payloadStart...], context: context)
   }
 
   private func sealedCombined(
@@ -211,8 +265,8 @@ public struct AESGCMDataProtector: LocalDataProtector {
     }
   }
 
-  private func openCombined(
-    _ combined: Data,
+  private func openCombined<C: DataProtocol>(
+    _ combined: C,
     context: LocalDataProtectionContext
   ) throws -> Data {
     let sealedBox: AES.GCM.SealedBox

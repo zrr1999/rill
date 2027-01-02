@@ -43,8 +43,10 @@ public final class RillInputController: IMKInputController {
 
   private func deactivate(_ sender: Any!) {
     let departing = session
-    commit(sender)
-    guard session === departing else { return }
+    if composition.hasMarkedText || candidates.isVisible {
+      commit(sender)
+      guard session === departing else { return }
+    }
     candidates.hide()
     inputClient = nil
     session = nil
@@ -70,7 +72,9 @@ public final class RillInputController: IMKInputController {
       return false
     }
     if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
-      commit(sender)
+      if composition.hasMarkedText || candidates.isVisible {
+        commit(sender)
+      }
       return false
     }
     if let previous = inputClient, (previous as AnyObject) !== (client as AnyObject) {
@@ -80,11 +84,16 @@ public final class RillInputController: IMKInputController {
     }
     inputClient = client
     if event.type == .keyDown, event.modifierFlags.contains(.command) {
-      commit(sender)
+      if composition.hasMarkedText || candidates.isVisible {
+        commit(sender)
+      }
       return false
     }
     guard let key = InputMethodKeyEvent(event) else { return false }
     let handled = rill_rime_process_key(session.id, key.key, key.modifiers) != 0
+    if !handled && !composition.hasMarkedText && !candidates.isVisible {
+      return false
+    }
     update(client)
     return handled
   }
@@ -109,8 +118,10 @@ public final class RillInputController: IMKInputController {
       commit: committed, preedit: snapshot?.preedit ?? "", caret: snapshot?.caretUTF16 ?? 0,
       insert: { text in
         client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        if !IsSecureEventInputEnabled(), let bundle = client.bundleIdentifier() {
-          Self.learning?.committed(text, application: bundle)
+        if let learning = Self.learning, learning.hasActivePolicy,
+          !IsSecureEventInputEnabled(), let bundle = client.bundleIdentifier()
+        {
+          learning.committed(text, application: bundle)
         }
       },
       mark: { text, selection in
@@ -164,10 +175,17 @@ public final class InputMethodLearningClient {
     }
     channel.didConnect = { [weak self] _ in self?.hello() }
     channel.didDisconnect = { [weak self] _ in self?.policy = nil }
-    heartbeat = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+    let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.hello() }
     }
+    timer.tolerance = 0.5
+    heartbeat = timer
     hello()
+  }
+
+  var hasActivePolicy: Bool {
+    guard let policy, !policy.applications.isEmpty else { return false }
+    return Date() < policy.expiresAt
   }
 
   private static var isSwitchedAway: Bool {

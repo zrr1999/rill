@@ -14,36 +14,62 @@ package enum SearchText {
         }.map(String.init)))
   }
 
+  package static func containsThreeConsecutiveASCIIDigits(_ text: some StringProtocol) -> Bool {
+    var streak = 0
+    for byte in text.utf8 {
+      if byte >= UInt8(ascii: "0"), byte <= UInt8(ascii: "9") {
+        streak += 1
+        if streak == 3 { return true }
+      } else {
+        streak = 0
+      }
+    }
+    return false
+  }
+
   package static func isNear(_ query: String, _ word: String) -> Bool {
     if word.hasPrefix(query) { return true }
-    let needle = Array(query.utf8), haystack = Array(word.utf8)
-    if needle.count >= 2, needle.first == haystack.first,
-      (needle.count...(needle.count * 3)).contains(haystack.count)
+    let queryUTF8 = query.utf8
+    let wordUTF8 = word.utf8
+    let needleCount = queryUTF8.count
+    let haystackCount = wordUTF8.count
+    if needleCount >= 2, queryUTF8.first == wordUTF8.first,
+      (needleCount...(needleCount * 3)).contains(haystackCount)
     {
-      var index = 0
-      for byte in haystack where index < needle.count {
-        if byte == needle[index] { index += 1 }
+      var queryIndex = queryUTF8.startIndex
+      for byte in wordUTF8 where byte == queryUTF8[queryIndex] {
+        queryUTF8.formIndex(after: &queryIndex)
+        if queryIndex == queryUTF8.endIndex { return true }
       }
-      if index == needle.count { return true }
     }
-    guard needle.count >= 4, !word.contains(where: \.isNumber) else { return false }
-    let maximum = min(2, needle.count / 4)
-    guard abs(needle.count - haystack.count) <= maximum else { return false }
-    var previous = Array(0...haystack.count), beforePrevious = previous
-    for i in 1...needle.count {
-      var row = [i] + Array(repeating: 0, count: haystack.count)
-      for j in 1...haystack.count {
-        row[j] = min(
-          row[j - 1] + 1, previous[j] + 1,
-          previous[j - 1] + (needle[i - 1] == haystack[j - 1] ? 0 : 1))
+    let maximum = min(2, needleCount / 4)
+    guard needleCount >= 4,
+      abs(needleCount - haystackCount) <= maximum,
+      !word.contains(where: \.isNumber)
+    else { return false }
+
+    let needle = Array(queryUTF8)
+    let haystack = Array(wordUTF8)
+    var beforePrevious = Array(0...haystackCount)
+    var previous = beforePrevious
+    var current = [Int](repeating: 0, count: haystackCount + 1)
+    for i in 1...needleCount {
+      current[0] = i
+      for j in 1...haystackCount {
+        var cost = min(
+          current[j - 1] + 1,
+          previous[j] + 1,
+          previous[j - 1] + (needle[i - 1] == haystack[j - 1] ? 0 : 1)
+        )
         if i > 1, j > 1, needle[i - 1] == haystack[j - 2], needle[i - 2] == haystack[j - 1] {
-          row[j] = min(row[j], beforePrevious[j - 2] + 1)
+          cost = min(cost, beforePrevious[j - 2] + 1)
         }
+        current[j] = cost
       }
-      beforePrevious = previous
-      previous = row
+      swap(&beforePrevious, &previous)
+      swap(&previous, &current)
     }
-    return previous[haystack.count] <= maximum
+    return previous[haystackCount] <= maximum
   }
 }
 
@@ -60,6 +86,7 @@ package struct SearchApproximation: Sendable {
     words = SearchText.words(text)
     var runs: [RomanizedSearchRun] = []
     var buffer = ""
+    var bufferScalarCount = 0
     func appendRun() throws {
       try Task.checkCancellation()
       if !buffer.isEmpty { runs.append(RomanizedSearchRun(buffer)) }
@@ -67,14 +94,21 @@ package struct SearchApproximation: Sendable {
     for scalar in text.unicodeScalars {
       if (0x3400...0x9FFF).contains(scalar.value) {
         buffer.unicodeScalars.append(scalar)
-        if buffer.unicodeScalars.count == 512 {
+        bufferScalarCount += 1
+        if bufferScalarCount == 512 {
           try appendRun()
           // Query pinyin is capped at 40 letters; retain overlap across chunks.
-          buffer = String(buffer.suffix(40))
+          let overlapStart = buffer.unicodeScalars.index(
+            buffer.unicodeScalars.endIndex,
+            offsetBy: -40
+          )
+          buffer = String(buffer.unicodeScalars[overlapStart...])
+          bufferScalarCount = 40
         }
       } else if !buffer.isEmpty {
         try appendRun()
         buffer = ""
+        bufferScalarCount = 0
       }
     }
     try appendRun()
