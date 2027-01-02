@@ -1,0 +1,27 @@
+name: Detect changes
+description: Select checks from the tested Git tree and its event base.
+
+outputs:
+  docs_only:
+    description: Only documentation unrelated to the build was added or edited.
+    value: ${{ steps.scope.outputs.docs_only || 'false' }}
+  app:
+    description: Build and test the app.
+    value: ${{ steps.scope.outputs.app || 'true' }}
+  performance_workloads:
+    description: Validate the record and preview workloads.
+    value: ${{ steps.scope.outputs.performance_workloads || 'true' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compare the tested tree with its base
+      id: scope
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      # Exercise the full pipeline when changing the detector itself.
+      run: |
+        if git diff --quiet HEAD^1 HEAD -- .github/actions/detect-changes; then
+          python3 -I "$GITHUB_ACTION_PATH/detect.py" "$BASE" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
+        fi

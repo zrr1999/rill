@@ -35,6 +35,15 @@ hooks = [
 repo = "local"
 hooks = [
   {
+    id = "detect-changes-tests",
+    name = "Test CI change detection",
+    entry = "python3 -I .github/actions/detect-changes/test_detect.py",
+    language = "system",
+    files = '^\.github/actions/detect-changes/',
+    pass_filenames = false,
+    stages = ["pre-commit"],
+  },
+  {
     id = "record-domain-boundary",
     name = "Record domain boundary",
     entry = "bash scripts/check_repository.sh record-boundary",
