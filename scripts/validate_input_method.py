@@ -166,6 +166,9 @@ menu:
         assert [item["committed"] for item in phrases] == [
             "服务器连接失败", "输入法", "苹果", "GitHub", "IP地址", "blend",
         ], phrases
+        punctuation = probe(default, ["\\", "pingguo\\"])
+        assert [item.get("committed") for item in punctuation] == ["、", "苹果、"], punctuation
+        assert all(not item["preedit"] and not item["candidates"] for item in punctuation), punctuation
     print("Packaged input method: Pinyin, Octagram, spelling candidates, Rime plugins, commits, userdb and OpenCC in both directions passed.")
 
 
